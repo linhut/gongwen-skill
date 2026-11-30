@@ -12,7 +12,7 @@
 - **文种数量提法不一致**：README 支持列表「25 种」、`SKILL.md` `list-types` 说明「25 种」、README 资源库「`rules/official/*.yaml`（25 个文件）」均为旧值。统一为 **27 种文种**（规则库 29 个 YAML = 27 种类型 + `_common` / `_longdoc` 两个基座），长文档三类（技术方案 / 实施方案 / 导则）单独成行标注。
 
 ### Fixed（发布级：长文档优化往返损坏文档）
-- **`optimize` 把样式贴到隔壁段落**：`generator._replace_paragraphs` 按「模型序号 i → 源 body 第 i 个 `<w:p>`」配对，而空行清理 `remove_extra_blank_lines` 会改变段落数量，于是 `model[i]` 与 `src_p[i]` 错位、源元素的 `w:pPr`（pStyle/编号/缩进）被配给别的段落——生成器本身不重写 pStyle，样式完全靠源元素承载。实测：一条 **0 问题**的实施方案骨架经 `optimize` 后长出 **11 条 P1**（一级标题全变正文、目录失标题、正文变标题）。修法：解析时记录 `Paragraph.src_index`（源文档原始序号，`exclude=True` 不进 JSON），生成器新增 `_pick_source_paragraph` 按 `src_index` 配对并防重复占用；空行/落款等新插入段落新建元素并继承邻近段落的 `pPr`（剔除 `pageBreakBefore`）。修复后三条长文档骨架往返 **0 → 0**、`技术方案` 1 → 1（既有内容提示，非新增）。
+- **`optimize` 把样式贴到隔壁段落**：`generator._replace_paragraphs` 按「模型序号 i → 源 body 第 i 个 `<w:p>`」配对，而空行清理 `remove_extra_blank_lines` 会改变段落数量，于是 `model[i]` 与 `src_p[i]` 错位、源元素的 `w:pPr`（pStyle/编号/缩进）被配给别的段落——生成器本身不重写 pStyle，样式完全靠源元素承载。实测：一条 **0 问题**的实施方案骨架经 `optimize` 后长出 **11 条 P1**（一级标题全变正文、目录失标题、正文变标题）。修法：解析时记录 `Paragraph.src_index`（源文档原始序号，`exclude=True` 不进 JSON），生成器新增 `_pick_source_paragraph` 按 `src_index` 配对并防重复占用；空行/落款等新插入段落新建元素并继承邻近段落的 `pPr`（剔除 `pageBreakBefore`）。修复后三条长文档骨架往返均为 **0 → 0**（技术方案原本那条 P2 见下方 Removed，已按用户要求去掉）。
 - **`set_page_number` 给所有节写页码**：`fixer._apply_fix_set_page_number` 遍历全部 footer 无条件写入，把「封面 / 修订记录 / 目录」三节**故意留空的页脚**也印上 `- 1 -`。改为只写已有内容的页脚，全部为空时才全写（普通公文单节行为不变）。
 - **页码域残留导致新旧页码叠加**：`generator._update_hf_list` 原先只删 `para.runs`，而 PAGE 域常为 `<w:fldSimple>` 或 `fldChar`/`instrText` 组合，内层 `w:r` 不是段落直接子元素 → 旧域残留，页脚出现 `1- 1 -`。新增 `_clear_hf_paragraph`：清文本 run、`fldSimple`、`hyperlink`，保留 `pPr` 与含 `drawing`/`pict` 的 run（不动页眉 logo）。
 - **页码字号被写死 14pt**：`_add_page_number_field` 恒用 GB/T 9704 的 14pt，而导则 / 技术方案页码是五号（10.5pt）→ 工具自己生成的文档过不了自己声明的 `CHK-LD056`。改为沿用页脚段落自身 run 的字体/字号，取不到才退回常量。
@@ -23,6 +23,12 @@
 
 ### Added
 - `tests/test_optimize_roundtrip_v2211.py`（7 项）：空行清理后样式归属不变、往返问题数不增加、页码字号保持五号体系；`tests/test_non_gongwen_base_v220.py` 新增骨架往返识别用例。
+- **运行来源可自查**：`--version` 现在同时打印实际加载的包路径；`doctor` 新增诊断项「运行来源」，列出源码/已安装副本及各自版本，发现旧副本抢占时给 WARN 并要求 `pip install -e .` 或卸载。CLI 在「仓库源码就在旁边、却运行了别处副本」时向 stderr 打一次性提示（`GONGWEN_NO_ENV_WARN=1` 可关闭）。README 新增「确认你跑的是哪一份」小节。
+  - 背景：`python -m gongwen` 只把**当前目录**加入模块搜索路径，在项目根目录跑用源码、换到子目录跑就静默回落到 site-packages，典型症状是「文档里的参数不存在（`unrecognized arguments`）」，而报错完全不提版本问题。
+- `tests/test_runtime_source_v2211.py`（3 项）：`--version` 带包路径、doctor 运行来源项、仓库根下不产生提示。
+
+### Removed
+- **`CHK-TP202`「方案对比检查」**：`technical_proposal` 不再要求「对关键技术路线作多方案对比与选型说明」（用户按实际编写习惯确认不需要）。该规则此前会在无对比章节的正文上报 P2，属提示性误报；移除后技术方案骨架 `check` 由 1 条 P2 降为 **0**。`content.alternatives` 的关键词映射保留在检查器里，自定义规则仍可引用该字段。
 
 ## v2.21.0 (2026-11-30)
 

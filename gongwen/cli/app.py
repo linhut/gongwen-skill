@@ -9,7 +9,9 @@
 # 命令实现在 gongwen/cli/ 各模块与 gongwen/_legacy.py（兼容层）。
 #
 import argparse
+import os
 import sys
+from pathlib import Path
 
 from gongwen import DISPLAY_NAME
 from gongwen._legacy import (
@@ -108,6 +110,51 @@ class _GroupedHelpFormatter(argparse.RawDescriptionHelpFormatter):
         return "\n".join(lines)
 
 
+def _package_dir() -> str:
+    """当前进程实际导入的 gongwen 包目录（--version 与提示共用）。"""
+    try:
+        import gongwen
+        return str(Path(gongwen.__file__).resolve().parent)
+    except Exception:
+        return "?"
+
+
+def _warn_shadowed_checkout() -> None:
+    """仓库源码就在手边、却运行了别处安装的副本时，给一次性提示。
+
+    `python -m gongwen` 只把**当前目录**加入模块搜索路径：在项目根目录执行用的是
+    仓库源码；换到任意子目录（如 .workbuddy/tmp）执行会回落到 site-packages 里的
+    旧版本，症状是「文档里写的参数不存在」「行为对不上」，且报错完全不提版本问题。
+    设 GONGWEN_NO_ENV_WARN=1 可关闭（CI / 脚本里嫌吵时用）。
+    """
+    if os.environ.get("GONGWEN_NO_ENV_WARN"):
+        return
+    try:
+        import gongwen
+        pkg = Path(gongwen.__file__).resolve().parent
+        ver = getattr(gongwen, "__version__", "?")
+        cur = Path.cwd().resolve()
+        for _ in range(5):
+            if (cur / "gongwen" / "__init__.py").exists():
+                local = (cur / "gongwen").resolve()
+                if local != pkg:
+                    print(
+                        f"[提示] 当前运行的 gongwen 是 {pkg}（v{ver}），"
+                        f"不是本地源码 {local}。\n"
+                        f"       `python -m` 只搜索当前目录，在子目录执行会回落到已安装版本，"
+                        f"可能出现「参数不存在」等假故障。\n"
+                        f"       如需本地源码，请先 cd {cur} 再执行；"
+                        f"不需要此提示可设 GONGWEN_NO_ENV_WARN=1。",
+                        file=sys.stderr,
+                    )
+                return
+            if cur.parent == cur:
+                return
+            cur = cur.parent
+    except Exception:
+        return
+
+
 def main():
     parser = argparse.ArgumentParser(
         prog="gongwen",
@@ -115,8 +162,10 @@ def main():
         formatter_class=_GroupedHelpFormatter,
         epilog=_LEGACY_DOC,
     )
-    parser.add_argument("--version", action="version", version=f"{DISPLAY_NAME}（gongwen-skill）v{__version__}",
-                        help="显示版本号并退出")
+    parser.add_argument("--version", action="version",
+                        version=(f"{DISPLAY_NAME}（gongwen-skill）v{__version__}\n"
+                                 f"包路径：{_package_dir()}"),
+                        help="显示版本号与运行来源并退出")
     sub = parser.add_subparsers(dest="command", help="子命令")
 
     p = sub.add_parser("list-types", help="列出支持的公文类型")
@@ -418,6 +467,8 @@ def main():
     if not args.command:
         parser.print_help()
         sys.exit(1)
+
+    _warn_shadowed_checkout()
 
     try:
         # P3-22 修复：捕获子命令返回值（如 check-update 的退出码），非零则用于进程退出码

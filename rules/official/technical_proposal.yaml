@@ -92,14 +92,6 @@ check_rules:
     message: 技术方案应说明项目背景与技术现状，为选型提供依据
     category: content
 
-  - id: CHK-TP202
-    name: 方案对比检查
-    severity: P2
-    field: content.alternatives
-    expected: 有方案对比
-    message: 技术方案宜对关键技术路线作多方案对比与选型说明
-    category: content
-
   - id: CHK-TP203
     name: 实施计划检查
     severity: P1

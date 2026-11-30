@@ -99,6 +99,66 @@ def _check_core_deps() -> list[dict]:
     return results
 
 
+def _check_runtime_source() -> dict:
+    """运行来源：当前进程导入的 gongwen 是本仓库源码，还是别处安装的副本。
+
+    教训：`python -m gongwen` 只把**当前目录**加入模块搜索路径。在项目根目录执行
+    用的是仓库源码；换到任意子目录执行会静默回落到 site-packages 里的旧版本，
+    症状是「文档里写的参数不存在」「行为对不上」，排查成本极高（v2.21.1 实测）。
+    """
+    import re
+    import sysconfig
+    from importlib import import_module
+
+    mod = import_module("gongwen")
+    pkg_dir = Path(mod.__file__).resolve().parent
+    version = getattr(mod, "__version__", "?")
+    local = (_PROJECT_ROOT / "gongwen").resolve()
+
+    copies = []
+    seen = set()
+    for key in ("purelib", "platlib"):
+        try:
+            sp = Path(sysconfig.get_paths()[key]) / "gongwen" / "__init__.py"
+        except KeyError:
+            continue
+        if not sp.exists() or str(sp) in seen:
+            continue
+        seen.add(str(sp))
+        try:
+            m = re.search(r'__version__ = "([^"]+)"', sp.read_text(encoding="utf-8"))
+            v = m.group(1) if m else "?"
+        except OSError:
+            v = "?"
+        copies.append((sp.parent, v))
+
+    if local.exists() and pkg_dir != local:
+        return {
+            "name": "运行来源",
+            "ok": False,
+            "detail": (f"当前导入 {pkg_dir}（v{version}），"
+                       f"但本机存在仓库源码 {local} 却未被使用"),
+            "hint": (f"在子目录执行 `python -m gongwen` 会回落到已安装版本。"
+                     f"请先 cd {_PROJECT_ROOT} 再执行；或 pip uninstall gongwen-skill 彻底消除歧义"),
+        }
+
+    where = "仓库源码" if pkg_dir == local else "已安装副本"
+    detail = f"{pkg_dir}（v{version}，{where}）"
+
+    if pkg_dir == local and copies:
+        detail += "；另存在副本：" + "、".join(f"{p}（v{v}）" for p, v in copies)
+        stale = [(p, v) for p, v in copies if v != version]
+        if stale:
+            return {
+                "name": "运行来源",
+                "ok": None,
+                "detail": detail,
+                "hint": ("另装的旧副本会在「不在项目根目录」时抢占：同一命令可能跑到不同版本。"
+                         "建议 `pip install -e .` 让安装副本指向本仓库，或 `pip uninstall gongwen-skill`"),
+            }
+    return {"name": "运行来源", "ok": True, "detail": detail}
+
+
 def _check_version_consistency() -> dict:
     """检查 4 处版本号是否一致。"""
     import re
@@ -911,6 +971,7 @@ def _run_all_checks(offline: bool = False) -> dict:
             report["summary"]["warning"] += 1
 
     add(_check_python_version())
+    add(_check_runtime_source())
     for dep_result in _check_core_deps():
         add(dep_result)
     add(_check_version_consistency())

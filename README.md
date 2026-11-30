@@ -199,6 +199,32 @@ python -m gongwen style-list            # 列出已学习的模板
 
 > 说明：GBK 乱码仅影响原生 cmd 的**交互显示**，不影响文件内容与 `--json` 的机器可解析性。
 
+### 🧭 确认你跑的是哪一份（多版本抢占排查）
+
+`python -m gongwen` 的模块搜索路径**只含当前目录**，因此：
+
+| 你在哪执行 | 实际跑的是 |
+|---|---|
+| 项目根目录（有 `gongwen/` 的那层） | 仓库源码 |
+| 任意子目录（如 `.workbuddy/tmp`） | `site-packages` 里已安装的那份 |
+
+若本机既装了 `gongwen-skill` 又有源码仓库，两个目录跑出来的可能是**不同版本**，
+典型症状是「文档里写的参数不存在（`unrecognized arguments`）」「行为与 CHANGELOG 不符」。
+
+两条命令一眼定位：
+
+```bash
+python -m gongwen --version      # 版本号 + 实际加载的包路径
+python -m gongwen doctor         # 诊断项「运行来源」会列出源码/副本及各自版本
+```
+
+彻底消除歧义（任选其一）：
+
+```bash
+pip install -e .                 # 让已安装副本指向本仓库，任何目录都跑同一份源码
+pip uninstall gongwen-skill      # 或卸掉副本，只留源码
+```
+
 ### 🔤 字体管理
 
 公文标准字体是 GB/T 9704 排版的关键。项目内置 3 个标准字体文件（`assets/fonts/`），支持自动安装：
