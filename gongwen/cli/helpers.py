@@ -56,45 +56,88 @@ REPO_MIRRORS = {
 PYPI_API = "https://pypi.org/pypi/gongwen-skill/json"
 
 
+def _match_keyword(text: str, kw_map: dict) -> tuple[str | None, str | None]:
+    """在文本里按「长关键词优先」匹配文种关键词，返回 (命中词, 文种)。
+
+    长优先是为了让"实施方案"压过"方案"、"技术方案"压过"方案"，
+    否则短词先命中会把具体文种吃掉。
+    """
+    if not text:
+        return None, None
+    for kw in sorted(kw_map, key=len, reverse=True):
+        if kw and kw in text:
+            return kw, kw_map[kw]
+    return None, None
+
+
+def _title_text(input_path: "str | Path", model=None) -> str:
+    """取「标题区」文本：前 5 个非空段落（封面 / 大标题所在区）。
+
+    只看标题区而不是全文：正文里偶然出现的「请示」「通知」不该决定文种
+    （如方案正文提到"按通知要求"）。
+    """
+    if model is None:
+        try:
+            from engine.core.document.parser import parse_docx
+            model = parse_docx(input_path)
+        except Exception as exc:
+            _logger.debug("标题区关键词判定跳过（解析失败）: %s", exc)
+            return ""
+    out: list[str] = []
+    for p in model.paragraphs:
+        t = (p.text or "").strip()
+        if t:
+            out.append(t)
+        if len(out) >= 5:
+            break
+    return "\n".join(out)
+
+
 def detect_doc_type(input_path: "str | Path", explicit: str | None,
                     model=None) -> tuple[str, str]:
     """确定文种类型，返回 (类型, 来源说明)。
 
-    优先级（v2.20）：
+    优先级（v2.21.2，逐级降级，越靠前越可信）：
       1. 用户显式 -t（最高）
-      2. 规则文件声明的 filename_keywords + 内置 TYPE_KEYWORDS（长关键词优先）
-      3. 结构特征判定（无关键词命中时）：目录/多级编号/无主送/无落款 → 非公文长文档
-      4. 关键词命中"方案"家族但结构明显是长文档 → 纠正为 technical_proposal / guideline
-         （若关键词已命中长文档专属文种如 implementation_plan，则只确认结构、不改写类型）
+      2. **文件名关键词**（`rules/official/*.yaml` 的 `filename_keywords` + 内置表，长词优先）
+      3. **标题区关键词**（文件名没命中时；前 5 个非空段落的封面/大标题）
+      4. 结构特征（目录/多级编号/无主送/无落款 → 非公文长文档）
       5. 默认 notice
 
-    说明：判定逻辑本身与文种无关（只看关键词表与结构特征），
-    新增文种只需在规则文件里写 `filename_keywords:`，无需改代码。
+    第 2、3 级命中"方案/通知"家族时，再用结构特征复核是否其实是长文档；
+    若命中的已是长文档专属文种（technical_proposal / guideline / implementation_plan），
+    则结构只用于**确认**、不改写类型。
+
+    说明：判定逻辑与文种无关（只看关键词表与结构特征），新增文种只需在规则文件里
+    写 `filename_keywords:`，无需改代码。
 
     v2.21 性能：`model` 可传入调用方已解析的文档模型，避免结构判定二次解析
     （长文档二次解析代价与首次等同，是最容易被忽略的一处重复开销）。
     """
     if explicit:
         return explicit, "用户指定"
-    stem = Path(input_path).stem
 
-    # 2) 关键词匹配：规则声明的关键词优先，内置表兜底
     kw_map = _merged_type_keywords()
-    matched_kw, matched_type = None, None
-    for kw in sorted(kw_map, key=len, reverse=True):
-        if kw and kw in stem:
-            matched_kw, matched_type = kw, kw_map[kw]
-            break
+
+    # 2) 文件名关键词（最强信号）
+    matched_kw, matched_type = _match_keyword(Path(input_path).stem, kw_map)
+    origin = f"文件名含「{matched_kw}」"
+
+    # 3) 文件名没命中 → 看标题区。扫描件/导出文件常被命名成
+    #    "扫描件001.docx""20261130.pdf"，但封面大标题写着真实文种。
+    if matched_type is None:
+        matched_kw, matched_type = _match_keyword(_title_text(input_path, model), kw_map)
+        origin = f"文档标题含「{matched_kw}」"
 
     if matched_type is None:
-        # 3) 无关键词命中：按结构特征判定是否属非公文长文档
+        # 4) 无关键词命中：按结构特征判定是否属非公文长文档
         ev = _doc_evidence(input_path, model=model)
         if ev and ev["longdoc_score"] >= 2:
             kind = "guideline" if ev["standard_like"] else "technical_proposal"
             return kind, "结构特征推断（" + "、".join(ev["signals"]) + "；无公文要素）"
         return "notice", "默认（未识别到类型关键词）"
 
-    # 4) 关键词命中"方案/通知"家族，但结构明显是长文档 → 纠正
+    # 关键词命中"方案/通知"家族，但结构明显是长文档 → 纠正
     if matched_type in _AMBIGUOUS_TYPES:
         ev = _doc_evidence(input_path, model=model)
         if ev and ev["strong_longdoc"]:
@@ -103,12 +146,12 @@ def detect_doc_type(input_path: "str | Path", explicit: str | None,
             # 它生成的就是长文档结构，若改成 technical_proposal 会拿错规则，
             # 一条骨架能查出 40+ 条假问题（v2.21.1 实测 44 条）。
             if matched_type in _LONGDOC_TYPES:
-                return matched_type, (f"文件名含「{matched_kw}」，结构确认为非公文长文档"
+                return matched_type, (f"{origin}，结构确认为非公文长文档"
                                       f"（{'、'.join(ev['signals'])}）")
             kind = "guideline" if ev["standard_like"] else "technical_proposal"
-            return kind, (f"文件名含「{matched_kw}」，但结构为非公文长文档"
+            return kind, (f"{origin}，但结构为非公文长文档"
                           f"（{'、'.join(ev['signals'])}）")
-    return matched_type, f"文件名含「{matched_kw}」推断"
+    return matched_type, f"{origin}推断"
 
 
 # 关键词命中后需用结构特征复核的文种（"方案"家族在同一单位里两种范式都存在）
