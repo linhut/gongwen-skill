@@ -334,6 +334,27 @@ def _add_page_number_field(para, para_model: Paragraph) -> None:
     """
     run_text = para_model.text if para_model.text else "{PAGE}"
 
+    # 模型文本里没有占位符时补一个：否则本轮生成的页码域会被降级成静态文字
+    # （如"第  页"），文档再被解析时 has_page_number 就变成 False，
+    # 往返一次动态页码就丢了（v2.21.1 修复，CHK-HEUR-004 误报）。
+    import re as _re
+    if '{PAGE}' not in run_text and '{NUMPAGES}' not in run_text:
+        m0 = _re.search(r'第\s*\d*\s*页', run_text)
+        if m0:
+            run_text = run_text[:m0.start()] + '第 {PAGE} 页' + run_text[m0.end():]
+        elif run_text.strip():
+            run_text = run_text.rstrip() + ' {PAGE}'
+        else:
+            run_text = '{PAGE}'
+
+    # 页码字体/字号：优先沿用该页脚段落自己的 run 格式，取不到再退回 GB/T 9704 默认。
+    # 不能一律硬编码 14pt——导则/技术方案等长文档的页码是五号(10.5pt)，
+    # 写死 14pt 会让「工具生成的文档」自己过不了自己的字号检查（v2.21.1 修复）。
+    _fmt_run = next((r for r in para_model.runs if (r.text or "").strip()), None)
+    _pn_font = (getattr(_fmt_run.format, "font_name", None) if _fmt_run else None) or PAGE_NUMBER_FONT
+    _pn_size = (getattr(_fmt_run.format, "font_size_pt", None) if _fmt_run else None) or PAGE_NUMBER_SIZE_PT
+    _pn_half_pt = str(int(round(float(_pn_size) * 2)))
+
     # 构建标准 Word 页码域 XML
     # 格式: 文本 + PAGE域 + 文本 + NUMPAGES域 + 文本
     parts = []
@@ -364,11 +385,11 @@ def _add_page_number_field(para, para_model: Paragraph) -> None:
             rFonts = OxmlElement('w:rFonts')
             # P2-5 修复：页码字体按 GB/T 9704 规范（宋体 14pt），改用 font_utils 常量
             # 而非散落的字符串字面量，保证与其它页码注入路径一致
-            rFonts.set(qn('w:eastAsia'), PAGE_NUMBER_FONT)
+            rFonts.set(qn('w:eastAsia'), _pn_font)
             rFonts.set(qn('w:ascii'), PAGE_NUMBER_LATIN_FONT)
             rPr.append(rFonts)
             sz = OxmlElement('w:sz')
-            sz.set(qn('w:val'), str(int(PAGE_NUMBER_SIZE_PT * 2)))  # 14pt
+            sz.set(qn('w:val'), _pn_half_pt)
             rPr.append(sz)
             run_el.append(rPr)
             t = OxmlElement('w:t')
@@ -388,8 +409,12 @@ def _add_page_number_field(para, para_model: Paragraph) -> None:
             instr = OxmlElement('w:r')
             rPr_instr = OxmlElement('w:rPr')
             rFonts_instr = OxmlElement('w:rFonts')
-            rFonts_instr.set(qn('w:eastAsia'), PAGE_NUMBER_FONT)
+            rFonts_instr.set(qn('w:eastAsia'), _pn_font)
+            rFonts_instr.set(qn('w:ascii'), PAGE_NUMBER_LATIN_FONT)
             rPr_instr.append(rFonts_instr)
+            sz_instr = OxmlElement('w:sz')
+            sz_instr.set(qn('w:val'), _pn_half_pt)
+            rPr_instr.append(sz_instr)
             instr.append(rPr_instr)
             instrText = OxmlElement('w:instrText')
             instrText.set(qn('xml:space'), 'preserve')
@@ -410,11 +435,11 @@ def _add_page_number_field(para, para_model: Paragraph) -> None:
             rPr_def = OxmlElement('w:rPr')
             rFonts_def = OxmlElement('w:rFonts')
             # P1-10 修复：页码默认显示值字体改用 PAGE_NUMBER_FONT 常量，不再硬编码 '宋体'
-            rFonts_def.set(qn('w:eastAsia'), PAGE_NUMBER_FONT)
+            rFonts_def.set(qn('w:eastAsia'), _pn_font)
             rFonts_def.set(qn('w:ascii'), PAGE_NUMBER_LATIN_FONT)
             rPr_def.append(rFonts_def)
             sz_def = OxmlElement('w:sz')
-            sz_def.set(qn('w:val'), '28')
+            sz_def.set(qn('w:val'), _pn_half_pt)
             rPr_def.append(sz_def)
             fld_default.append(rPr_def)
             t_def = OxmlElement('w:t')

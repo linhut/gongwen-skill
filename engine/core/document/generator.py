@@ -328,6 +328,41 @@ def _apply_page_setup(doc: Document, model: DocumentModel):
 #  Paragraph Replacement (in-place, preserving table positions)
 # ---------------------------------------------------------------------------
 
+def _pick_source_paragraph(src_p: list, para_model, used: set) -> object:
+    """为模型段落挑一个源 <w:p> 元素（按原始序号配对，不复用已占用的元素）。
+
+    背景：段落属性（`w:pPr` 里的 pStyle / 编号 / 缩进）挂在源元素上，生成器
+    不重写 pStyle。因此元素必须配给「同一个段落」，不能用模型序号按位置猜：
+    空行清理删掉 N 个空段后，model[i] 与 src_p[i] 已经错开 N 位，
+    按位置复用会把标题样式贴到正文段上（一级标题全变正文、正文变标题）。
+
+    - src_index 命中且未被占用 → 直接复用（保留样式与内联图片）；
+    - 否则新建 <w:p>，并尽量继承 pPr（插入的空行/落款要有正文字距，
+      不能落到 Word 默认段落上）。
+    """
+    from copy import deepcopy
+
+    si = getattr(para_model, "src_index", None)
+    if isinstance(si, int) and 0 <= si < len(src_p) and id(src_p[si]) not in used:
+        return src_p[si]
+
+    p_elem = OxmlElement('w:p')
+    donor = None
+    if isinstance(si, int) and 0 <= si < len(src_p):
+        donor = src_p[si]
+    elif used:
+        donor = next((e for e in reversed(src_p) if id(e) in used), None)
+    if donor is not None:
+        ppr = donor.find(qn('w:pPr'))
+        if ppr is not None:
+            # 段前分页属于「这一段」的属性，不能跟着复制给新段落
+            cloned = deepcopy(ppr)
+            for pb in cloned.findall(qn('w:pageBreakBefore')):
+                cloned.remove(pb)
+            p_elem.append(cloned)
+    return p_elem
+
+
 def _replace_paragraphs(doc: Document, model: DocumentModel):
     """
     按模型布局重建 body 中的段落与表格序列。
@@ -342,7 +377,8 @@ def _replace_paragraphs(doc: Document, model: DocumentModel):
       - 表格按其 insert_after_index 锚点放在对应段落之后（锚点 -1 置于文档最前）；
       - 未建模的源元素（sectPr、未建模表格等）保留在末尾（保留策略）。
 
-    注意：段落索引必须与模型中的 index 字段严格对齐。
+    注意：源段落元素按模型段落的 `src_index`（原始序号）配对，而非模型序号 `index`
+    ——后者会被空行清理/段落插入重排，按位置配对会导致样式整体错位。
     """
     body = doc.element.body
     p_tag = qn('w:p')
@@ -359,6 +395,7 @@ def _replace_paragraphs(doc: Document, model: DocumentModel):
     for ti, t in enumerate(model.tables):
         anchor_map.setdefault(t.insert_after_index, []).append(ti)
     used_tbl: set[int] = set()
+    used_p: set[int] = set()
 
     # 3. 构建目标序列
     seq: list = []
@@ -369,11 +406,12 @@ def _replace_paragraphs(doc: Document, model: DocumentModel):
             used_tbl.add(ti)
 
     for i, para_model in enumerate(model_paras):
-        # 段落元素：优先复用源元素（保留内联图片），超出则新建
-        if i < len(src_p):
-            p_elem = src_p[i]
-        else:
-            p_elem = OxmlElement('w:p')
+        # 段落元素：按「原始序号」复用源元素（保留样式/编号/内联图片）。
+        # ⚠️ 不能用模型序号 i——空行清理与段落插入都会重排 index，
+        #    一旦段落数与源文档不等，按位置配对就会把样式贴到隔壁段落
+        #    （v2.21.1 修复：长文档骨架经 optimize 后 一级标题 全变正文样式）。
+        p_elem = _pick_source_paragraph(src_p, para_model, used_p)
+        used_p.add(id(p_elem))
         _replace_paragraph_content(doc, p_elem, para_model)
         seq.append(p_elem)
         # 锚定在此段落之后的表格（模型表格超出源文档时跳过，由 _update_tables/_add_table 新建放置）
@@ -549,6 +587,31 @@ def _update_tables(doc: Document, model: DocumentModel):
 #  Headers & Footers
 # ---------------------------------------------------------------------------
 
+def _clear_hf_paragraph(para) -> None:
+    """清空页眉/页脚段落的文本内容，保留段落属性与图片/绘图。
+
+    只按 `para.runs` 删是不够的：PAGE 域常写成 `<w:fldSimple>` 或
+    `fldChar`/`instrText` 组合，内层 `<w:r>` 不是段落的直接子元素，
+    python-docx 的 `para.runs` 取不到，旧域就残留在页脚里，
+    新旧页码叠成 `1- 1 -`（v2.21.1 实测）。
+    """
+    p_el = para._element
+    for child in list(p_el):
+        tag = child.tag.split('}')[-1] if '}' in child.tag else child.tag
+        if tag == 'pPr':
+            continue
+        if tag == 'r':
+            has_image = any(
+                (sub.tag.split('}')[-1] if '}' in sub.tag else sub.tag) in ('drawing', 'pict')
+                for sub in child
+            )
+            if has_image:
+                continue
+            p_el.remove(child)
+        elif tag in ('fldSimple', 'hyperlink', 'fldChar', 'instrText'):
+            p_el.remove(child)
+
+
 def _update_headers_footers(doc: Document, model: DocumentModel):
     """更新页眉和页脚内容。"""
     _update_hf_list(doc, model.headers, "header")
@@ -575,9 +638,8 @@ def _update_hf_list(doc: Document, hf_models: list[HeaderFooter], hf_type: str):
                 for p_idx, para_model in enumerate(hf_model.paragraphs):
                     if p_idx < len(target.paragraphs):
                         para = target.paragraphs[p_idx]
-                        # 清除旧 runs
-                        for run in list(para.runs):
-                            run._element.getparent().remove(run._element)
+                        # 清除旧内容（含残留的 PAGE 域，不只是可见 runs）
+                        _clear_hf_paragraph(para)
                         # 如果包含页码，写入 Word 域代码而非静态文本
                         if hf_model.has_page_number:
                             _add_page_number_field(para, para_model)
@@ -594,8 +656,7 @@ def _update_hf_list(doc: Document, hf_models: list[HeaderFooter], hf_type: str):
                 # 简单文本模式
                 if target.paragraphs:
                     para = target.paragraphs[0]
-                    for run in list(para.runs):
-                        run._element.getparent().remove(run._element)
+                    _clear_hf_paragraph(para)
                     run = para.add_run(hf_model.text)
                     set_run_font(run, BODY_FONT)
 

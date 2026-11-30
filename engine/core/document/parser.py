@@ -872,6 +872,9 @@ def parse_docx(file_path: Path | str) -> DocumentModel:
     paragraphs = []
     for idx, para in enumerate(doc.paragraphs):
         parsed_para = _parse_paragraph(para, idx)
+        # 原始序号：doc.paragraphs 与 body 里的 <w:p> 一一同序，
+        # 生成器据此复用源段落元素（该段样式/编号挂在元素上，不随 index 变动）。
+        parsed_para.src_index = idx
         paragraphs.append(parsed_para)
 
     # 4.1 后处理：位置/统计启发式（补偿未排版文档的标题检测不足）

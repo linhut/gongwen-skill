@@ -131,7 +131,7 @@ def main():
     # 长文档骨架参数（仅 skeleton 类文种生效：technical_proposal / implementation_plan / guideline）
     p.add_argument("--doc-title", default=None, help="骨架封面文档名称（如 XX项目实施方案）")
     p.add_argument("--project", default=None, help="骨架封面项目名称")
-    p.add_argument("--doc-no", default=None, help="文档编号（默认 MZYDH-ITS-S-001）")
+    p.add_argument("--doc-no", default=None, help="文档编号（默认占位 XX-XXX-001）")
     p.add_argument("--unit", default=None, help="编制单位")
     p.add_argument("--version", default=None, help="版本号（默认 V1.0）")
     p.add_argument("--no-hints", action="store_true", help="章节内不写编写提示行")

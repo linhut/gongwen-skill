@@ -84,6 +84,10 @@ class Paragraph(BaseModel):
     runs: list[Run] = Field(default_factory=list)
     format: ParagraphFormat = Field(default_factory=ParagraphFormat)
     page_break: bool = False                 # 段前分页
+    # 源文档中的原始序号（仅内存态，不序列化）：
+    # index 会被空行清理/段落插入重排，而生成器必须靠「原始序号」把段落属性
+    # （样式、编号、缩进）配回正确的源 <w:p> 元素，否则段落数一变样式就整体错位。
+    src_index: Optional[int] = Field(default=None, exclude=True)
 
     # S7: heading_level 范围校验（1-9）
     @field_validator('heading_level')

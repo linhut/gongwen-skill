@@ -1051,8 +1051,9 @@ def _check_content_field(model, rule_id: str, severity: str, name: str,
 
 # 题注：图1 / 图 1-1 / 表1-1（章节式）或 表1（全文顺序式）
 _CAPTION_RE = re.compile(r"^\s*(图|表)\s*(\d+(?:\s*[-－.．]\s*\d+)?)")
-# 文档编号：MZYDH-ITS-S-001 形式（《项目技术文档格式规范》2.1）
-_DOC_NO_RE = re.compile(r"[A-Z]{2,8}(?:-[A-Z]{2,8}){2,4}-\d{3}")
+# 文档编号：<代号>-<类型>-<序号> 形式，如 PRJ-DOC-001 / MZYDH-ITS-S-001 / GW-2026-001
+# 段内允许数字（2026 这类年份段很常见），但必须以字母开头，避免把纯数字串误判为编号。
+_DOC_NO_RE = re.compile(r"(?<![A-Za-z0-9])[A-Z][A-Z0-9]{1,9}(?:-[A-Z0-9]{1,9}){1,4}-\d{2,4}(?!\d)")
 
 
 def _split_expected_list(expected) -> list[str]:
@@ -1289,7 +1290,7 @@ def _check_front_matter_field(model: DocumentModel, rule_id: str, severity: str,
                 rule_id=rule_id, check_type="content", severity=severity, name=name,
                 location="封面",
                 original_text="未检测到文档编号",
-                suggested_fix="按 MZYDH-项目代号-文档类型-序号 编号（示例 MZYDH-ITS-R-001）",
+                suggested_fix="按 项目代号-文档类型-序号 编号（示例 PRJ-DOC-001）",
                 reason=message or "技术文档应有唯一文档编号",
             ))
     return issues
@@ -1388,8 +1389,13 @@ def _check_page_number(model, rule_id, severity, name, field_path, expected, mes
 
     for hf in footers:
         for para in hf.paragraphs:
+            # 页码域由多个 run 组成：fldChar begin/separate/end 与 instrText 都不可见，
+            # 字号/字体应由「实际显示出来的文字」（前后缀与域结果数字）承担。
+            # 若不跳过这些控制 run，解析层的样式兜底会把正文字号（如 16pt）
+            # 填进控制 run，检查器就会把页码误判成字号不符（v2.21.1 修复）。
+            visible = [r for r in para.runs if (r.text or "").strip()]
             if sub_field == "font":
-                for run in para.runs:
+                for run in visible:
                     if run.format.font_name and run.format.font_name != expected:
                         issues.append(CheckIssue(
                             rule_id=rule_id, check_type="format", severity=severity,
@@ -1415,7 +1421,7 @@ def _check_page_number(model, rule_id, severity, name, field_path, expected, mes
                     exp_val = float(exp_str)
                 except (ValueError, TypeError):
                     continue
-                for run in para.runs:
+                for run in visible:
                     if run.format.font_size_pt and abs(run.format.font_size_pt - exp_val) > 0.5:
                         issues.append(CheckIssue(
                             rule_id=rule_id, check_type="format", severity=severity,

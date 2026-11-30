@@ -64,7 +64,8 @@ def detect_doc_type(input_path: "str | Path", explicit: str | None,
       1. 用户显式 -t（最高）
       2. 规则文件声明的 filename_keywords + 内置 TYPE_KEYWORDS（长关键词优先）
       3. 结构特征判定（无关键词命中时）：目录/多级编号/无主送/无落款 → 非公文长文档
-      4. 关键词命中"方案"家族但结构明显是长文档 → 纠正为 technical_proposal
+      4. 关键词命中"方案"家族但结构明显是长文档 → 纠正为 technical_proposal / guideline
+         （若关键词已命中长文档专属文种如 implementation_plan，则只确认结构、不改写类型）
       5. 默认 notice
 
     说明：判定逻辑本身与文种无关（只看关键词表与结构特征），
@@ -97,6 +98,13 @@ def detect_doc_type(input_path: "str | Path", explicit: str | None,
     if matched_type in _AMBIGUOUS_TYPES:
         ev = _doc_evidence(input_path, model=model)
         if ev and ev["strong_longdoc"]:
+            # 关键词本身已给出「长文档专属文种」时不再降级：
+            # implementation_plan 自带 skeleton.sections（封面+修订记录+目录+8 章），
+            # 它生成的就是长文档结构，若改成 technical_proposal 会拿错规则，
+            # 一条骨架能查出 40+ 条假问题（v2.21.1 实测 44 条）。
+            if matched_type in _LONGDOC_TYPES:
+                return matched_type, (f"文件名含「{matched_kw}」，结构确认为非公文长文档"
+                                      f"（{'、'.join(ev['signals'])}）")
             kind = "guideline" if ev["standard_like"] else "technical_proposal"
             return kind, (f"文件名含「{matched_kw}」，但结构为非公文长文档"
                           f"（{'、'.join(ev['signals'])}）")
@@ -105,6 +113,9 @@ def detect_doc_type(input_path: "str | Path", explicit: str | None,
 
 # 关键词命中后需用结构特征复核的文种（"方案"家族在同一单位里两种范式都存在）
 _AMBIGUOUS_TYPES = frozenset({"work_plan", "implementation_plan", "notice", "report"})
+
+# 本身就是长文档的文种：结构特征只用于确认，不用来改写类型
+_LONGDOC_TYPES = frozenset({"technical_proposal", "guideline", "implementation_plan"})
 
 # 非公文长文档的结构特征词（前置区 / 编号体系 / 公文要素缺失）
 _LONGDOC_FRONT_MARKERS = ("目录", "目 录", "目　录", "修订记录", "文档编号", "文件编号",

@@ -230,8 +230,17 @@ def _apply_page_number(model: DocumentModel, target: str, value: dict) -> None:
     alignment = value.get("alignment", "center")
     fmt = value.get("format", "{PAGE}")
 
-    # 更新所有 footer 段落：设置字体、对齐，并将文本替换为页码格式
-    for footer in model.footers:
+    # 更新页脚段落：设置字体、对齐，并将文本替换为页码格式
+    #
+    # ⚠️ 只写「该有页码的节」：多节长文档（封面 / 修订记录 / 目录 / 正文 各一节）里
+    #    封面与目录的页脚是**故意留空**的，若无差别地给所有节写页码，
+    #    等于给封面也印上"- 1 -"（v2.21.1 修复）。
+    #    判据：已有内容（含已有页码域）的页脚照写；全都为空时才全写（普通公文单节的情形）。
+    def _has_content(f) -> bool:
+        return bool((f.text or "").strip()) or any((p.text or "").strip() for p in f.paragraphs)
+
+    targets = [f for f in model.footers if _has_content(f)] or list(model.footers)
+    for footer in targets:
         for para in footer.paragraphs:
             # Set alignment
             para.format.alignment = alignment

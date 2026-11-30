@@ -11,6 +11,19 @@
 - **设置面板「默认公文类型」下拉缺 2 个文种**：`dsh/client.js` 的 `DOC_TYPES` 只有 25 项，缺 `guideline`（导则）与 `implementation_plan`（实施方案），与该处注释「与 `rules/official/*.yaml` 及 `list-types` 输出一致」不符。补齐后 **27 ↔ 27 一一对应**（已脚本校验：无缺、无多）。
 - **文种数量提法不一致**：README 支持列表「25 种」、`SKILL.md` `list-types` 说明「25 种」、README 资源库「`rules/official/*.yaml`（25 个文件）」均为旧值。统一为 **27 种文种**（规则库 29 个 YAML = 27 种类型 + `_common` / `_longdoc` 两个基座），长文档三类（技术方案 / 实施方案 / 导则）单独成行标注。
 
+### Fixed（发布级：长文档优化往返损坏文档）
+- **`optimize` 把样式贴到隔壁段落**：`generator._replace_paragraphs` 按「模型序号 i → 源 body 第 i 个 `<w:p>`」配对，而空行清理 `remove_extra_blank_lines` 会改变段落数量，于是 `model[i]` 与 `src_p[i]` 错位、源元素的 `w:pPr`（pStyle/编号/缩进）被配给别的段落——生成器本身不重写 pStyle，样式完全靠源元素承载。实测：一条 **0 问题**的实施方案骨架经 `optimize` 后长出 **11 条 P1**（一级标题全变正文、目录失标题、正文变标题）。修法：解析时记录 `Paragraph.src_index`（源文档原始序号，`exclude=True` 不进 JSON），生成器新增 `_pick_source_paragraph` 按 `src_index` 配对并防重复占用；空行/落款等新插入段落新建元素并继承邻近段落的 `pPr`（剔除 `pageBreakBefore`）。修复后三条长文档骨架往返 **0 → 0**、`技术方案` 1 → 1（既有内容提示，非新增）。
+- **`set_page_number` 给所有节写页码**：`fixer._apply_fix_set_page_number` 遍历全部 footer 无条件写入，把「封面 / 修订记录 / 目录」三节**故意留空的页脚**也印上 `- 1 -`。改为只写已有内容的页脚，全部为空时才全写（普通公文单节行为不变）。
+- **页码域残留导致新旧页码叠加**：`generator._update_hf_list` 原先只删 `para.runs`，而 PAGE 域常为 `<w:fldSimple>` 或 `fldChar`/`instrText` 组合，内层 `w:r` 不是段落直接子元素 → 旧域残留，页脚出现 `1- 1 -`。新增 `_clear_hf_paragraph`：清文本 run、`fldSimple`、`hyperlink`，保留 `pPr` 与含 `drawing`/`pict` 的 run（不动页眉 logo）。
+- **页码字号被写死 14pt**：`_add_page_number_field` 恒用 GB/T 9704 的 14pt，而导则 / 技术方案页码是五号（10.5pt）→ 工具自己生成的文档过不了自己声明的 `CHK-LD056`。改为沿用页脚段落自身 run 的字体/字号，取不到才退回常量。
+- **页码域在往返中退化为静态文字**：模型页脚文本若不含 `{PAGE}`（如「第  页」），生成时就写成静态文本，再次解析 `has_page_number` 变 False → 动态页码丢失、`CHK-HEUR-004` 误报「未检测到页码」。`_add_page_number_field` 现会在缺占位符时补齐（`第 N 页` → `第 {PAGE} 页`），保证多轮往返幂等。
+- **页码字号检查量到域控制符**：`_check_page_number` 遍历 `para.runs` 时未跳过不可见的 `fldChar` / `instrText` run，解析层样式兜底把正文字号（16pt）填进去 → 页码字号被误判。改为只校验**有文字的 run**。
+- **`implementation_plan` 自动识别被降级**：`detect_doc_type` 的「结构复核」分支把已命中的长文档专属文种一律改写成 `guideline` / `technical_proposal`。实施方案自带 `skeleton.sections`（封面+修订记录+目录+8 章），生成的正是长文档结构，降级后拿技术方案规则查自己的骨架，实测 **44 条假问题**（P1:14 / P2:30），而 `-t implementation_plan` 是 0。改为：命中 `_LONGDOC_TYPES` 时只确认结构、不改写类型。新增 `test_skeleton_roundtrip_detects_own_type` 锁死「模板生成 → 自动识别 → 回到同一文种」闭环。
+- **默认值泄漏私有项目信息**：`skeleton_builder._PLACEHOLDER` 把作者本单位的项目名与文档编号写死为默认值，任何未传 `--project` / `--doc-no` 的用户都会在封面上印出该名称。改为中性占位（`XX项目` / `XX-XXX-001` / `XX单位`），CLI help 同步。**文档编号校验正则**同时放宽：原 `[A-Z]{2,8}(?:-[A-Z]{2,8}){2,4}-\d{3}` 不接受数字段，`GW-2026-001`、`XX-XXX-001` 这类常见编号全部漏判，现允许段内数字并要求字母开头；`suggested_fix` 去掉写死的前缀示例。
+
+### Added
+- `tests/test_optimize_roundtrip_v2211.py`（7 项）：空行清理后样式归属不变、往返问题数不增加、页码字号保持五号体系；`tests/test_non_gongwen_base_v220.py` 新增骨架往返识别用例。
+
 ## v2.21.0 (2026-11-30)
 
 > 主题：**解析层性能优化**（纯 Python 算法级，零新依赖、零平台分支、不改检查结论）。
