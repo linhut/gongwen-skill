@@ -29,7 +29,7 @@ window.__ModuleLoader__.load({
     // 与 Host 侧 Config / settings.register 配对的命名空间
     var NS = "gongwen-skill";
 
-    // 25 种公文类型（与 rules/official/*.yaml 及 list-types 输出一致）
+    // 27 种文种（与 rules/official/*.yaml 及 list-types 输出一致）
     var DOC_TYPES = [
       { value: "announcement", label: "通告" },
       { value: "bill", label: "议案" },
@@ -37,7 +37,9 @@ window.__ModuleLoader__.load({
       { value: "command", label: "命令（令）" },
       { value: "communique", label: "公报" },
       { value: "decision", label: "决定" },
+      { value: "guideline", label: "导则" },
       { value: "host_speech", label: "主持词" },
+      { value: "implementation_plan", label: "实施方案" },
       { value: "instruction", label: "指示" },
       { value: "letter", label: "函" },
       { value: "meeting", label: "会议纪要" },

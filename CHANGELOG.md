@@ -4,6 +4,13 @@
   Licensed under the MIT License. See the LICENSE file for details.
 -->
 
+## Unreleased
+
+### Fixed
+- **README / SKILL.md 表格未闭合导致错误标题渲染**：`README.md`「按需给出具体命令」表格第 3 行（`生成标准模板`）缺结尾 `|`，且把多行长文档命令塞进同一单元格，Markdown 解析器在此截断表格，其后 `# 长文档：技术方案...` 注释被当成顶层标题渲染成一个突兀的大标题（用户反馈的「不合时宜的显示」）。改为表格只保留 9 行标准命令，长文档说明移至表外正文 + 独立 bash 代码块，并显式注明 `_longdoc` 与 `_common` 是**两套互不继承的体系**。`SKILL.md` 第 45 行 `dialogue-only` 行同类未闭合，一并补齐。
+- **设置面板「默认公文类型」下拉缺 2 个文种**：`dsh/client.js` 的 `DOC_TYPES` 只有 25 项，缺 `guideline`（导则）与 `implementation_plan`（实施方案），与该处注释「与 `rules/official/*.yaml` 及 `list-types` 输出一致」不符。补齐后 **27 ↔ 27 一一对应**（已脚本校验：无缺、无多）。
+- **文种数量提法不一致**：README 支持列表「25 种」、`SKILL.md` `list-types` 说明「25 种」、README 资源库「`rules/official/*.yaml`（25 个文件）」均为旧值。统一为 **27 种文种**（规则库 29 个 YAML = 27 种类型 + `_common` / `_longdoc` 两个基座），长文档三类（技术方案 / 实施方案 / 导则）单独成行标注。
+
 ## v2.21.0 (2026-11-30)
 
 > 主题：**解析层性能优化**（纯 Python 算法级，零新依赖、零平台分支、不改检查结论）。

@@ -89,22 +89,25 @@ Licensed under the MIT License. See the LICENSE file for details.
    |:---------|:-------------|
    | 检查公文格式 | `python -m gongwen check 公文.docx -t notice --json` |
    | 自动修复格式 | `python -m gongwen optimize 公文.docx -o 成品.docx -t notice --apply` |
-   | 生成标准模板 | `python -m gongwen template notice -o 通知模板.docx
-
-# 长文档：技术方案 / 实施方案 / 导则（生成封面+修订记录+目录域+章节骨架+页脚页码）
-# 注意：技术方案/导则继承非公文基座 _longdoc（A4、正文小四、1.5 倍行距），
-#       与公文规范（_common：仿宋三号、30pt 行距）是两套体系，互不继承
-python -m gongwen template technical_proposal -o 技术方案.docx \
-    --doc-title "XX项目技术方案" --project "XX项目" --unit 信息技术部 --version V1.0
-python -m gongwen check 技术方案.docx -t technical_proposal   # 结构/题注/封面要素/字号行距
-python -m gongwen template implementation_plan -o 实施方案.docx --doc-title "XX实施方案"
-python -m gongwen template guideline -o 导则.docx --doc-title "XX建设导则"
-` |
+   | 生成标准模板 | `python -m gongwen template notice -o 通知模板.docx` |
+   | 生成长文档骨架 | `python -m gongwen template technical_proposal -o 技术方案.docx`（详见表后说明） |
    | Markdown 转公文 | `python -m gongwen md2docx 草稿.md -o 正式公文.docx -t report` |
    | 内容润色（修订+批注） | `python -m gongwen optimize-content 原文.docx --changes 修订内容.json --apply --mode tracked` |
    | 注入版头/版记/页码 | `python -m gongwen header/footer/pagenum 公文.docx ...` |
    | 从标准文档学样式做模板 | `python -m gongwen style-learn 标准公文.docx -n 模板名`，之后用 `optimize -t 模板名` 套用 |
    | 安装标准字体 | `python -m gongwen font install` |
+
+   **长文档（技术方案 / 实施方案 / 导则）**继承非公文基座 `_longdoc`（A4、正文小四、1.5 倍行距），
+   与公文规范（`_common`：仿宋三号、30pt 行距）是**两套体系，互不继承**，命令如下：
+
+   ```bash
+   # 生成长文档骨架：封面 + 修订记录 + 目录域 + 章节骨架 + 页脚页码
+   python -m gongwen template technical_proposal -o 技术方案.docx \
+       --doc-title "XX项目技术方案" --project "XX项目" --unit 信息技术部 --version V1.0
+   python -m gongwen check 技术方案.docx -t technical_proposal   # 查结构/题注/封面要素/字号行距
+   python -m gongwen template implementation_plan -o 实施方案.docx --doc-title "XX实施方案"
+   python -m gongwen template guideline -o 导则.docx --doc-title "XX建设导则"
+   ```
 
 4. **解释输出**：用户执行后，把命令输出结果（问题清单、修复报告、生成文件等）发给你时，你能继续帮助解读、判断下一步操作。
 5. **注意事项**：你**不能**代替用户执行任何命令，也**不能**读取用户本地的文件内容——所有文件操作都必须由用户在你的指引下完成。
@@ -117,7 +120,7 @@ python -m gongwen template guideline -o 导则.docx --doc-title "XX建设导则"
 |:-----|:-----|:------|
 | **公文语言风格提示词库** | `prompts/style-prompts.md` | 6 套风格（庄重严谨/平实简洁/宏观概括/请示商洽/法规条文/讲话稿），每套含用词规范、句式和语气指导 |
 | **使用指引与决策速查** | `prompts/usage-prompts.md` | 最小可用指引、决策速查、每种公文类型的用法模板、常见问题解答 |
-| **公文类型规则库** | `rules/official/*.yaml`（25 个文件） | 每种公文类型的格式规范 + 内容层定义（如"请示应以'妥否，请批示'结尾""通知应以'特此通知'结尾"） |
+| **公文类型规则库** | `rules/official/*.yaml`（29 个文件 = 27 种类型 + `_common`/`_longdoc` 两基座） | 每种公文类型的格式规范 + 内容层定义（如"请示应以'妥否，请批示'结尾""通知应以'特此通知'结尾"） |
 | **通用格式标准** | `rules/official/_common.yaml` | GB/T 9704 国标全文参数：字体/字号/行距/页边距等 |
 | **技能完整指令** | `SKILL.md` | 路径路由、执行标准、质量评审、禁令清单、审稿机制 |
 
@@ -331,9 +334,11 @@ python -m gongwen wizard --answers 答案.json --dry-run  # 只打印将执行�
 
 页边距与普通公文一致（上2.8/下2.8/左2.7/右2.7 cm）；标题方正小标宋简体 24pt 居中、行距 35pt；主持人信息/日期楷体_GB2312 18pt 居中、行距 30pt；正文仿宋_GB2312 18pt 不加粗、行距 30pt exact、首行缩进 2 字符，议程引导句（"下面，进行第X项议程…"）可局部加粗；跳过版头/版记/发文字号/密级检查。（样式以最终版定稿为准）
 
-## 📚 支持的 25 种公文类型
+## 📚 支持的 27 种文种
 
-通知 · 请示 · 报告 · 函 · 会议纪要 · 纪要 · 决定 · 通告 · 公告 · 命令 · 通报 · 议案 · 批复 · 指示 · 制度 · 公报 · 意见 · 总结 · 方案/计划 · 桌签 · 技术方案 · 决议 · **新闻稿/简报** · **讲话稿** · **主持词**
+通知 · 请示 · 报告 · 函 · 会议纪要 · 纪要 · 决定 · 通告 · 公告 · 命令 · 通报 · 议案 · 批复 · 指示 · 制度 · 公报 · 意见 · 总结 · 方案/计划 · 桌签 · 决议 · **新闻稿/简报** · **讲话稿** · **主持词**
+
+非公文类长文档（独立基座 `_longdoc`）：技术方案 · 实施方案 · 导则
 
 > 每种类型对应 `rules/official/*.yaml`，含格式规则 + 内容层定义（structure/focus_checks/title 等），驱动 check/optimize/optimize-content 全链路。
 
@@ -556,7 +561,7 @@ DSH 插件支持通过配置文件管理排版参数，Agent 调用时自动注�
 
 **两种配置入口（同一数据，双向同步）**：
 
-1. **DSH Web 设置面板（推荐）**：系统设置 → **文档样式配置**（设置侧边栏平级菜单，与通用设置/模型/插件并列），页面含默认公文类型下拉（25 种）与完整排版参数（页边距/字体/行距等 39 字段）；保存后写入 DSH 官方 settings 文档，并由插件 Host 的 `scope.watch` 自动同步到 `~/.gongwen-skill/dsh-config.json`。样式模板的**学习与管理走 CLI**（`style-learn` / `style-list` / `template`，见「样式学习」章节），不占用设置面板，保持插件薄层
+1. **DSH Web 设置面板（推荐）**：系统设置 → **文档样式配置**（设置侧边栏平级菜单，与通用设置/模型/插件并列），页面含默认公文类型下拉（27 种）与完整排版参数（页边距/字体/行距等 39 字段）；保存后写入 DSH 官方 settings 文档，并由插件 Host 的 `scope.watch` 自动同步到 `~/.gongwen-skill/dsh-config.json`。样式模板的**学习与管理走 CLI**（`style-learn` / `style-list` / `template`，见「样式学习」章节），不占用设置面板，保持插件薄层
 2. **CLI / 配置文件**：直接编辑 `~/.gongwen-skill/dsh-config.json`，或通过插件 `config` 命令管理
 
 > **兼容性**：插件首次在带 settings provider 的 DSH 部署中加载时，会把已存在的 `~/.gongwen-skill/dsh-config.json` 一次性迁移进官方 settings 命名空间（仅当设置面板尚无用户覆盖时），之后以设置面板 / settings 文档为权威源，双向同步。
