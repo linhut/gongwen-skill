@@ -4,6 +4,170 @@
   Licensed under the MIT License. See the LICENSE file for details.
 -->
 
+## v2.21.0 (2026-11-30)
+
+> 主题：**解析层性能优化**（纯 Python 算法级，零新依赖、零平台分支、不改检查结论）。
+
+### Changed（性能）
+- **表格解析改 XML 直读**（`parser._parse_table` + 新增 `_read_tc_props`）：
+  弃用 `row.cells`（每行重建整张网格、需回溯 vMerge）与 `cell.text`（二次遍历 run），
+  改为遍历 `w:tr`/`w:tc` 直读 `gridSpan`/`vMerge`/`shd`/`vAlign`，文本由已解析段落拼接。
+  语义等价：横合并只出一次（col 取起始网格列）、纵合并续接格跳过（等价于原 `seen_cells` 去重）。
+  300 页样例实测这两项原合计 3.2s（占表格解析 44%），直读同批表格仅 0.01s。
+- **段落格式改直读 `w:pPr`**（`parse_paragraph_format`）：原实现逐属性走
+  `para.alignment` / `pf.line_spacing` / `pf.left_indent`，每次访问都经 `get_child_element`（内部 xpath，
+  每次重建命名空间字典）。改为一次定位 `w:pPr` 后直读 `w:jc`/`w:spacing`/`w:ind`，
+  行距三态与字符单位缩进规则逐条对齐旧实现。新增 `read_page_break()` 供段前分页复用同一 `pPr`。
+- **段落文本与 run 文本只算一遍**（新增 `paragraph_text()` / `run_text()`）：
+  原先 `para.text` 内部遍历一遍全部 run，`parse_run` 又各自再算一次 `run.text`，
+  同一份文本算两遍（样例 3.5s，占解析 29%）。现按 document order 一次聚合，
+  并把每个 `w:r` 的文本缓存给 `parse_run` 复用；超链接（`w:hyperlink`）语义保持不变。
+- **热路径 OOXML 标签常量化**：`qn()` 每次都要拼命名空间字符串（实测 63 万次调用 0.86s），
+  改为模块级 `_W_*` 常量；`_parse_paragraph` 中 `w:pPr` 只定位一次，供样式查表/段格式/分页三处复用。
+- **文种识别不再二次解析文档**（`detect_doc_type(..., model=)`）：`_doc_evidence` 可直接复用调用方
+  已解析的模型，`check`/`optimize`/`review` 已接线；关键词表改为「文本预筛再 YAML 解析」
+  （29 个规则文件仅 3 个声明 `filename_keywords`，全量 `safe_load` 约 230ms → 只解析命中文件）。
+- **检查层单次派生结果缓存**（`check_document` 内 `_check_cache`）：目录位置（`_front_matter_end`）
+  与正文段列表/小标题判定在 5 条正文规则间复用，原先每条规则都重扫 1 万段、重跑 3.5 万次小标题判定。
+  作用域限于单次调用，不跨文档累积。
+
+### Added（测试）
+- `tests/test_parser_fastpath_equiv.py`（9 项）：把**旧实现原样保留为参考实现**，逐 run / 逐段 /
+  逐单元格做等价性断言，覆盖制表符/软回车/换行/分页符/不间断连字符、超链接、行距三态、
+  字符单位缩进、段前分页、横向与纵向合并单元格、底纹与垂直对齐。
+- 锁定一处**既有检查盲区**的测试 `test_auto_line_spacing_quirk_is_preserved`：
+  python-docx 把 `auto + line=240/360/480` 特判成 SINGLE/1.5/DOUBLE，旧实现只比对
+  MULTIPLE/EXACTLY/AT_LEAST，导致单倍/1.5 倍/双倍行距被判为「未设置行距」。
+  本次为「不改检查结论」保持逐字等价，修正留作独立缺陷修复（须重跑全部文种基线）。
+
+### 实测（本机 Windows / CPython 3.14，37MB / 300 页 / 10089 段 / 95 表）
+
+| 指标 | v2.20 | v2.21 | 变化 |
+|:--|--:|--:|:--|
+| `parse_docx` | 16.3s | **7.4s** | 2.2× |
+| `check_document` | ~300ms | **~220ms** | 1.4× |
+| 文种识别 | ~250ms | **~50ms** | 5× |
+| `gongwen check` 端到端 | 19.0s | **9.4s** | 2.0× |
+| 290 段 / 8 表导则 | — | 0.5s | — |
+| 10 段通知 | — | 28ms | — |
+| 峰值内存 / 模型常驻 | 171MB / 125.7MB | 169MB / 123.7MB | 持平 |
+
+> 检查结论不变：同一样例仍为 76 个问题（P0:1 / P1:9 / P2:66）。
+> 优化手段全部为纯 Python 算法级（无 C 扩展、无多进程、无平台 API），
+> Windows / macOS / Linux 行为一致；依赖仍为 python-docx / pydantic / pyyaml 三个纯 Python 包。
+
+## v2.20.0 (2026-11-30)
+
+### Added
+- **非公文类独立基座 `rules/official/_longdoc.yaml`**：技术方案/导则不再继承公文 `_common.yaml`，
+  从机制上脱离 GB/T 9704 适用范围（不再"继承公文再逐项停用"打补丁）。基座含页面/标题/正文/表格/题注/页码
+  配置段与 `CHK-LD001~063`、`FIX-LD001~055` 全套规则；默认值取自本机定稿实测
+  （全盘 530 份去重后 8 门类抽样 28 份 + 省民宗委"指南/运行手册"系列 76 份）：
+  A4、边距 2.54/3.18、正文宋体 12pt、1.5 倍行距、章节式题注、`heading_scheme: tech`。
+- **规则继承机制 `extends:`**（`manager._resolve_extends` + `_load_merged_uncached`）：
+  文种文件顶层声明 `extends: _longdoc` 或 `_common`，加载时按 user > custom > official 解析基座；
+  实现层未提供同基座时回退 `_common`，旧文种（未声明）行为完全不变。
+- **检查器通用化（去掉文种分支）**：
+  - 启发式检查（多余空格/多余空行/必须有页码）改为 `heuristics:` 规则开关，公文基座默认全开、长文档基座按需关闭；
+  - 删除 `speech/host_speech` 的硬编码跳过（改为规则 `disabled_checks: [CHK-C030]`）；
+  - `content.*` 检查支持规则自带 `keywords:` 词表，文种要素词不再写死在代码里。
+- **`expected` 支持"允许值集合"**：字号/行距/字体/对齐可写列表（如 `[12pt, 10.5pt, 14pt]`），
+  命中任一即通过（`_parse_expected_values` / `_match_any` / `_fmt_expected`），修复建议显示为"12pt 或 10.5pt 或 14pt"；
+  覆盖正文、各级标题、表格表头/表体字号、表线粗细。
+- **前置要素"存在才管"（`optional: true`）**：长文档缺封面/目录/修订记录不再报错；
+  一旦文档已采用前置区（有目录或修订记录等标记），仍按完整集检查，避免"半套前置区"。
+- **文种自动识别双通道**（`helpers.detect_doc_type`）：规则文件 `filename_keywords` 声明关键词（长词优先）
+  + 结构特征判定（目录/修订记录、`1.1` 多级编号、无主送机关与落款、篇幅）；"方案"家族命中关键词但结构为长文档时
+  自动纠正为 `technical_proposal`；显式 `-t` 始终最优先。
+- **新增回归测试 `tests/test_non_gongwen_base_v220.py`（22 项）**：基座隔离、extends 解析、允许值集合、
+  前置要素 optional、启发式开关、文种识别（含公文/长文档两种"实施方案"）。
+
+### Changed
+- `technical_proposal.yaml` / `guideline.yaml` 重写为"基座 + 差异"：只保留章节骨架、内容要素、题注与可选项；
+  正文默认小四 12pt（原 10.5pt），标题 16/14/12pt（原 14/12/12pt），与 1225 定稿实测一致。
+- `implementation_plan.yaml` 显式声明 `extends: _common`（公文体方案，仍走 GB/T 9704）。
+- 正文字体检查只看含中文的 run（数字/英文用 Times New Roman 属常规，不再算"字体不统一"）。
+- 正文检查排除 Word 标题样式段落（`Heading N` / `标题 N`）与图表题注——长文档里表格行/未套样式小标题此前被误报。
+- 长文档可选 `body.exclude_subheadings: true`：短句、无句末标点、加粗或大于正文的"小标题"不按正文检查。
+- 检查器顺带修复 `_check_paragraph_type_field` 未接收 `em_base` 导致的 `NameError`（attachment/recipient 等含 em 期望值时必现）。
+- 三个骨架模板按新基座重新生成：技术方案（11 章）/实施方案（8 章）/导则（8 章），自检 0 P0、技术方案仅 1 条 P2 内容建议。
+- 版本号同步至 2.20.0（pyproject / `gongwen/__init__.py` / `_legacy.py` / package.json / dsh / usage-prompts）。
+
+### 实测效果（同一批定稿复测）
+- 1225 信息技术服务方案：125 项（P0 23）→ **76 项（P0 1、P1 9、P2 66）**；剩余 P0 为 Letter 纸（真实问题），
+  P1 为真实混排（仿宋/微软雅黑、沿用 20pt 行距）。
+- 场馆信息技术指南（76 份系列抽样 3 份）：**0 P0 / 0 P1**，仅 46~53 条 P2 建议。
+
+## v2.19.0 (2026-11-30)
+
+### Added
+- **非公文类长文档文种（技术方案 / 实施方案 / 导则）**：依据本机定稿与单位规范反推排版与写作规则，
+  新增 `rules/official/technical_proposal.yaml`（重写）、`implementation_plan.yaml`、`guideline.yaml`。
+  依据文档：`F://省民宗委//02_制度规范//文档规范//项目技术文档格式规范.docx`、
+  `1225…信息技术服务方案.docx`（12 章三级大纲）、`秋千项目综合演练实施方案（0917）.docx`、
+  `…场馆信息化建设导则》的通知.docx`、`…信息技术指南-蹴球场馆V1.0.docx`。
+- **骨架模板生成器（`engine/skeleton_builder.py`）**：按规则 `skeleton.sections` 生成可复用长文档骨架——
+  封面（文档编号/项目名称/文档名称/编制单位/日期，空行 3/4/6 控制间距）→ 版本及发布时间 + 修订记录表 →
+  TOC 域目录（不超三级）→ 第1章…第N章 + 编写提示 → 附录A；正文节页脚"第 X 页"（PAGE 域），
+  封面/目录/修订页不显示页码。`gongwen template <type>` 自动走骨架路径，新增
+  `--doc-title/--project/--doc-no/--unit/--version/--no-hints`。三个文种骨架自检均为 0 个 P0。
+- **技术文档编号体系识别（`parser.py`）**：新增 `第1章/第一章`、`1.1`、`1.1.1`、`1.1.1.1`、`1 概述`
+  → 1/2/3/4 级标题；`1.`（公文三级）仍为三级；`1.5倍`、`3.5%`、`5 年规划` 等数值表达不误判。
+- **新增检查字段**：`structure.sections`（章节骨架完整性，支持"实施内容|实施范围"同义写法）、
+  `caption.table|figure`（题注编号体系统一/顺序连续性/字号/对齐）、
+  `front_matter.cover|toc|revision|doc_number|references`（封面要素/目录/修订记录/文档编号/引用文件）。
+- **规则级 `heading_scheme` 与 `disabled_checks`**：`heading_scheme: tech` 时公文式序号（一、/（一）/1./（1））
+  视为章下小节，不参与一二级标题字号比对；`disabled_checks` 按文种停用公文专有检查（主送机关、抄送、落款、首句加粗、多余空行等）。
+
+### Fixed
+- **样式继承解析（`parser._style_props`）**：改为沿 `basedOn` 链从 `styles.xml` 读取，取 `w:eastAsia` 中文字体而非 `w:ascii`，
+  修复 `Length(x, 0)` 构造抛异常导致的首行缩进读取失败、`Heading 1`/正文继承字体恒为 `None` 被误报"字体不符"的问题。
+- **em 缩进基准随正文字号**：`2em` 原来固定按 16pt 折算（35pt 缩进对五号正文），改为按 `body.size` 折算
+  （技术文档 2 字符 = 21pt）；检查器与修复器（`parse_indent(value, em_base)`）同步。
+- **封面区不再误报正文格式**：目录之前的段落（封面/修订记录）不参与 `body.*` 检查；
+  封面"文档编号/版本号/编制单位/编制日期"识别为 `doc_number` / `notes` 角色，不再被当成公文大标题；
+  居中的小四 `Heading 1`（目录、附录A）不再被"居中短文本"规则压成 0 级大标题。
+- 图表题注（"表3.1.1-1 …"）不再被"黑体=一级标题"启发式误判为一级标题。
+- 修复 `checker._check_header_field` 定义行与 docstring 合并导致的 `SyntaxError`；修复修订记录表检测把
+  `Table.rows`（int）当二维数组遍历的 `TypeError`。
+- 非公文长文档不做公文式首句加粗、不插入公文式空行（`blank_line_rules` 全 0）。
+
+## v2.18.0 (2026-11-30)
+
+### Added
+- **样式学习引擎扩展（`engine/style_profile.py`）**：依据"民筹办通〔2025〕6/7号""民筹办函〔2025〕4号"等带文号定稿实测，新增学习维度——
+  表格（六边表线/表头表体字体字号/表头重复/垂直居中/表宽百分比/单元格边距/底色）、红头（字号/颜色/字符缩放/字间距/行距）、
+  发文字号（字体/字号/行距）、页码（页脚 PAGE 域字体字号与"— n —"格式）、版记行；生成的 YAML 附带 `source` / `learned_at` / `author`
+  溯源信息与 `layout_preset`（可直接作 `--layout` 版式参数）。修复 `<w:b w:val="0"/>` 被误学为加粗。
+- **版头注入参数化（`inject_header`）**：`size` / `color` / `char_scale` / `letter_spacing_pt` / `line_spacing_pt` /
+  `doc_number_line_spacing_pt` / `blank_lines` / `font` / `border_color`；超长机关名未指定 `char_scale` 时按版心自动横向压缩保持一行。
+  新增 `docs/layout_presets/民筹办_版式.json` 版式预设；`rules/official/letter.yaml` 增加 `layout_preset` 说明段。
+- **朗读件大字号贯通（用户要求：领导发言稿字体大一点，其他文种按常规）**：
+  - 文件名类型识别新增「发言稿 / 发言 / 讲话 / 致辞 / 演讲稿 → speech」「主持稿 → host_speech」（此前"XX在XX会议上的发言"会落到默认 notice 的 16pt）；
+  - `host_speech.yaml` 补一级/二级议程标题 18pt（避免继承 16pt 与正文不一）；speech / host_speech 称呼段 18pt；
+  - `md2docx`（Markdown 初稿）路径：修复 Front Matter `doc_type` 在规则加载后才解析、被静默忽略的缺陷；字号/行距/落款字体/署名日期对齐全部改取规则；
+    Markdown 转换器（`convert_markdown(model, rules)`）标题/各级标题/表格字号改取规则（旧值写死 16/22pt、表头 12pt 加粗）；
+    表格渲染按规则写表线/表头重复/垂直居中/表宽；行距回退值 33 → 30 磅，标题行距随层级取规则（讲话稿标题 35pt）。
+- **模板生成器（`template_builder`）**：标题配置改读合并后的 `doc_title`（旧代码读 `title` 永远取不到 → 所有文种标题固定 22pt）；
+  正文行距、首行缩进（em 随字号换算）、署名/日期/称呼均跟随规则；"一、/（一）/1."占位行按各级标题样式；新增讲话稿/主持词模板内容；
+  修复"现将有关事项通知如下："这类导语段被当称呼行丢失首行缩进。
+- **注册民筹办版式模板**：`~/.gongwen-skill/user_rules/民筹办通知.yaml`、`民筹办函.yaml`（由定稿学习生成，`optimize 文件.docx -t 民筹办通知`）；
+  6号文按该模板检查 20 项 → 17 项。
+
+### Changed
+- 表格规范（`_common.yaml` CHK-C051~C063 / FIX-C055 同步）：0.5 磅黑色**实线**（旧"虚线"为误用）、表头**不加粗不填色**、表头黑体四号 / 表体仿宋四号、
+  单元格左右边距 108twips、垂直居中、首行跨页重复、表宽占版心 100%；检查器/修复器/生成器/解析器同步支持 border / valign / header_repeat / width_pct。
+- 正文及各级标题行距统一 30pt、公文标题 35pt（原 33pt）；`inject` 版记行高同步 30pt。
+- 输出文件命名：分隔符由 `+` 改为 `_`，日期 `YYYY-MM-DD`，即 `标题_2026-11-27_v4.docx`；旧格式文件名中的日期段自动剥除、版本号自动 +1；
+  修改/优化已有文档时产物默认生成在**原文档所在目录**。
+- 段落角色新增 letterhead / doc_number / attachment_label / attachment_title / notes；检查器按角色选取目标，不再把红头、文号、附件标题、附注误判为正文或标题。
+
+### Fixed
+- **作者与尾部 AI 声明加固（`engine/core/document/identity.py`）**：作者统一为 Jose AI；文末声明统一为"（内容由GongWen-skill-AI生成，仅供参考）"，
+  Agent 通用声明（如"内容由AI生成，仅供参考"）与历史变体一律**改写为**该声明并去重、移至文末，不被 Agent 声明替代。
+- `user_rules` 中陈旧的完整导出副本会遮蔽官方规则（期望值停留在旧版）：已归档为 `notice_旧版完整导出_20260828.yaml`。
+- 验证：全量 `pytest tests` 143 例通过（新增 test_identity 10 例、test_naming 5 例、test_speech_typography 15 例、test_style_profile_v218 1 例等）。
+
 ## v2.17.0 (2026-11-27)
 
 ### Fixed

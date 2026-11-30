@@ -16,3 +16,4 @@ recursive-include gongwen/ *.py
 recursive-include gongwen/ py.typed
 recursive-include etc/ *.json
 recursive-include .claude-plugin *.json
+recursive-include assets/templates *.docx

@@ -129,6 +129,10 @@ def build_default_template(output_path: Path | None = None) -> Path:
         para.paragraph_format.space_after = Pt(0)
         para.paragraph_format.line_spacing = 1.0
 
+    # 核心属性作者统一；桌签为打印件，不追加文末 AI 声明
+    from engine.core.document.identity import set_document_author
+    set_document_author(doc, "会议桌签模板")
+
     # 保存为 .dotx 模板
     doc.save(str(out))
     return out

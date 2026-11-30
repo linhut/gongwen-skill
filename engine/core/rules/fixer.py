@@ -30,6 +30,23 @@ from engine.utils.logger import logger
 
 # Map YAML action names to modifier functions
 # P3-13：统一参数命名为 (model, target, value, _rules)，消除 _target/_value 混用
+def _indent_args(value, rules=None):
+    """首行缩进参数：'2em' 按规则里的正文字号折算（技术文档 10.5pt / 公文 16pt）。"""
+    from engine.utils.parse import em_base_pt
+    return value, em_base_pt(rules)
+
+
+def _spacing_args(value):
+    """行距修复参数：'1.5倍' → (24.0, 'multiple')；'30pt' → (30.0, 'exact')。
+
+    v2.19：技术文档规范用"1.5 倍行距"，规则里可直接写 "1.5倍"，此处自动换算为
+    倍数规则（模型内以 16pt/倍表示，与解析器一致）。
+    """
+    from engine.utils.parse import parse_line_spacing
+    pt, rule = parse_line_spacing(value)
+    return pt, rule
+
+
 _ACTION_MAP = {
     "set_font": lambda model, target, value, _rules: modify_font(model, target, value),
     "set_size": lambda model, target, value, _rules: modify_size(model, target, _parse_pt_value(value)),
@@ -37,16 +54,16 @@ _ACTION_MAP = {
     "set_alignment": lambda model, target, value, _rules: modify_alignment(model, target, str(value)),
     "set_align": lambda model, target, value, _rules: modify_alignment(model, target, str(value)),
     "set_line_spacing": lambda model, target, value, _rules: modify_line_spacing(
-        model, target, _parse_pt_value(value), spacing_rule="exact"
+        model, target, *_spacing_args(value)
     ),
     "set_line_spacing_multiple": lambda model, target, value, _rules: modify_line_spacing(
         model, target, _parse_pt_value(value), spacing_rule="multiple"
     ),
     "set_first_line_indent": lambda model, target, value, _rules: modify_first_line_indent(
-        model, target, _parse_indent_value(value)
+        model, target, _parse_indent_value(*_indent_args(value, _rules))
     ),
     "set_indent": lambda model, target, value, _rules: modify_first_line_indent(
-        model, target, _parse_indent_value(value)
+        model, target, _parse_indent_value(*_indent_args(value, _rules))
     ),
     "set_margins": lambda model, target, value, _rules: modify_margins(model, value),
     "set_page_margins": lambda model, target, value, _rules: modify_margins(model, value),
@@ -63,15 +80,16 @@ _ACTION_MAP = {
         protected_roles=set(value.get("protected_roles", [])) if isinstance(
             value, dict) and value.get("protected_roles") else None,
     ),
-    "strip_markdown": lambda model, target, value, _rules: convert_markdown(model),
-    "convert_markdown": lambda model, target, value, _rules: convert_markdown(model),
+    "strip_markdown": lambda model, target, value, _rules: convert_markdown(model, _rules),
+    "convert_markdown": lambda model, target, value, _rules: convert_markdown(model, _rules),
     "fix_bold_range": lambda model, target, value, _rules: fix_bold_range(
         model, doc_type=(_rules.get('_doc_type') if isinstance(_rules, dict) else None)
     ),
     "normalize_punctuation": lambda model, target, value, _rules: normalize_punctuation(model),
     "normalize_headings": lambda model, target, value, _rules: normalize_heading_content(model),
     "set_page_number": lambda model, target, value, _rules: _apply_page_number(model, target, value),
-    "fix_paragraph_type": lambda model, target, value, _rules: _apply_fix_paragraph_type(model, target, value),
+    "fix_paragraph_type": lambda model, target, value, _rules: _apply_fix_paragraph_type(
+        model, target, value, _rules),
     # 颜色统一：正文区文字统一为黑色（跳过 annotation 标注段）
     "set_color": lambda model, target, value, _rules: unify_text_color(model, str(value)),
     "unify_color": lambda model, target, value, _rules: unify_text_color(model, str(value)),
@@ -252,7 +270,8 @@ def _apply_page_number(model: DocumentModel, target: str, value: dict) -> None:
         model.footers.append(hf)
 
 
-def _apply_fix_paragraph_type(model: DocumentModel, target: str, value: Any) -> None:
+def _apply_fix_paragraph_type(model: DocumentModel, target: str, value: Any,
+                              rules: dict | None = None) -> None:
     """
     Apply paragraph-type-specific format fixes (N1: FIX-C041~C044 等规则).
 
@@ -279,7 +298,8 @@ def _apply_fix_paragraph_type(model: DocumentModel, target: str, value: Any) -> 
     if value.get("size"):
         modify_size(model, target, _parse_pt_value(value["size"]))
     if value.get("first_line_indent") is not None:
-        modify_first_line_indent(model, target, _parse_indent_value(value["first_line_indent"]))
+        modify_first_line_indent(
+            model, target, _parse_indent_value(*_indent_args(value["first_line_indent"], rules)))
 
 
 def _apply_table_style(model: DocumentModel, value: Any) -> None:
@@ -288,7 +308,7 @@ def _apply_table_style(model: DocumentModel, value: Any) -> None:
     value 格式（dict）：
         {
             "header": {"font": "黑体", "size": "12pt", "bold": true,
-                       "align": "center", "fill": "D9E2F3"},
+                       "align": "center", "fill": none},
             "body":   {"font": "仿宋_GB2312", "size": "12pt", "align": "left"},
             "cell_margin": {"top": 0, "left": 80, "bottom": 0, "right": 80},
         }
@@ -302,17 +322,45 @@ def _apply_table_style(model: DocumentModel, value: Any) -> None:
     header = value.get("header") or {}
     body = value.get("body") or {}
     margin = value.get("cell_margin")
+    border_cfg = value.get("border") or {}
+    valign = value.get("valign")
+    header_repeat = value.get("header_repeat")
+    width_pct = value.get("width_pct")
     _num_re = _re.compile(r'^[\d.,%‰]+$')
+
+    # v2.18：表线配置 "0.5pt" → 八分之一磅整数（w:sz）
+    border = None
+    if border_cfg.get("val"):
+        sz_pt = str(border_cfg.get("size", "0.5pt")).lower().replace("pt", "").strip()
+        try:
+            sz_eighth = int(round(float(sz_pt) * 8))
+        except ValueError:
+            sz_eighth = 4
+        border = {"val": str(border_cfg["val"]), "sz": sz_eighth,
+                  "color": str(border_cfg.get("color", "000000")).lstrip("#").upper()}
+    header_fill = header.get("fill")
+    header_fill = None if str(header_fill).strip().lower() in ("", "none", "auto") else header_fill
 
     for table in model.tables:
         if isinstance(margin, dict) and margin:
             base = dict(table.cell_margin or {})
             base.update(margin)
             table.cell_margin = base
+        if border is not None:
+            table.border = dict(border)
+        if valign:
+            table.valign = str(valign)
+        if header_repeat is not None:
+            table.header_repeat = bool(header_repeat)
+        if width_pct:
+            table.width_pct = float(width_pct)
+            table.alignment = table.alignment or "center"
 
         for cell in table.cells:
             is_header = cell.row == 0
             style = header if is_header else body
+            if valign:
+                cell.valign = str(valign)
             # 单元格段落 run 样式
             for p in cell.paragraphs:
                 for run in p.runs:
@@ -332,6 +380,6 @@ def _apply_table_style(model: DocumentModel, value: Any) -> None:
                         p.format.alignment = "right"
                     else:
                         p.format.alignment = str(body["align"])
-            # 表头底色
-            if is_header and header.get("fill"):
-                cell.fill = str(header["fill"])
+            # 表头底色：规则显式给出 fill（含 none）时以规则为准；none 表示清除已有底色
+            if is_header and "fill" in header:
+                cell.fill = header_fill

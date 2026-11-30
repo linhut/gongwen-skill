@@ -35,8 +35,15 @@ TYPE_KEYWORDS = {
     "指示": "instruction", "制度": "regulation", "公报": "communique",
     "意见": "opinion", "总结": "summary", "方案": "work_plan",
     "计划": "work_plan", "桌签": "table_sign", "决议": "resolution",
-    "讲话稿": "speech", "主持词": "host_speech", "新闻稿": "news", "简报": "news",
+    # v2.18：台前朗读件（领导发言/讲话/致辞）字号比常规公文大，必须落到 speech 规则，
+    # 否则"XX在XX会议上的发言.docx"会落到默认 notice（16pt）
+    "讲话稿": "speech", "发言稿": "speech", "演讲稿": "speech",
+    "致辞稿": "speech", "主持词": "host_speech", "主持稿": "host_speech",
+    "新闻稿": "news", "简报": "news",
+    "讲话": "speech", "发言": "speech", "致辞": "speech",
 }
+# 发言/讲话类文件名 → 朗读件文种（供 optimize 等路径判断是否跳过首句加粗等）
+READ_ALOUD_TYPES = frozenset({"speech", "host_speech"})
 
 # 官方镜像仓库（GitHub 为 check-update 备用判定渠道，GitCode/AtomGit 作国内镜像）
 REPO_MIRRORS = {
@@ -49,18 +56,162 @@ REPO_MIRRORS = {
 PYPI_API = "https://pypi.org/pypi/gongwen-skill/json"
 
 
-def detect_doc_type(input_path: "str | Path", explicit: str | None) -> tuple[str, str]:
-    """确定公文类型，返回 (类型, 来源说明)。
+def detect_doc_type(input_path: "str | Path", explicit: str | None,
+                    model=None) -> tuple[str, str]:
+    """确定文种类型，返回 (类型, 来源说明)。
 
-    优先级：用户显式 -t > 文件名关键词推断 > 默认 notice。
+    优先级（v2.20）：
+      1. 用户显式 -t（最高）
+      2. 规则文件声明的 filename_keywords + 内置 TYPE_KEYWORDS（长关键词优先）
+      3. 结构特征判定（无关键词命中时）：目录/多级编号/无主送/无落款 → 非公文长文档
+      4. 关键词命中"方案"家族但结构明显是长文档 → 纠正为 technical_proposal
+      5. 默认 notice
+
+    说明：判定逻辑本身与文种无关（只看关键词表与结构特征），
+    新增文种只需在规则文件里写 `filename_keywords:`，无需改代码。
+
+    v2.21 性能：`model` 可传入调用方已解析的文档模型，避免结构判定二次解析
+    （长文档二次解析代价与首次等同，是最容易被忽略的一处重复开销）。
     """
     if explicit:
         return explicit, "用户指定"
     stem = Path(input_path).stem
-    for kw, dt in sorted(TYPE_KEYWORDS.items(), key=lambda x: -len(x[0])):
-        if kw in stem:
-            return dt, f"文件名含「{kw}」推断"
-    return "notice", "默认（未识别到类型关键词）"
+
+    # 2) 关键词匹配：规则声明的关键词优先，内置表兜底
+    kw_map = _merged_type_keywords()
+    matched_kw, matched_type = None, None
+    for kw in sorted(kw_map, key=len, reverse=True):
+        if kw and kw in stem:
+            matched_kw, matched_type = kw, kw_map[kw]
+            break
+
+    if matched_type is None:
+        # 3) 无关键词命中：按结构特征判定是否属非公文长文档
+        ev = _doc_evidence(input_path, model=model)
+        if ev and ev["longdoc_score"] >= 2:
+            kind = "guideline" if ev["standard_like"] else "technical_proposal"
+            return kind, "结构特征推断（" + "、".join(ev["signals"]) + "；无公文要素）"
+        return "notice", "默认（未识别到类型关键词）"
+
+    # 4) 关键词命中"方案/通知"家族，但结构明显是长文档 → 纠正
+    if matched_type in _AMBIGUOUS_TYPES:
+        ev = _doc_evidence(input_path, model=model)
+        if ev and ev["strong_longdoc"]:
+            kind = "guideline" if ev["standard_like"] else "technical_proposal"
+            return kind, (f"文件名含「{matched_kw}」，但结构为非公文长文档"
+                          f"（{'、'.join(ev['signals'])}）")
+    return matched_type, f"文件名含「{matched_kw}」推断"
+
+
+# 关键词命中后需用结构特征复核的文种（"方案"家族在同一单位里两种范式都存在）
+_AMBIGUOUS_TYPES = frozenset({"work_plan", "implementation_plan", "notice", "report"})
+
+# 非公文长文档的结构特征词（前置区 / 编号体系 / 公文要素缺失）
+_LONGDOC_FRONT_MARKERS = ("目录", "目 录", "目　录", "修订记录", "文档编号", "文件编号",
+                          "编制单位", "版本号", "密级")
+_MULTI_NUM_RE = re.compile(r"^\d{1,2}(?:[.．]\d{1,2})+[\s\u3000、．.]")
+_CHAPTER_RE = re.compile(r"^第[一二三四五六七八九十百\d]+[章节篇]")
+_TYPE_KEYWORDS_CACHE: dict[str, object] = {"mtime": -1.0, "map": {}}
+
+
+def _merged_type_keywords() -> dict[str, str]:
+    """合并"规则文件声明的 filename_keywords"与内置 TYPE_KEYWORDS。
+
+    规则声明优先（同关键词以规则为准），并带 mtime 缓存避免每次重复读盘。
+    """
+    try:
+        from engine.config import RULES_DIR, CUSTOM_RULES_DIR, USER_RULES_DIR
+        import yaml
+        newest = 0.0
+        files = []
+        for d in (RULES_DIR, CUSTOM_RULES_DIR, USER_RULES_DIR):
+            try:
+                for p in d.glob("*.yaml"):
+                    files.append(p)
+                    newest = max(newest, p.stat().st_mtime)
+            except OSError:
+                continue
+        if _TYPE_KEYWORDS_CACHE["mtime"] == newest and _TYPE_KEYWORDS_CACHE["map"]:
+            return dict(_TYPE_KEYWORDS_CACHE["map"])  # type: ignore[arg-type]
+        mapping: dict[str, str] = dict(TYPE_KEYWORDS)
+        for f in files:
+            if f.stem.startswith("_"):
+                continue
+            try:
+                # v2.21 性能：先按文本预筛再解析 YAML。29 个规则文件共 180KB，
+                # 只有 3 个声明了 filename_keywords，全量 safe_load 约 230ms（纯 Python
+                # 实现的 PyYAML，跨平台同速），而文本查找只要微秒级。
+                text = f.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            if "filename_keywords" not in text:
+                continue
+            try:
+                data = yaml.safe_load(text) or {}
+            except Exception:
+                continue
+            kws = data.get("filename_keywords") if isinstance(data, dict) else None
+            if isinstance(kws, list):
+                for kw in kws:
+                    if isinstance(kw, str) and kw.strip():
+                        mapping[kw.strip()] = f.stem
+        _TYPE_KEYWORDS_CACHE["mtime"] = newest
+        _TYPE_KEYWORDS_CACHE["map"] = mapping
+        return dict(mapping)
+    except Exception as exc:      # 规则目录不可读时退回内置表，不影响主流程
+        _logger.debug("读取规则文件 filename_keywords 失败，退回内置表: %s", exc)
+        return dict(TYPE_KEYWORDS)
+
+
+def _doc_evidence(input_path: "str | Path", model=None) -> dict | None:
+    """解析文档，提取"是否非公文长文档"的结构证据（解析失败返回 None）。
+
+    判定与文种无关：只看版面事实——
+      * 前置区标记（目录/修订记录/文档编号/编制单位/版本号）
+      * 多级编号标题（1.1 / 1.1.1 / 第N章）
+      * 公文要素缺失（无主送机关 salutation、无落款 signature/date）
+
+    model 传入时直接复用，不再二次解析（v2.21）。
+    """
+    if model is None:
+        try:
+            from engine.core.document.parser import parse_docx
+            model = parse_docx(input_path)
+        except Exception as exc:
+            _logger.debug("文种结构判定跳过（解析失败）: %s", exc)
+            return None
+
+    paras = [p for p in model.paragraphs if (p.text or "").strip()]
+    if not paras:
+        return None
+    head = "\n".join((p.text or "").strip() for p in model.paragraphs[:80])
+    roles = {(p.role or "") for p in model.paragraphs}
+    multi = sum(1 for p in paras if _MULTI_NUM_RE.match((p.text or "").strip()))
+    chapter = sum(1 for p in paras if _CHAPTER_RE.match((p.text or "").strip()))
+
+    signals = []
+    score = 0
+    if any(m in head for m in _LONGDOC_FRONT_MARKERS):
+        signals.append("有目录/修订记录等前置区")
+        score += 1
+    if multi >= 3 or chapter >= 2:
+        signals.append(f"多级编号标题 {max(multi, chapter)} 处")
+        score += 1
+    if "salutation" not in roles and "signature" not in roles:
+        signals.append("无主送机关与落款")
+        score += 1
+    if len(paras) >= 25:
+        score += 1
+
+    # "标准文本风"：总则/术语和定义/附则/引用文件同时出现
+    standard_like = sum(1 for k in ("总则", "术语", "附则", "引用文件") if k in head) >= 3
+    return {
+        "score": score,
+        "longdoc_score": score,
+        "strong_longdoc": score >= 2 and (multi >= 3 or chapter >= 2 or "有目录/修订记录等前置区" in signals),
+        "standard_like": standard_like,
+        "signals": signals,
+    }
 
 
 def extract_dominant_style(changes: list[dict]) -> str | None:
@@ -74,33 +225,31 @@ def extract_dominant_style(changes: list[dict]) -> str | None:
 def build_output_name(input_path: "str | Path", convention: str, style: str | None = None) -> str:
     """根据命名规范构造输出文件名（不含路径，仅文件名）。
 
-    规范：
-    - 路径 A / C（格式优化 / 模板生成）：修订版+{原文档名}+{日期}+v{版本号}.docx
-    - 路径 B（内容优化对比文档）：{原文档名}+{内容风格}+{日期}+v{版本号}.docx
+    规范（v2.18，用户要求：分隔符由 "+" 改为 "_"，日期用 YYYY-MM-DD）：
+    - 路径 A / C（格式优化 / 模板生成）：{原文档名}_{日期}_v{版本号}.docx
+    - 路径 B（内容优化对比文档）：{原文档名}_{内容风格}_{日期}_v{版本号}.docx
 
-    版本叠加：若输入文件名含 +v{数字}，自动检测并 +1 作为输出版本号。
+    版本叠加：输入文件名末尾含版本号（+v2 / _v2 / -v2 / v2）时自动 +1；
+    旧格式文件名中的日期段（+20261127 / +2026-11-27）会一并剥掉，避免日期叠加。
     """
     stem = Path(input_path).stem
-    today = date.today().strftime("%Y%m%d")
+    today = date.today().strftime("%Y-%m-%d")
 
     version = 1
-    v_match = re.search(r'\+v(\d+)$', stem)
+    v_match = re.search(r'(?:^|[+_\- ])v(\d+)$', stem)
     if v_match:
         version = int(v_match.group(1)) + 1
         stem = stem[:v_match.start()]
-    else:
-        v2 = re.search(r'(?:^|[+_\- ])v(\d+)$', stem)
-        if v2:
-            version = int(v2.group(1)) + 1
-            stem = stem[:v2.start()]
+    # 剥掉旧命名遗留的日期段（+20261127 / _2026-11-27 等）
+    stem = re.sub(r'(?:^|[+_\- ])\d{4}(?:-\d{2}-\d{2}|\d{4})$', '', stem)
 
     stem = stem.rstrip('+ _-')
 
     if convention == "B":
-        style_part = f"+{style}" if style else ""
-        return f"{stem}{style_part}+{today}+v{version}.docx"
+        style_part = f"_{style}" if style else ""
+        return f"{stem}{style_part}_{today}_v{version}.docx"
     else:
-        return f"修订版+{stem}+{today}+v{version}.docx"
+        return f"{stem}_{today}_v{version}.docx"
 
 
 def parse_config_overrides(raw: str) -> dict | None:

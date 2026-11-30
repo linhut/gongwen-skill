@@ -34,7 +34,7 @@ doc_title:
   size: 22pt
   align: center
   bold: false
-  line_spacing: 33pt
+  line_spacing: 35pt
 
 # --- 新闻稿标题规范（文种分叉，P3 方案 2.3.2）---
 # 法定公文标题：事由+文种式，≤20 字；新闻稿标题：事件陈述式，≤35 字
@@ -55,7 +55,7 @@ heading_1:
   font_fallback: "SimHei"
   size: 16pt
   bold: false
-  line_spacing: 33pt
+  line_spacing: 30pt
   first_line_indent: 2em
 
 # --- 二级标题格式（（一）（二）…）---
@@ -64,7 +64,7 @@ heading_2:
   font_fallback: "KaiTi"
   size: 16pt
   bold: false
-  line_spacing: 33pt
+  line_spacing: 30pt
   first_line_indent: 2em
 
 # --- 三级标题格式（1. 2. 3.…）---
@@ -73,7 +73,7 @@ heading_3:
   font_fallback: "FangSong"
   size: 16pt
   bold: true
-  line_spacing: 33pt
+  line_spacing: 30pt
   first_line_indent: 2em
 
 # --- 四级标题格式（（1）（2）…，改动3 新增）---
@@ -82,7 +82,7 @@ heading_4:
   font_fallback: "FangSong"
   size: 16pt
   bold: false
-  line_spacing: 33pt
+  line_spacing: 30pt
   first_line_indent: 2em
 
 # --- 序号体系（改动5 新增，省筹委会规范）---
@@ -115,7 +115,7 @@ body:
   font: "仿宋_GB2312"
   font_fallback: "FangSong"
   size: 16pt
-  line_spacing: 33pt
+  line_spacing: 30pt
   first_line_indent: 2em
   align: justify
 
@@ -171,24 +171,35 @@ meeting_date:
   bold: false
 
 # --- 表格格式 ---
+# v2.18 依据"民筹办通〔2025〕6号"等带文号定稿实测 + GB/T 9704 单色印制通则：
+#   - 表线：0.5 磅黑色实线（旧版"虚线"为误用，定稿表格均为 single/4/000000）
+#   - 表头不加底色（旧版浅蓝灰 D9E2F3 不符合单色印制；需要时由单位模板覆盖）
+#   - 表头黑体四号(14pt)不加粗（黑体本身已够重）、表体仿宋_GB2312 四号(14pt)
+#   - 单元格左右边距 108twips（约 0.19cm，定稿实测）、垂直居中、首行跨页重复
 table:
+  border:
+    val: "single"
+    size: 0.5pt
+    color: "000000"
   header:
     font: "黑体"
-    size: 12pt
-    bold: true
+    size: 14pt
+    bold: false
     align: center
-    border: "single"
-    fill: "D9E2F3"       # 浅蓝灰底色
+    fill: none              # 单色印制，默认无底色
   body:
     font: "仿宋_GB2312"
-    size: 12pt
+    size: 14pt
     bold: false
-    align: left           # 默认左对齐，智能对齐规则覆盖
+    align: left             # 默认左对齐，智能对齐规则覆盖（短文本居中、数字右对齐）
+  valign: center            # 单元格垂直居中
+  header_repeat: true       # 首行为表头，跨页自动重复
+  width_pct: 100            # 表宽占版心 100%
   cell_margin:
     top: 0
-    left: 80              # 单元格左右边距（twips）
+    left: 108               # 单元格左右边距（twips）
     bottom: 0
-    right: 80
+    right: 108
 
 # ============================================================
 #  通用检查规则（共29条）
@@ -257,8 +268,8 @@ check_rules:
     name: "公文大标题行距检查"
     severity: P1
     field: title.line_spacing
-    expected: 33pt
-    message: "公文标题行距应为33磅（与 doc_title 模板定义一致，P1-9 统一）"
+    expected: 35pt
+    message: "公文标题行距应为35磅（二号小标宋标题惯例；民筹办定稿实测）"
 
   # --- 一级标题检查 (CHK-C009, C014, C022, C032) ---
   - id: CHK-C009
@@ -286,8 +297,8 @@ check_rules:
     name: "一级标题行距检查"
     severity: P1
     field: heading_1.line_spacing
-    expected: 33pt
-    message: "一级标题行距应为33磅（与标题样式配置一致，改动2统一）"
+    expected: 30pt
+    message: "一级标题行距应为30磅（与标题样式配置一致，改动2统一）"
 
   # --- 二级标题检查 (CHK-C010, C015) ---
   - id: CHK-C010
@@ -308,8 +319,8 @@ check_rules:
     name: "二级标题行距检查"
     severity: P1
     field: heading_2.line_spacing
-    expected: 33pt
-    message: "二级标题行距应为33磅（与标题样式配置一致，改动2统一）"
+    expected: 30pt
+    message: "二级标题行距应为30磅（与标题样式配置一致，改动2统一）"
 
   - id: CHK-C036
     name: "二级标题左空二字检查"
@@ -337,8 +348,8 @@ check_rules:
     name: "三级标题行距检查"
     severity: P1
     field: heading_3.line_spacing
-    expected: 33pt
-    message: "三级标题行距应为33磅（与标题样式配置一致，改动2统一）"
+    expected: 30pt
+    message: "三级标题行距应为30磅（与标题样式配置一致，改动2统一）"
 
   - id: CHK-C038
     name: "三级标题左空二字检查"
@@ -366,8 +377,8 @@ check_rules:
     name: "四级标题行距检查"
     severity: P1
     field: heading_4.line_spacing
-    expected: 33pt
-    message: "四级标题行距应为33磅（与标题样式配置一致）"
+    expected: 30pt
+    message: "四级标题行距应为30磅（与标题样式配置一致）"
 
   - id: CHK-C050
     name: "四级标题左空二字检查"
@@ -395,8 +406,8 @@ check_rules:
     name: "正文行距检查"
     severity: P1
     field: body.line_spacing
-    expected: 33pt
-    message: "正文行距应为固定值33磅（与标题行距统一）"
+    expected: 30pt
+    message: "正文行距应为固定值30磅（GB/T 9704 每面22行≈30磅；民筹办定稿实测）"
 
   - id: CHK-C012
     name: "正文首行缩进检查"
@@ -557,9 +568,9 @@ check_rules:
     expected: "14pt"
     message: "页码应使用四号字(14pt)（GB/T 9704标准）"
 
-  # --- 表格样式检查 (CHK-C051~C058，V2.3) ---
-  # 对应 _common.yaml table 配置块（表头黑体12pt加粗居中+浅蓝灰底色、表体仿宋12pt、
-  # 单元格左右边距80twips）。此前为死配置，无 CHK 规则也从不被检查。
+  # --- 表格样式检查 (CHK-C051~C063，V2.3 / v2.18) ---
+  # 对应 _common.yaml table 配置块（表头黑体14pt不加粗居中无底色、表体仿宋14pt、
+  # 0.5 磅黑色实线、单元格垂直居中、表头跨页重复、单元格左右边距108twips）。
   - id: CHK-C051
     name: "表头字体检查"
     severity: P2
@@ -571,15 +582,15 @@ check_rules:
     name: "表头字号检查"
     severity: P2
     field: table.header.size
-    expected: "12pt"
-    message: "表格表头应使用小四号字(12pt)（table 配置规范）"
+    expected: "14pt"
+    message: "表格表头应使用四号字(14pt)（民筹办定稿实测；列数多时可由单位模板改为小四）"
 
   - id: CHK-C053
     name: "表头加粗检查"
     severity: P2
     field: table.header.bold
-    expected: true
-    message: "表格表头应加粗（table 配置规范）"
+    expected: false
+    message: "表格表头用黑体即可，不应再加粗（黑体本身已够重）"
 
   - id: CHK-C054
     name: "表头对齐检查"
@@ -592,8 +603,8 @@ check_rules:
     name: "表头底色检查"
     severity: P2
     field: table.header.fill
-    expected: "D9E2F3"
-    message: "表格表头应使用浅蓝灰底色 D9E2F3（table 配置规范）"
+    expected: "none"
+    message: "公文表格单色印制，表头不应有底色（GB/T 9704 通则）"
 
   - id: CHK-C056
     name: "表体字体检查"
@@ -606,15 +617,50 @@ check_rules:
     name: "表体字号检查"
     severity: P2
     field: table.body.size
-    expected: "12pt"
-    message: "表格表体应使用小四号字(12pt)（table 配置规范）"
+    expected: "14pt"
+    message: "表格表体应使用四号字(14pt)（民筹办定稿实测；列数多时可由单位模板改为小四）"
 
   - id: CHK-C058
     name: "单元格左边距检查"
     severity: P2
     field: table.cell_margin.left
-    expected: 80
-    message: "表格单元格左右边距应为80twips（table 配置规范）"
+    expected: 108
+    message: "表格单元格左右边距应为108twips（民筹办定稿实测）"
+
+  - id: CHK-C059
+    name: "表线线型检查"
+    severity: P2
+    field: table.border.val
+    expected: "single"
+    message: "表线应为实线（公文表格不用虚线）"
+
+  - id: CHK-C060
+    name: "表线粗细检查"
+    severity: P2
+    field: table.border.size
+    expected: "0.5pt"
+    message: "表线应为 0.5 磅（w:sz=4）"
+
+  - id: CHK-C061
+    name: "表线颜色检查"
+    severity: P2
+    field: table.border.color
+    expected: "000000"
+    message: "表线应为黑色（单色印制）"
+
+  - id: CHK-C062
+    name: "单元格垂直对齐检查"
+    severity: P2
+    field: table.valign
+    expected: "center"
+    message: "表格单元格应垂直居中"
+
+  - id: CHK-C063
+    name: "表头跨页重复检查"
+    severity: P2
+    field: table.header_repeat
+    expected: true
+    message: "表格首行应设为重复表头（跨页自动重复）"
 
 # ============================================================
 #  通用修复规则（共23条）
@@ -658,7 +704,7 @@ fix_rules:
     ref_check: CHK-C006
     action: set_line_spacing
     target: body
-    value: 33pt
+    value: 30pt
 
   # --- 页面设置修复 ---
   - id: FIX-C003
@@ -679,27 +725,36 @@ fix_rules:
       width_mm: 210
       height_mm: 297
 
-  # V2.3：表格样式修复（set_table_style，对齐 _common.yaml table 配置块）
+  # V2.3 / v2.18：表格样式修复（set_table_style，对齐 _common.yaml table 配置块）
+  # 一条修复规则覆盖 CHK-C051~C063：表头黑体14pt不加粗无底色、表体仿宋14pt、
+  # 0.5 磅黑色实线、垂直居中、表头跨页重复、单元格边距108twips。
   - id: FIX-C055
     ref_check: CHK-C051
     action: set_table_style
     target: all
     value:
+      border:
+        val: single
+        size: 0.5pt
+        color: "000000"
       header:
         font: "黑体"
-        size: 12pt
-        bold: true
+        size: 14pt
+        bold: false
         align: center
-        fill: "D9E2F3"
+        fill: none
       body:
         font: "仿宋_GB2312"
-        size: 12pt
+        size: 14pt
         align: left
+      valign: center
+      header_repeat: true
+      width_pct: 100
       cell_margin:
         top: 0
-        left: 80
+        left: 108
         bottom: 0
-        right: 80
+        right: 108
 
   # --- 大标题修复 ---
   - id: FIX-C016
@@ -724,7 +779,7 @@ fix_rules:
     ref_check: CHK-C033
     action: set_line_spacing
     target: doc_title
-    value: 33pt
+    value: 35pt
 
   # --- 一级标题修复 ---
   - id: FIX-C006
@@ -749,7 +804,7 @@ fix_rules:
     ref_check: CHK-C032
     action: set_line_spacing
     target: heading_1
-    value: 33pt
+    value: 30pt
 
   # --- 二级标题修复 ---
   - id: FIX-C007
@@ -768,7 +823,7 @@ fix_rules:
     ref_check: CHK-C035
     action: set_line_spacing
     target: heading_2
-    value: 33pt
+    value: 30pt
 
   - id: FIX-C034
     ref_check: CHK-C036
@@ -798,7 +853,7 @@ fix_rules:
     ref_check: CHK-C037
     action: set_line_spacing
     target: heading_3
-    value: 33pt
+    value: 30pt
 
   - id: FIX-C036
     ref_check: CHK-C038
@@ -823,7 +878,7 @@ fix_rules:
     ref_check: CHK-C049
     action: set_line_spacing
     target: heading_4
-    value: 33pt
+    value: 30pt
 
   - id: FIX-C050
     ref_check: CHK-C050

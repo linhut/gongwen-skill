@@ -56,6 +56,12 @@ class StyleProfile:
         self.body: Dict[str, Any] = {}            # 正文样式
         self.signature: Dict[str, Any] = {}       # 落款样式
         self.date: Dict[str, Any] = {}            # 日期样式
+        self.letterhead: Dict[str, Any] = {}      # 发文机关标志（红头）
+        self.doc_number: Dict[str, Any] = {}      # 发文字号
+        self.table: Dict[str, Any] = {}           # 表格样式（v2.18）
+        self.page_number: Dict[str, Any] = {}     # 页码样式（页脚域）
+        self.notes: Dict[str, Any] = {}           # 版记/附注（抄送、印发、联系人）
+        self.source: str = ''                     # 学习来源文件（溯源）
         self.detected_roles: Dict[str, int] = {}  # 各角色段落数
 
     def summary(self) -> str:
@@ -66,6 +72,18 @@ class StyleProfile:
         if self.margins:
             lines.append(f"  页边距: 上{self.margins.get('top')} 下{self.margins.get('bottom')} "
                          f"左{self.margins.get('left')} 右{self.margins.get('right')}")
+        if self.letterhead:
+            lh = self.letterhead
+            lines.append(f"  红头: {lh.get('font', '?')} {lh.get('size_pt', '?')}pt "
+                         f"颜色={lh.get('color', '?')} 缩放={lh.get('char_scale', 100)}%")
+        if self.doc_number:
+            lines.append(f"  文号: {self.doc_number.get('font', '?')} {self.doc_number.get('size_pt', '?')}pt")
+        if self.table:
+            t = self.table
+            lines.append(f"  表格: {t.get('header', {}).get('font', '?')} "
+                         f"{t.get('header', {}).get('size_pt', '?')}pt / "
+                         f"{t.get('body', {}).get('font', '?')} {t.get('body', {}).get('size_pt', '?')}pt "
+                         f"线={t.get('border', {}).get('size_pt', '?')}pt")
         for role, name in [('doc_title', '标题'), ('heading_1', '一级标题'), ('body', '正文'),
                            ('signature', '落款'), ('date', '日期')]:
             s = getattr(self, role)
@@ -80,6 +98,13 @@ class StyleProfile:
 # ---------------------------------------------------------------------------
 #  OOXML 读取
 # ---------------------------------------------------------------------------
+
+
+def _w_attr(el, attr: str, default: int) -> int:
+    """取 XML 属性里的整数 twips 值（非数字/缺失返回 default）。"""
+    v = (el.get(attr) or '') if el is not None else ''
+    return int(v) if v.isdigit() else default
+
 
 def _load_document_xml(docx_path: str | Path) -> etree._Element:
     with zipfile.ZipFile(docx_path) as z:
@@ -121,10 +146,16 @@ def _extract_run_style(rPr) -> Dict[str, Any]:
         except (ValueError, TypeError) as e:
             _logger.warning(f"字号解析失败: {e}")
 
-    if rPr.find(f'{{{W}}}b') is not None:
-        style['bold'] = True
+    _b = rPr.find(f'{{{W}}}b')
+    if _b is not None:
+        # <w:b w:val="0"/> 表示显式不加粗（v2.18 修复：旧逻辑见元素即判加粗）
+        _bv = (_b.get(f'{{{W}}}val') or '').strip().lower()
+        style['bold'] = _bv not in ('0', 'false', 'off')
     if rPr.find(f'{{{W}}}i') is not None:
         style['italic'] = True
+    color = rPr.find(f'{{{W}}}color')
+    if color is not None and color.get(f'{{{W}}}val'):
+        style['color'] = str(color.get(f'{{{W}}}val')).upper()
 
     # 字间距（字符间距，twentieths of a point）— 关键细微属性
     spacing = rPr.find(f'{{{W}}}spacing')
@@ -354,13 +385,13 @@ def learn_style_profile(docx_path: str | Path) -> StyleProfile:
         size = first_run.get('size_pt', 0)
         _font = first_run.get('font', '')  # noqa: F841
 
-        # 红头版头：超大字号（>=36pt）居中，跳过学习（不计入 doc_title/body）
-        if size >= 36 and align == 'center':
+        # 红头版头：超大字号（>=36pt）居中或红色大字，单独学习为 letterhead（不计入 doc_title/body）
+        _color = str(first_run.get('color') or '').upper()
+        if (size >= 36 and align == 'center') or (size >= 24 and _color in ('FF0000', 'E00000', 'C00000')):
             role = 'letterhead'
-        # 发文字号：居中、含〔〕或【】、字小、文本短（如 民筹办函〔2026〕 号），跳过学习
-        elif align == 'center' and ('〔' in texts or '【' in texts) \
-                and size <= 18 and len(texts) < 30:
-            role = 'letterhead'
+        # 发文字号：居中、含〔〕或【】、字小、文本短（如 民筹办函〔2026〕 号）
+        elif ('〔' in texts or '【' in texts) and len(texts) < 30:
+            role = 'doc_number'
         elif idx == 0 and align == 'center':
             role = 'doc_title'
         elif size >= 20 and align == 'center':
@@ -405,10 +436,171 @@ def learn_style_profile(docx_path: str | Path) -> StyleProfile:
 
     for role, attr in [('doc_title', 'doc_title'), ('heading_1', 'heading_1'),
                        ('heading_2', 'heading_2'), ('heading_3', 'heading_3'),
-                       ('body', 'body'), ('signature', 'signature'), ('date', 'date')]:
+                       ('body', 'body'), ('signature', 'signature'), ('date', 'date'),
+                       ('letterhead', 'letterhead'), ('doc_number', 'doc_number')]:
         setattr(profile, attr, _dominant(role_groups.get(role, [])))
 
+    # ---- 版记/附注：抄送、印发、联系人（末尾区域的说明性行）----
+    note_styles: List[Dict[str, Any]] = []
+    for p in para_nodes[-12:]:
+        texts = ''.join(t.text or '' for t in p.iter(f'{{{W}}}t')).strip()
+        if not (texts.startswith('抄送') or texts.startswith('（联系人') or texts.endswith('印')
+                or texts.startswith('抄送：')):
+            continue
+        _rs = []
+        for r in p.findall(f'{{{W}}}r'):
+            if ''.join(t.text or '' for t in r.iter(f'{{{W}}}t')).strip():
+                _rs.append(_extract_run_style(r.find(f'{{{W}}}rPr')))
+        if _rs:
+            _m = dict(_rs[0])
+            _m.update(_extract_para_style(p.find(f'{{{W}}}pPr')))
+            note_styles.append(_m)
+    profile.notes = _dominant(note_styles)
+
+    # ---- 表格样式（v2.18：民筹办定稿实测维度）----
+    profile.table = _learn_tables(body)
+    # ---- 页码样式（页脚 PAGE 域）----
+    profile.page_number = _learn_page_number(docx_path)
+    profile.source = str(Path(docx_path).name)
     return profile
+
+
+def _learn_tables(body) -> Dict[str, Any]:
+    """从文档表格学习表格样式：表线/表头/表体/表头重复/垂直居中/表宽/单元格边距/底色。"""
+    def _mode(vals: List[Any]) -> Any:
+        import json
+        clean = [v for v in vals if v not in (None, '')]
+        if not clean:
+            return None
+        keyed = Counter(json.dumps(v, sort_keys=True, ensure_ascii=False, default=str) for v in clean)
+        top = keyed.most_common(1)[0][0]
+        return json.loads(top)
+
+    borders, hdr_runs, body_runs, header_repeat, valigns, widths, margins, fills = \
+        [], [], [], [], [], [], [], []
+    for tbl in body.iter(f'{{{W}}}tbl'):
+        tblPr = tbl.find(f'{{{W}}}tblPr')
+        if tblPr is not None:
+            tb = tblPr.find(f'{{{W}}}tblBorders')
+            if tb is not None:
+                top = tb.find(f'{{{W}}}top')
+                if top is not None and top.get(f'{{{W}}}val') not in (None, 'nil', 'none'):
+                    sz = (top.get(f'{{{W}}}sz') or '0')
+                    _bcolor = (top.get(f'{{{W}}}color') or 'auto').upper()
+                    borders.append({
+                        'val': top.get(f'{{{W}}}val'),
+                        'size_pt': (int(sz) / 8.0) if sz.isdigit() else None,
+                        'color': '000000' if _bcolor == 'AUTO' else _bcolor,
+                    })
+            tw = tblPr.find(f'{{{W}}}tblW')
+            if tw is not None and tw.get(f'{{{W}}}type') == 'pct':
+                try:
+                    widths.append(round(int(tw.get(f'{{{W}}}w')) / 50.0))
+                except (TypeError, ValueError):
+                    pass
+            cm = tblPr.find(f'{{{W}}}tblCellMar')
+            if cm is not None:
+                left, right = cm.find(f'{{{W}}}left'), cm.find(f'{{{W}}}right')
+                margins.append({
+                    'left': _w_attr(left, f'{{{W}}}w', 108),
+                    'right': _w_attr(right, f'{{{W}}}w', 108),
+                })
+        rows = tbl.findall(f'{{{W}}}tr')
+        for ri, tr in enumerate(rows):
+            trPr = tr.find(f'{{{W}}}trPr')
+            if ri == 0 and trPr is not None and trPr.find(f'{{{W}}}tblHeader') is not None:
+                header_repeat.append(True)
+            for tc in tr.findall(f'{{{W}}}tc'):
+                tcPr = tc.find(f'{{{W}}}tcPr')
+                if tcPr is not None:
+                    va = tcPr.find(f'{{{W}}}vAlign')
+                    if va is not None:
+                        valigns.append(va.get(f'{{{W}}}val'))
+                    shd = tcPr.find(f'{{{W}}}shd')
+                    if ri == 0 and shd is not None and shd.get(f'{{{W}}}fill') not in (None, 'auto', 'FFFFFF'):
+                        fills.append(shd.get(f'{{{W}}}fill').upper())
+                target = hdr_runs if ri == 0 else body_runs
+                for r in tc.iter(f'{{{W}}}r'):
+                    if ''.join(t.text or '' for t in r.iter(f'{{{W}}}t')).strip():
+                        target.append(_extract_run_style(r.find(f'{{{W}}}rPr')))
+    if not (hdr_runs or body_runs):
+        return {}
+
+    def _dom(rs: List[Dict[str, Any]]) -> Dict[str, Any]:
+        font = _mode([r.get('font') for r in rs])
+        size = _mode([r.get('size_pt') for r in rs])
+        bold = _mode([r.get('bold') for r in rs])
+        out: Dict[str, Any] = {}
+        if font:
+            out['font'] = font
+        if size:
+            out['size_pt'] = size
+        out['bold'] = bool(bold)
+        return out
+
+    result: Dict[str, Any] = {'header': _dom(hdr_runs), 'body': _dom(body_runs)}
+    if borders:
+        result['border'] = _mode(borders)
+    if header_repeat:
+        result['header_repeat'] = _mode(header_repeat)
+    if valigns:
+        result['valign'] = _mode(valigns)
+    if widths:
+        result['width_pct'] = _mode(widths)
+    if margins:
+        result['cell_margin'] = _mode(margins)
+    result['header_fill'] = _mode(fills) or 'none'
+    return result
+
+
+def _learn_page_number(docx_path: str | Path) -> Dict[str, Any]:
+    """从页脚 PAGE 域学习页码样式：字体、字号、前后缀（如 — n — / - n -）。"""
+    try:
+        import json
+        with zipfile.ZipFile(docx_path) as z:
+            footers = sorted(n for n in z.namelist() if re.match(r'word/footer\d*\.xml$', n))
+            candidates: List[Dict[str, Any]] = []
+            for name in footers:
+                root = etree.fromstring(z.read(name))
+                for p in root.iter(f'{{{W}}}p'):
+                    instr = ''.join(t.text or '' for t in p.iter(f'{{{W}}}instrText'))
+                    if 'PAGE' not in instr.upper():
+                        continue
+                    runs = p.findall(f'{{{W}}}r')
+                    texts_before, texts_after, seen_field = [], [], False
+                    sizes, fonts = [], []
+                    for r in runs:
+                        rs = _extract_run_style(r.find(f'{{{W}}}rPr'))
+                        if rs.get('size_pt'):
+                            sizes.append(rs['size_pt'])
+                        if rs.get('font'):
+                            fonts.append(rs['font'])
+                        fld = r.find(f'{{{W}}}fldChar')
+                        if fld is not None:
+                            if fld.get(f'{{{W}}}fldCharType') == 'separate':
+                                seen_field = True
+                            continue
+                        t = r.find(f'{{{W}}}t')
+                        if t is None:
+                            continue
+                        (texts_after if seen_field else texts_before).append(t.text or '')
+                    fmt = ''.join(texts_before) + '{PAGE}' + ''.join(texts_after)
+                    # 域结果缓存中的页码数字（如 "— 2 —" 的 2）不属于格式，剥掉
+                    fmt = re.sub(r'(\{PAGE\})\s*\d+', r'\1', fmt)
+                    jc = p.find(f'{{{W}}}pPr/{{{W}}}jc')
+                    candidates.append({
+                        'font': Counter(fonts).most_common(1)[0][0] if fonts else '宋体',
+                        'size_pt': Counter(sizes).most_common(1)[0][0] if sizes else 14,
+                        'format': fmt,
+                        'jc': jc.get(f'{{{W}}}val') if jc is not None else None,
+                    })
+            if candidates:
+                # 优先带前后缀（— n —）的页码；否则取字号最大的页脚域
+                candidates.sort(key=lambda c: (c['format'] != '{PAGE}', c['size_pt']), reverse=True)
+                return json.loads(json.dumps(candidates[0]))
+    except Exception as e:  # noqa: BLE001
+        _logger.debug(f"页码样式学习失败: {e}")
+    return {}
 
 
 # ---------------------------------------------------------------------------
@@ -486,5 +678,67 @@ def build_user_rule_yaml(profile: StyleProfile, template_name: str) -> str:
     date_s = _section(profile.date)
     if date_s:
         doc['date'] = date_s
+
+    # ---- 表格样式（v2.18）----
+    t = profile.table or {}
+    if t.get('header') or t.get('body'):
+        table: Dict[str, Any] = {}
+        if t.get('border'):
+            b = dict(t['border'])
+            if b.get('size_pt'):
+                b['size'] = f"{b['size_pt']}pt"
+                del b['size_pt']
+            table['border'] = b
+        for key in ('header', 'body'):
+            if t.get(key):
+                sec = dict(t[key])
+                if sec.get('size_pt'):
+                    sec['size'] = f"{sec.pop('size_pt')}pt"
+                sec['bold'] = bool(sec.get('bold'))
+                table[key] = sec
+        if t.get('header_fill'):
+            table.setdefault('header', {})['fill'] = t['header_fill']
+        for key in ('valign', 'header_repeat', 'width_pct'):
+            if t.get(key) is not None:
+                table[key] = t[key]
+        if t.get('cell_margin'):
+            table['cell_margin'] = {'top': 0, 'bottom': 0, **t['cell_margin']}
+        doc['table'] = table
+
+    # ---- 版式预设（红头 / 文号 / 页码）----
+    layout: Dict[str, Any] = {}
+    lh = profile.letterhead or {}
+    if lh.get('size_pt'):
+        hdr: Dict[str, Any] = {'size': lh['size_pt']}
+        if lh.get('font'):
+            hdr['font'] = lh['font']
+        if lh.get('color'):
+            hdr['color'] = lh['color']
+        if lh.get('char_scale'):
+            hdr['char_scale'] = int(lh['char_scale'])
+        if lh.get('char_spacing'):
+            hdr['letter_spacing_pt'] = lh['char_spacing']
+        if lh.get('line_spacing') and lh.get('line_rule') == 'exact':
+            hdr['line_spacing_pt'] = lh['line_spacing']
+        dn = profile.doc_number or {}
+        if dn.get('line_spacing') and dn.get('line_rule') == 'exact':
+            hdr['doc_number_line_spacing_pt'] = dn['line_spacing']
+        layout['header'] = hdr
+    pn = profile.page_number or {}
+    if pn:
+        layout['page_number'] = {
+            'enabled': True, 'font': pn.get('font', '宋体'), 'size': pn.get('size_pt', 14),
+            'format': pn.get('format', '- {PAGE} -'),
+            'alignment': {'right': 'right', 'center': 'center', 'left': 'left'}.get(pn.get('jc'), 'right'),
+        }
+    if layout:
+        doc['layout_preset'] = layout
+
+    # ---- 溯源信息 ----
+    from datetime import datetime
+    from engine.core.document.identity import AUTHOR
+    doc['source'] = profile.source or ''
+    doc['learned_at'] = datetime.now().strftime('%Y-%m-%d')
+    doc['author'] = AUTHOR
 
     return yaml.dump(doc, allow_unicode=True, default_flow_style=False, sort_keys=False)

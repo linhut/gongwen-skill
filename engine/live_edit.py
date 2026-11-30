@@ -300,10 +300,11 @@ class LiveEditSession:
     def finalize_both(self, output_base: str | Path, style: str = "庄重严谨",
                       version: int = 1) -> tuple[Path, Path | None]:
         """
-        用户确认无更多优化后，同时输出两份文档，文件名遵循 SKILL.md 命名规范：
+        用户确认无更多优化后，同时输出两份文档，文件名遵循 SKILL.md 命名规范
+        （v2.18：分隔符 "_"，日期 YYYY-MM-DD）：
 
-        - 干净版（路径 A 规则）：修订版+{原文档名}+{日期}+v{版本号}.docx
-        - 差异对比版（路径 B 规则）：{原文档名}+{内容风格}+{日期}+v{版本号}.docx
+        - 干净版（路径 A 规则）：{原文档名}_{日期}_v{版本号}.docx
+        - 差异对比版（路径 B 规则）：{原文档名}_{内容风格}_{日期}_v{版本号}.docx
 
         Args:
             output_base: 文档名称基础（不含路径和扩展名），如"关于XX的通知"
@@ -319,12 +320,12 @@ class LiveEditSession:
         today_str = date.today().strftime("%Y-%m-%d")
         stem = str(output_base).replace(".docx", "")
 
-        # 干净版 → 路径 A 规则：修订版+{原文档名}+{日期}+v{版本号}.docx
-        clean_name = f"修订版+{stem}+{today_str}+v{version}.docx"
+        # 干净版 → 路径 A 规则：{原文档名}_{日期}_v{版本号}.docx
+        clean_name = f"{stem}_{today_str}_v{version}.docx"
         clean_path = Path(self.docx_path).parent / clean_name
 
-        # 差异对比版 → 路径 B 规则：{原文档名}+{内容风格}+{日期}+v{版本号}.docx
-        diff_name = f"{stem}+{style}+{today_str}+v{version}.docx"
+        # 差异对比版 → 路径 B 规则：{原文档名}_{内容风格}_{日期}_v{版本号}.docx
+        diff_name = f"{stem}_{style}_{today_str}_v{version}.docx"
         diff_path = Path(self.docx_path).parent / diff_name
 
         # 1. 生成干净版

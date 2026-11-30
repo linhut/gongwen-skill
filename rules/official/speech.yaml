@@ -5,6 +5,12 @@
 template_name: 讲话稿
 document_type: speech
 
+
+# 讲话稿是台前朗读件：正文整段加粗属规范，停用公文 CHK-C030（整段加粗）检查
+# （v2.20：检查器不再内置文种判断，文种差异一律由规则声明）
+disabled_checks:
+  - CHK-C030
+
 # --- 讲话稿特有格式覆盖（以最终版定稿为准）---
 # 讲话稿是台前朗读件（read-aloud document），非印发公文：
 #   - 页边距为国标 GB/T 9704 默认值（上3.7/下3.5/左2.8/右2.6cm）
@@ -38,6 +44,11 @@ heading_2:
 body:
   size: 18pt
   bold: false
+  line_spacing: 30pt
+
+# 称呼段（各位领导、各位同志：）与正文同字号，顶格
+salutation:
+  size: 18pt
   line_spacing: 30pt
 
 signature:

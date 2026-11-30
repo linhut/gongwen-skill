@@ -892,7 +892,9 @@ def cmd_optimize_content(args):
         return 0
 
     # 执行模式
-    out_name = args.output or _build_output_name(args.input, "B", _extract_dominant_style(changes))
+    # v2.18：未指定 --output 时，产物落在原文档所在目录（此前为当前工作目录）
+    out_name = args.output or (Path(args.input).parent /
+                               _build_output_name(args.input, "B", _extract_dominant_style(changes)))
 
     # 改进 D：加载风格提示词（供 Agent/LLM 生成建议时参考，输出风格信息）
     # B29 修复：style_name 已在上方（--input-tasks 之前）提前计算，此处不再重复

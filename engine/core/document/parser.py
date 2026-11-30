@@ -16,13 +16,40 @@ from pathlib import Path
 import re
 
 from docx import Document
+from docx.oxml.ns import qn
 
 from engine.core.document.models import (
     DocumentModel, DocumentMetadata, Paragraph, Run, RunFormat,
     ParagraphFormat, PageSetup, Table, TableCell, HeaderFooter
 )
-from engine.core.document.parser_format import parse_paragraph_format, parse_run
+from engine.core.document.parser_format import (
+    parse_paragraph_format, parse_run, read_page_break, paragraph_text,
+)
 from engine.utils.logger import logger
+
+# v2.21：热路径上的 OOXML 标签一律预计算（qn() 每次都要拼命名空间字符串，
+# 63 万次调用实测 0.86s）。新增标签请加在这里，不要在循环里调 qn()。
+_W_PPR = qn("w:pPr")
+_W_PSTYLE = qn("w:pStyle")
+_W_TR = qn("w:tr")
+_W_TC = qn("w:tc")
+_W_TCPR = qn("w:tcPr")
+_W_GRIDSPAN = qn("w:gridSpan")
+_W_VMERGE = qn("w:vMerge")
+_W_SHD = qn("w:shd")
+_W_FILL = qn("w:fill")
+_W_VALIGN = qn("w:vAlign")
+_W_TRPR = qn("w:trPr")
+_W_TBLHEADER = qn("w:tblHeader")
+_W_TBLCELLMAR = qn("w:tblCellMar")
+_W_TBLBORDERS = qn("w:tblBorders")
+_W_TBLW = qn("w:tblW")
+_W_JC = qn("w:jc")
+_W_VAL = qn("w:val")
+_W_SZ = qn("w:sz")
+_W_COLOR = qn("w:color")
+_W_TYPE = qn("w:type")
+_W_W = qn("w:w")
 
 # 中文公文标题特征字体映射 → heading_level
 _HEADING_FONT_MAP = {
@@ -40,7 +67,9 @@ _H1_PATTERN = re.compile(r'^[一二三四五六七八九十]+、')
 # 二级标题序号模式（"（一）""（二）"等）
 _H2_PATTERN = re.compile(r'^（[一二三四五六七八九十]+）')
 # 三级标题序号模式（"1.""2."等阿拉伯数字+句点）
-_H3_PATTERN = re.compile(r'^\d+[.]')
+# v2.19：(?!\d) 排除 "1.1""1.5倍" 这类多级编号/数值表达被误判为三级标题，
+# 多级编号交由 _match_tech_heading 按层级判定。
+_H3_PATTERN = re.compile(r'^\d+[.](?!\d)')
 # 四级标题序号模式（"（1）""（2）"等半角/全角括号+阿拉伯数字）
 _H4_PATTERN = re.compile(r'^[（(]\d+[）)]')
 
@@ -54,6 +83,46 @@ _H4_WESTERN_PATTERN = re.compile(r'^[a-z]\.\s+')
 # 句末标点（P2-16 修复：标题不以这些标点结尾，正文强调句/引用句通常会以它们结尾，
 # 用于排除"黑体/楷体/仿宋加粗的正文短句"被误判为标题）
 _SENTENCE_END = ('。', '！', '？', '：', '；', '，', '.', '!', '?', ':', ';', ',')
+
+# v2.19：图表题注（"表3.1.1-1 运动会项目清单"）常为黑体小字，会被"黑体=一级标题"
+# 的公文启发式误判为一级标题。题注由 caption.* 检查单独处理，此处直接排除。
+_CAPTION_TEXT_RE = re.compile(r'^[表图]\s*\d')
+
+# ---------------------------------------------------------------------------
+# v2.19：技术方案 / 实施方案 / 导则等长文档的编号体系
+#   第1章（第N章）→ 一级；1.1 → 二级；1.1.1 → 三级；1.1.1.1 → 四级；"1 概述" → 一级
+# 与公文编号（一、/（一）/1.）并存：先判公文模式，再判技术文档模式，互不干扰。
+# ---------------------------------------------------------------------------
+_H_CHAPTER_PATTERN = re.compile(r'^第\s*[一二三四五六七八九十百零〇\d]{1,4}\s*[章节篇]')
+_H_MULTI_NUM_PATTERN = re.compile(r'^(\d{1,2}(?:[.．]\d{1,2})+)[\s\u3000]*')
+_H_PLAIN_NUM_PATTERN = re.compile(r'^(\d{1,2})[\s\u3000]+\S')
+
+# 数字后紧跟这些字符时，多为正文里的数值表达（1.5倍、3.5%、10.5pt），不作标题
+_NUM_UNIT_CHARS = set('倍%％个次项条页张份台套人天年月日时分秒米克吨元万亿千百十号ptPT')
+
+
+def _match_tech_heading(text_stripped: str) -> int | None:
+    """识别技术文档编号体系，返回 heading_level（1-4），不匹配返回 None。"""
+    if not text_stripped or len(text_stripped) > 40:
+        return None
+    if text_stripped.endswith(_SENTENCE_END):
+        return None
+    if _H_CHAPTER_PATTERN.match(text_stripped):
+        return 1
+    m = _H_MULTI_NUM_PATTERN.match(text_stripped)
+    if m:
+        num, rest = m.group(1), text_stripped[m.end():]
+        if not rest or rest[0] in _NUM_UNIT_CHARS:
+            return None
+        level = 1 + num.count('.') + num.count('．')
+        return level if level <= 4 else None
+    m = _H_PLAIN_NUM_PATTERN.match(text_stripped)
+    if m:
+        # m.end()-1 回退到序号后的首个非空白字符，用于排除 "5 年规划" 这类数值表达
+        rest = text_stripped[m.end() - 1:]
+        if rest and rest[0] not in _NUM_UNIT_CHARS:
+            return 1
+    return None
 
 
 def _detect_heading_heuristic(
@@ -77,6 +146,10 @@ def _detect_heading_heuristic(
 
     # 跳过 AI 声明段落（如"（内容由GongWen-skill-AI生成，仅供参考）"）
     if text_stripped.startswith("（内容由") or text_stripped.startswith("(内容由"):
+        return False, None
+
+    # v2.19：图表题注不作标题（由 caption.* 检查单独处理）
+    if _CAPTION_TEXT_RE.match(text_stripped) and len(text_stripped) <= 60:
         return False, None
 
     # 获取主run的字体信息（取第一个非空run）
@@ -124,6 +197,13 @@ def _detect_heading_heuristic(
     # 否则 "I." 会被 [A-Z]. 模式误判为二级标题）
     if _H1_WESTERN_PATTERN.match(text_stripped) and len(text_stripped) < 50:
         return True, 1
+
+    # --- v2.19：技术文档编号体系（第1章 / 1.1 / 1.1.1 / "1 概述"）---
+    # 置于字体级判断（楷体→二级）之前，避免 "1.1.1" 被楷体规则压成二级；
+    # 同时因 _H3_PATTERN 已排除 "1.1"，三级判断不会抢先命中。
+    tech_level = _match_tech_heading(text_stripped)
+    if tech_level is not None:
+        return True, tech_level
 
     # --- Level 2: 二级标题（楷体，无需加粗）---
     # GB/T 9704 二级标题为楷体，不加粗。若段落字体为楷体（含 楷体_GB2312），
@@ -221,7 +301,12 @@ def _post_detect_headings(paragraphs: list[Paragraph]) -> None:
             t = p.text.strip()
             # 短于平均长度40% + 匹配编号模式 → 标题候选
             if len(t) < avg_len * 0.4:
-                if _H1_PATTERN.match(t) and len(t) < 40:
+                tech = _match_tech_heading(t)
+                if tech is not None:
+                    p.is_heading = True
+                    p.heading_level = tech
+                    logger.info(f"[后处理] 统计+模式补充检测技术文档标题(L{tech}): {t[:30]!r}")
+                elif _H1_PATTERN.match(t) and len(t) < 40:
                     p.is_heading = True
                     p.heading_level = 1
                     logger.info(f"[后处理] 统计+模式补充检测一级标题: {t[:30]!r}")
@@ -253,6 +338,8 @@ def _post_detect_headings(paragraphs: list[Paragraph]) -> None:
             continue
         if _H1_PATTERN.match(t) or _H2_PATTERN.match(t) or _H3_PATTERN.match(t):
             continue
+        if _match_tech_heading(t) is not None:
+            continue
         prev = paragraphs[i - 1]
         if prev.is_heading and prev.heading_level == 0:
             # 前一段是同级标题，当前段为短文本且无标题内容信号 → 署名/日期，降级
@@ -265,17 +352,124 @@ def _assign_paragraph_roles(paragraphs: list[Paragraph]) -> None:
     """
     后处理：为每个段落标注 role（角色）。
     role 值: title / recipient / body / signature / date / attachment / cc / notes
+             letterhead（发文机关标志）/ doc_number（发文字号）/
+             attachment_label（附件页"附件"标识）/ attachment_title（附件标题）
     """
     non_empty = [(i, p) for i, p in enumerate(paragraphs) if p.text.strip()]
     if not non_empty:
         return
 
+    # ---- v2.18：红头文件版头识别 ----
+    # 发文机关标志：文首 8 段内居中，且 run 为红色或字号 ≥ 36pt（如 50pt 压缩字距的长机关名）
+    # 发文字号：形如"民筹办通〔2025〕6号""湘办发【2026】12号"，文首 8 段内
+    # 这两类此前被当作"标题"或"正文"，导致 check 把红头按二号小标宋、文号按正文缩进去报错。
+    def _is_letterhead(p: Paragraph) -> bool:
+        if (p.format.alignment or '').lower() not in ('center', 'centre'):
+            return False
+        for r in p.runs:
+            if not (r.text or '').strip():
+                continue
+            col = (r.format.color or '').upper().lstrip('#')
+            if col in _RED_COLORS:
+                return True
+            sz = r.format.font_size_pt or 0
+            if sz >= 36:
+                return True
+            if sz >= 28 and _ORG_SUFFIX_RE.search(p.text.strip()):
+                return True
+        return False
+
+    _lh_end_pos = -1  # 版头区（机关标志/文号）在 non_empty 中的最后位置
+    # v2.19：技术文档封面标注（"文档编号：MZYDH-ITS-S-001""版本号：V1.0"）先标 role，
+    # 避免文首短段落被当成公文大标题去比对二号字与居中
+    for pos, (idx, p) in enumerate(non_empty[:10]):
+        text = p.text.strip()
+        if _COVER_NO_RE.match(text) and len(text) <= 40:
+            p.role = 'doc_number'
+            p.is_heading = False
+            p.heading_level = None
+        elif _COVER_META_RE.match(text) and len(text) <= 40:
+            # v2.19：封面编制信息标为 notes（既不是标题也不是正文，也不参与落款/日期检查）
+            p.role = 'notes'
+            p.is_heading = False
+            p.heading_level = None
+    for pos, (idx, p) in enumerate(non_empty[:8]):
+        text = p.text.strip()
+        if _DOC_NUMBER_RE.match(text):
+            p.role = 'doc_number'
+            p.is_heading = False
+            p.heading_level = None
+            _lh_end_pos = max(_lh_end_pos, pos)
+            continue
+        if _is_letterhead(p):
+            p.role = 'letterhead'
+            p.is_heading = False
+            p.heading_level = None
+            _lh_end_pos = max(_lh_end_pos, pos)
+
+    if _lh_end_pos >= 0:
+        # 版头区之后的第一段居中、非冒号结尾、字号 ≥ 20pt 或 Word 标题样式 → 公文标题
+        for pos in range(_lh_end_pos + 1, min(len(non_empty), _lh_end_pos + 6)):
+            idx, p = non_empty[pos]
+            text = p.text.strip()
+            if p.role:
+                continue
+            centered = (p.format.alignment or '').lower() in ('center', 'centre')
+            big = any((r.format.font_size_pt or 0) >= 20 for r in p.runs if (r.text or '').strip())
+            if centered and not text.endswith(('：', ':')) and (big or (p.is_heading and p.heading_level == 0)):
+                p.role = 'title'
+                break
+            if not text.endswith(('：', ':')) and (p.is_heading and p.heading_level == 0) and len(text) <= 60:
+                p.role = 'title'
+                break
+            break  # 版头后第一段即标题；不是标题则不再向下找
+
+    # v2.18：多行标题续行（紧随标题、同样居中大字、非冒号结尾）同样标为 title，
+    # 否则第二行起会被当正文套用首行缩进/仿宋三号
+    def _is_title_cont(p: Paragraph) -> bool:
+        text = p.text.strip()
+        if p.role or not text or text.endswith(('：', ':')):
+            return False
+        sizes = [r.format.font_size_pt for r in p.runs if (r.text or '').strip() and r.format.font_size_pt]
+        big = bool(sizes) and max(sizes) >= 20
+        centered = (p.format.alignment or '').lower() in ('center', 'centre')
+        if centered and big:
+            return True
+        # 对齐方式由样式继承（段落未写 jc）时：同为 Word"标题"样式且字号 ≥ 20pt 视为续行
+        return bool(p.is_heading and p.heading_level == 0 and big)
+
+    _title_pos_now = next((i for i, (idx, p) in enumerate(non_empty) if p.role == 'title'), -1)
+    if _title_pos_now >= 0:
+        _title_style = non_empty[_title_pos_now][1].style_name
+        for pos in range(_title_pos_now + 1, min(_title_pos_now + 5, len(non_empty))):
+            idx, p = non_empty[pos]
+            if _is_title_cont(p) or (
+                    not p.role and p.style_name and p.style_name == _title_style
+                    and (p.format.alignment or '').lower() in ('center', 'centre')
+                    and not p.text.strip().endswith(('：', ':'))):
+                p.role = 'title'
+                p.is_heading = False
+                p.heading_level = None
+            else:
+                break
+
     # 第一段非空段落 = 标题
     first_idx, first_para = non_empty[0]
-    if first_para.is_heading and first_para.heading_level == 0:
+    if first_para.role:
+        # v2.19：文首已是版头/封面标注（机关标志、发文字号、"文档编号：…"），
+        # 不能再把它改判为大标题；但封面标题（22pt 居中）仍需在前几段中定位
+        cover_title = next((p for _i, p in non_empty[:8]
+                            if p.is_heading and p.heading_level == 0 and not p.role), None)
+        if cover_title is not None:
+            cover_title.role = 'title'
+    elif first_para.is_heading and first_para.heading_level == 0:
         first_para.role = 'title'
     elif not first_para.is_heading and len(first_para.text.strip()) < 30:
-        first_para.role = 'title'
+        # 技术文档封面：文档编号 → 空行 → 项目名称/文档名称（22pt 居中），
+        # 标题应落在 0 级标题上而非首行编号
+        cover_title = next((p for _i, p in non_empty[:6]
+                            if p.is_heading and p.heading_level == 0 and not p.role), None)
+        (cover_title or first_para).role = 'title'
 
     # 标题后的署名/日期（会议主持词模式：标题→署名→日期）
     # 当文档以"标题→短文本（姓名）→短文本（日期）"开头时，
@@ -296,16 +490,19 @@ def _assign_paragraph_roles(paragraphs: list[Paragraph]) -> None:
             if not third_para.role and (_DATE_RE.match(thd) or _DATE_ALT_RE.match(thd)):
                 third_para.role = 'date'
 
-    # 最后几段：日期、落款、抄送、印发
-    for i in range(len(non_empty) - 1, max(len(non_empty) - 6, 0), -1):
+    # 日期、落款、抄送、印发：v2.18 起全文扫描（此前只看最后 6 段，红头文件后面带
+    # 版记/附件时成文日期落在窗口之外，落款整段被当作正文）
+    for i in range(len(non_empty) - 1, -1, -1):
         idx, para = non_empty[i]
         text = para.text.strip()
+        if para.role:
+            continue
 
         # 跳过修改说明汇总条目（含【修改】关键词）
         if '【修改' in text:
             continue
 
-        # 日期
+        # 日期（整段仅日期）
         if _DATE_RE.match(text) or _DATE_ALT_RE.match(text):
             para.role = 'date'
             continue
@@ -316,7 +513,7 @@ def _assign_paragraph_roles(paragraphs: list[Paragraph]) -> None:
             continue
 
         # 印发
-        if _PRINT_RE.match(text):
+        if _PRINT_RE.match(text) or (_IMPRINT_LINE_RE.match(text) and i > len(non_empty) * 0.5):
             para.role = 'cc'
             continue
 
@@ -378,8 +575,18 @@ def _assign_paragraph_roles(paragraphs: list[Paragraph]) -> None:
                     para.is_heading = False
                     para.heading_level = None
 
-    # 主送机关：标题后第一段，以冒号结尾
-    if len(non_empty) >= 2:
+    # 主送机关：标题后第一段，以冒号结尾（v2.18：不再限定"第二段"，红头文件标题前有版头区）
+    _title_pos = next((i for i, (idx, p) in enumerate(non_empty) if p.role == 'title'), -1)
+    if _title_pos >= 0:
+        for pos in range(_title_pos + 1, min(_title_pos + 3, len(non_empty))):
+            idx, para = non_empty[pos]
+            if para.role:
+                continue
+            text = para.text.strip()
+            if text.endswith(('：', ':')) and len(text) < 80:
+                para.role = 'recipient'
+            break
+    elif len(non_empty) >= 2:
         second_idx, second_para = non_empty[1]
         if not second_para.role:
             text = second_para.text.strip()
@@ -391,18 +598,58 @@ def _assign_paragraph_roles(paragraphs: list[Paragraph]) -> None:
     # 附件（区分附件说明 vs 附件页标题）
     # 附件标题（# 附件：，heading level 0，如"附件：报名表"）应标为 title，
     # 而非 attachment——否则 CHK-C027 会误把标题当附件说明查"左空二字"缩进。
-    for idx, para in non_empty:
+    for pos, (idx, para) in enumerate(non_empty):
         if not para.role and _ATTACHMENT_RE.match(para.text.strip()):
             if para.is_heading and para.heading_level == 0:
                 para.role = 'title'
             else:
                 para.role = 'attachment'
 
+    # v2.18：附件页"附 件"标识（顶格黑体三号）及其后的附件标题（居中小标宋二号）
+    for pos, (idx, para) in enumerate(non_empty):
+        text = para.text.strip()
+        if para.role is None and _ATTACHMENT_LABEL_RE.match(text) and pos > 0:
+            para.role = 'attachment_label'
+            for nxt in range(pos + 1, min(pos + 3, len(non_empty))):
+                n_idx, n_para = non_empty[nxt]
+                if n_para.role:
+                    continue
+                centered = (n_para.format.alignment or '').lower() in ('center', 'centre')
+                big = any((r.format.font_size_pt or 0) >= 20 for r in n_para.runs if (r.text or '').strip())
+                if centered and (big or n_para.is_heading):
+                    n_para.role = 'attachment_title'
+                    n_para.is_heading = False
+                    n_para.heading_level = None
+                break
+
+    # v2.18：成文日期 / 版记 / 附件说明之后紧随的居中大字段 = 附件标题（可连续多行）
+    _prev_role = None
+    for idx, para in non_empty:
+        if para.role is None and _prev_role in ('date', 'cc', 'attachment', 'attachment_label', 'attachment_title'):
+            text = para.text.strip()
+            centered = (para.format.alignment or '').lower() in ('center', 'centre')
+            big = any((r.format.font_size_pt or 0) >= 20 for r in para.runs if (r.text or '').strip())
+            if centered and big and not text.endswith(('：', ':')):
+                para.role = 'attachment_title'
+                para.is_heading = False
+                para.heading_level = None
+        if para.role:
+            _prev_role = para.role
+
+    # v2.18：附注（函的"（联系人：…联系电话…）"）与表注（"注：…"）不是正文，
+    # 标为 notes 避免按正文首行缩进/字体去报错
+    for idx, para in non_empty:
+        if para.role is None and (_CONTACT_NOTE_RE.match(para.text.strip())
+                                  or (_NOTE_RE.match(para.text.strip()) and len(para.text) < 200)):
+            para.role = 'notes'
+
     # AI 声明段（末尾批注，如"（内容由GongWen-skill-AI生成，仅供参考）"）
     # 标记为 annotation 角色，避免 check 将其误判为正文并报格式违规
-    _AI_DECL_MARKERS = ("由GongWen-skill-AI生成", "由AI生成", "仅供参考")
+    # v2.18：改用 identity.is_ai_declaration（同时识别 Agent 平台的通用声明，
+    # 且不再把正文里 merely 含"仅供参考"的段落误标为注释）
+    from engine.core.document.identity import is_ai_declaration
     for idx, para in non_empty:
-        if not para.role and any(m in para.text for m in _AI_DECL_MARKERS):
+        if not para.role and is_ai_declaration(para.text):
             para.role = 'annotation'
 
     # 其余非空段落默认为 body
@@ -411,91 +658,180 @@ def _assign_paragraph_roles(paragraphs: list[Paragraph]) -> None:
             para.role = 'body'
 
 
-def _apply_style_fallback(para, runs: list[Run], para_format: ParagraphFormat) -> None:
+# ---------------------------------------------------------------------------
+#  样式继承解析（v2.19）
+# ---------------------------------------------------------------------------
+# 原实现只能读到样式自身的直接属性：不跟随 basedOn 继承链、中文字体取的是
+# w:ascii 而非 w:eastAsia、首行缩进用 Length(x, 0) 构造直接抛异常。
+# 结果 Heading 1/正文的继承字体全为 None，check 时被当成"字体不符"批量误报。
+# 这里改为直接从 styles.xml 的 rPr/pPr 读，并沿 basedOn 链逐级取最近的非空值。
+_STYLE_PROPS_CACHE: dict[str, dict] = {}
+
+# v2.20 性能修复：python-docx 的 `paragraph.style` 在"样式 ID 无直接匹配"时会回调
+# `Styles.default(PARAGRAPH)`，后者每次遍历整个 styles.xml 并在 XML 上做枚举解析；
+# 大文档（粘贴内容多、样式表 400+ 条）下该路径被调用数万次，parse 单文件可达 40s+。
+# 这里在 parse_docx 开始时一次性建立 style_id → Style 索引与默认段落样式，
+# 逐段解析时直接按 `w:pStyle/@w:val` 查表，O(1) 拿到样式对象。
+_STYLE_CTX: dict = {"index": None, "default": None}
+
+
+def _build_style_ctx(doc) -> None:
+    """解析前建立样式索引（每个文档一次）。"""
+    index: dict = {}
+    try:
+        for st in doc.styles:                 # 只遍历一次 styles.xml
+            sid = getattr(st, "style_id", None)
+            if sid:
+                index[sid] = st
+    except Exception as e:                     # 异常样式不影响主流程
+        logger.warning(f"样式索引建立不完整: {e}")
+    default = None
+    try:
+        from docx.enum.style import WD_STYLE_TYPE
+        default = doc.styles.default(WD_STYLE_TYPE.PARAGRAPH)
+    except Exception:
+        default = None
+    _STYLE_CTX["index"] = index
+    _STYLE_CTX["default"] = default
+
+
+def _fast_para_style(para, ppr=None):
+    """等价于 `para.style`，但走样式索引（O(1)），避免逐段触发 O(样式数) 回退。
+
+    未建立索引（直接在别处调用 _parse_paragraph）时回退到 python-docx 原路径，行为一致。
+    v2.21：ppr 可由调用方传入，省一次 w:pPr 定位。
     """
-    当 run 没有直接格式时，从段落样式读取默认值。
+    index = _STYLE_CTX.get("index")
+    if index is None:
+        try:
+            return para.style
+        except Exception:
+            return None
+    if ppr is None:
+        p = getattr(para, "_p", None)
+        if p is not None:
+            ppr = p.find(_W_PPR)
+    sid = None
+    if ppr is not None:
+        ps = ppr.find(_W_PSTYLE)
+        if ps is not None:
+            sid = ps.get(_W_VAL)
+    st = index.get(sid) if sid else None
+    return st if st is not None else _STYLE_CTX.get("default")
+
+
+def _style_props(style) -> dict:
+    """沿 basedOn 链解析样式属性：font_name / font_size / line_pt / align / indent_pt。"""
+    try:
+        key = getattr(style, "style_id", None) or getattr(style, "name", "") or ""
+    except Exception:
+        key = ""
+    if key and key in _STYLE_PROPS_CACHE:
+        return _STYLE_PROPS_CACHE[key]
+
+    props: dict = {}
+    seen: set = set()
+    cur = style
+    while cur is not None and len(seen) < 12:
+        sid = getattr(cur, "style_id", None) or getattr(cur, "name", "") or id(cur)
+        if sid in seen:
+            break
+        seen.add(sid)
+        el = getattr(cur, "element", None)
+        if el is not None:
+            rpr = el.find(qn("w:rPr"))
+            if rpr is not None:
+                if "font_name" not in props:
+                    rf = rpr.find(qn("w:rFonts"))
+                    if rf is not None:
+                        ea = rf.get(qn("w:eastAsia"))
+                        asc = rf.get(qn("w:ascii"))
+                        if ea:
+                            props["font_name"] = ea
+                        elif asc:
+                            props["font_name"] = asc
+                if "font_size" not in props:
+                    sz = rpr.find(qn("w:sz"))
+                    val = sz.get(qn("w:val")) if sz is not None else None
+                    if val:
+                        try:
+                            props["font_size"] = round(float(val) / 2, 1)
+                        except (TypeError, ValueError):
+                            pass
+            ppr = el.find(qn("w:pPr"))
+            if ppr is not None:
+                if "line_pt" not in props:
+                    sp = ppr.find(qn("w:spacing"))
+                    if sp is not None and sp.get(qn("w:line")):
+                        try:
+                            line = float(sp.get(qn("w:line")))
+                            rule = (sp.get(qn("w:lineRule")) or "auto").lower()
+                            if rule == "auto":
+                                # 240 = 单倍；按 16pt/倍 折算（与 parse_line_spacing 一致）
+                                props["line_pt"] = round(line / 240 * 16, 2)
+                            else:
+                                props["line_pt"] = round(line / 20, 2)
+                        except (TypeError, ValueError):
+                            pass
+                if "align" not in props:
+                    jc = ppr.find(qn("w:jc"))
+                    val = jc.get(qn("w:val")) if jc is not None else None
+                    if val:
+                        props["align"] = {"both": "justify", "start": "left",
+                                          "end": "right"}.get(val, val)
+                if "indent_pt" not in props:
+                    ind = ppr.find(qn("w:ind"))
+                    if ind is not None:
+                        flc = ind.get(qn("w:firstLineChars"))
+                        fl = ind.get(qn("w:firstLine"))
+                        if flc:
+                            try:
+                                props["indent_pt"] = round(float(flc) / 100 * 10.5, 2)
+                            except (TypeError, ValueError):
+                                pass
+                        elif fl:
+                            try:
+                                props["indent_pt"] = round(float(fl) / 20, 2)
+                            except (TypeError, ValueError):
+                                pass
+        try:
+            cur = cur.base_style
+        except Exception:
+            cur = None
+
+    if key:
+        _STYLE_PROPS_CACHE[key] = props
+    return props
+
+
+def _apply_style_fallback(para, runs: list[Run], para_format: ParagraphFormat,
+                          style=None) -> None:
+    """
+    当 run 没有直接格式时，从段落样式（含 basedOn 继承链）读取默认值。
     确保预览时 font_size_pt / font_name 等字段不会是 None。
     """
     try:
-        style = para.style
+        # v2.21：style 可由调用方传入（_parse_paragraph 已查过一次样式索引）
+        if style is None:
+            style = _fast_para_style(para)
         if style is None:
             return
+        props = _style_props(style)
+        if not props:
+            return
 
-        # 读取样式的字体大小
-        style_font_size = None
-        try:
-            if style.font and style.font.size:
-                style_font_size = round(style.font.size.pt, 1)
-        except Exception as e:
-            logger.warning(f"样式字号读取失败: {e}")
-
-        # 读取样式的字体名称
-        style_font_name = None
-        try:
-            if style.font and style.font.name:
-                style_font_name = style.font.name
-        except Exception as e:
-            logger.warning(f"样式字体读取失败: {e}")
-
-        # 读取样式的行距
-        style_line_spacing = None
-        try:
-            if style.paragraph_format and style.paragraph_format.line_spacing:
-                from docx.shared import Length
-                sp = style.paragraph_format.line_spacing
-                # P2-12 修复：优先用 Length 类型直接取 pt，避免魔数判断（>100/>3）
-                if isinstance(sp, Length):
-                    style_line_spacing = round(sp.pt, 2)
-                elif isinstance(sp, (int, float)) and sp > 100:
-                    # 很可能是 EMU 值
-                    style_line_spacing = round(Length(int(sp), 0).pt, 2)
-                elif isinstance(sp, (int, float)) and sp > 3:
-                    # 大于 3 视为固定 pt 值
-                    style_line_spacing = round(float(sp), 2)
-                else:
-                    # 小于等于 3 视为倍数（如 1.5 倍行距），按正文 16pt 换算
-                    style_line_spacing = round(float(sp) * 16, 2)
-        except Exception as e:
-            logger.warning(f"样式行距读取失败: {e}")
-
-        # 读取样式的对齐
-        style_alignment = None
-        try:
-            if style.paragraph_format and style.paragraph_format.alignment is not None:
-                from docx.enum.text import WD_ALIGN_PARAGRAPH
-                _map = {
-                    WD_ALIGN_PARAGRAPH.LEFT: "left",
-                    WD_ALIGN_PARAGRAPH.CENTER: "center",
-                    WD_ALIGN_PARAGRAPH.RIGHT: "right",
-                    WD_ALIGN_PARAGRAPH.JUSTIFY: "justify",
-                }
-                style_alignment = _map.get(style.paragraph_format.alignment)
-        except Exception as e:
-            logger.warning(f"样式对齐读取失败: {e}")
-
-        # 读取样式的首行缩进
-        style_indent = None
-        try:
-            if style.paragraph_format and style.paragraph_format.first_line_indent:
-                from docx.shared import Length as L
-                style_indent = round(L(style.paragraph_format.first_line_indent, 0).pt, 1)
-        except Exception as e:
-            logger.warning(f"样式首行缩进读取失败: {e}")
-
-        # 应用 fallback：run 没有直接格式时用样式值
         for run in runs:
-            if run.format.font_size_pt is None and style_font_size:
-                run.format.font_size_pt = style_font_size
-            if not run.format.font_name and style_font_name:
-                run.format.font_name = style_font_name
+            if run.format.font_size_pt is None and props.get("font_size"):
+                run.format.font_size_pt = props["font_size"]
+            if not run.format.font_name and props.get("font_name"):
+                run.format.font_name = props["font_name"]
 
-        # 段落级格式 fallback
-        if para_format.line_spacing_pt is None and style_line_spacing:
-            para_format.line_spacing_pt = style_line_spacing
-        if para_format.alignment is None and style_alignment:
-            para_format.alignment = style_alignment
-        if para_format.first_line_indent_pt is None and style_indent:
-            para_format.first_line_indent_pt = style_indent
+        if para_format.line_spacing_pt is None and props.get("line_pt"):
+            para_format.line_spacing_pt = props["line_pt"]
+        if para_format.alignment is None and props.get("align"):
+            para_format.alignment = props["align"]
+        if para_format.first_line_indent_pt is None and props.get("indent_pt"):
+            para_format.first_line_indent_pt = props["indent_pt"]
 
     except Exception as e:
         logger.warning(f"样式回退应用失败: {e}")
@@ -519,6 +855,8 @@ def parse_docx(file_path: Path | str) -> DocumentModel:
     doc = Document(str(file_path))
 
     logger.info(f"Parsing document: {file_path}")
+    # v2.20：一次性建立样式索引，逐段解析不再触发 python-docx 的 O(样式数) 回退遍历
+    _build_style_ctx(doc)
 
     # 1. 解析元数据
     metadata = _parse_metadata(doc)
@@ -757,8 +1095,13 @@ def _paragraph_has_page_field(para) -> bool:
 
 def _parse_paragraph(para, index: int) -> Paragraph:
     """Parse a single paragraph with full format preservation."""
-    # 样式信息
-    style_name = para.style.name if para.style else None
+    # v2.21：pPr 只定位一次，供样式查表 / 段格式 / 分页三处复用
+    _p = getattr(para, "_p", None)
+    ppr = _p.find(_W_PPR) if _p is not None else None
+
+    # 样式信息（v2.20：走样式索引，避免两次 O(样式数) 的 para.style 查找）
+    _style = _fast_para_style(para, ppr)
+    style_name = _style.name if _style is not None else None
     is_heading = False
     heading_level = None
 
@@ -774,37 +1117,45 @@ def _parse_paragraph(para, index: int) -> Paragraph:
             if heading_level is None:
                 heading_level = 1
 
+    # 段落文本只取一次（python-docx 的 para.text 每次都遍历全部 run 重建字符串，
+    # 原实现每段要取 3~4 次，大文档下占总解析时间约 20%）
+    # v2.21：改为自己按 document order 聚合，并把每个 run 的文本留在 run_texts 里，
+    # 供 parse_run 复用 —— 否则同一段文本会被 para.text 与 run.text 各算一遍。
+    run_texts: dict = {}
+    para_text = paragraph_text(_p, run_texts) if _p is not None else para.text
+
     # 段落格式
-    para_format = parse_paragraph_format(para)
+    para_format = parse_paragraph_format(para, ppr)
 
     # Run 格式
     runs = []
     for run_idx, run in enumerate(para.runs):
-        parsed_run = parse_run(run, run_idx)
+        parsed_run = parse_run(run, run_idx, text=run_texts.get(getattr(run, "_r", None)))
         runs.append(parsed_run)
 
     # 如果没有 run 但有文本，创建一个文本 run
-    if not runs and para.text:
+    if not runs and para_text:
         runs.append(Run(
-            text=para.text,
+            text=para_text,
             index=0,
             format=RunFormat(),
         ))
 
     # ---- 段落样式 fallback：当 run 没有直接格式时，从段落样式读取 ----
-    _apply_style_fallback(para, runs, para_format)
+    _apply_style_fallback(para, runs, para_format, style=_style)
 
     # ---- 内容验证：Word 样式可能是错的 ----
     # 很多文档模板将正文误标为 Heading 3，需要验证内容是否真的像标题
     if is_heading and heading_level and heading_level >= 2:
-        text_stripped = para.text.strip() if para.text else ""
+        text_stripped = para_text.strip()
         # 检查是否有标题内容信号
         has_content_signal = False
         if text_stripped:
             has_content_signal = bool(
                 _H1_PATTERN.match(text_stripped) or
                 _H2_PATTERN.match(text_stripped) or
-                _H3_PATTERN.match(text_stripped)
+                _H3_PATTERN.match(text_stripped) or
+                _match_tech_heading(text_stripped) is not None
             )
         # 检查是否有标题格式信号（加粗或标题字体）
         has_format_signal = False
@@ -824,7 +1175,7 @@ def _parse_paragraph(para, index: int) -> Paragraph:
     # 因为 Word 可能将"方正小标宋简体"标题误判为 Heading 1，
     # 而启发式可以将其正确识别为 heading_level=0（公文大标题）。
     if runs:
-        heuristic_heading, heuristic_level = _detect_heading_heuristic(para.text, runs, para_format)
+        heuristic_heading, heuristic_level = _detect_heading_heuristic(para_text, runs, para_format)
         if heuristic_heading:
             if not is_heading:
                 # Word 样式未识别为标题，使用启发式结果
@@ -832,14 +1183,19 @@ def _parse_paragraph(para, index: int) -> Paragraph:
                 heading_level = heuristic_level
             elif heuristic_level == 0 and heading_level != 0:
                 # Word 样式识别为 heading_N，但启发式识别为公文大标题（level 0）
-                # 公文大标题（方正小标宋简体）优先级更高
-                heading_level = 0
+                # 公文大标题（方正小标宋简体 / ≥20pt 居中）优先级更高；
+                # v2.19：仅"居中短文本"这一内容信号不足以压过 Word 标题级别，
+                # 否则居中的小四 Heading 1（目录、附录A）会被当成大标题。
+                _max_sz = max((r.format.font_size_pt or 0) for r in runs if r.text.strip()) if runs else 0
+                _has_xbs = any("小标宋" in (r.format.font_name or "") for r in runs if r.text.strip())
+                if _max_sz >= 20 or _has_xbs:
+                    heading_level = 0
 
     # 段前分页（--- 附件分页标记）：读取 w:pageBreakBefore
-    page_break = bool(getattr(para.paragraph_format, "page_break_before", False))
+    page_break = read_page_break(ppr)
 
     return Paragraph(
-        text=para.text,
+        text=para_text,
         index=index,
         style_name=style_name,
         is_heading=is_heading,
@@ -873,6 +1229,30 @@ _CC_RE = re.compile(r'^抄送[：:]')
 # 印发模式
 _PRINT_RE = re.compile(r'^印发机关|^印发日期')
 
+# v2.18：版头/版记/附件页识别
+# 发文字号：民筹办通〔2025〕6号 / 湘办发【2026】12号 / X办函[2025]3号
+# v2.19：技术文档封面的"文档编号：MZYDH-ITS-S-001""版本号：V1.0"标注，
+# 不属公文发文字号形态，此前被首个短段落规则当成"大标题"（14pt 左对齐被判字号/居中不符）
+_COVER_NO_RE = re.compile(r'^(文档编号|文件编号|文档编码|版本号|密级)\s*[：:]', re.U)
+# 封面底部编制信息（"编制单位：数据处理中心""编制日期：2026年6月1日"）
+# 与公文成文日期同属"非标题、非正文"角色，统一标为 date 以免被按大标题/正文比对
+_COVER_META_RE = re.compile(r'^(编制单位|编制日期|编制人|审核人|批准人|批准日期|版本)\s*[：:]', re.U)
+_DOC_NUMBER_RE = re.compile(
+    r'^[\u4e00-\u9fff]{1,14}\s*〔\d{4}〕\s*\d{1,4}\s*号$'
+    r'|^[\u4e00-\u9fff]{1,14}\s*[\[【（(]\d{4}[\]】）)]\s*\d{1,4}\s*号$')
+# 红头常用红色（发文机关标志）
+_RED_COLORS = {'FF0000', 'E00000', 'C00000', 'CC0000', 'FF3333', 'D9001B', 'E60012', 'FF0033', 'F00'}
+# 机关名后缀（配合大字号判定发文机关标志）
+_ORG_SUFFIX_RE = re.compile(r'(办公室|委员会|人民政府|办公厅|指挥部|管理局|厅|局)$')
+# 版记印发行："XX办公室  2025年12月1日印"
+_IMPRINT_LINE_RE = re.compile(r'^.{2,40}[\s\u3000]+\d{4}年\d{1,2}月\d{1,2}日印$')
+# 附件页标识："附 件"
+_ATTACHMENT_LABEL_RE = re.compile(r'^附\s*件$')
+# 附注："（联系人：张三，联系电话：138…）"
+_CONTACT_NOTE_RE = re.compile(r'^[\(（]\s*(联系人|联系电话|联\s*系\s*人)[:：][\s\S]{2,120}[\)）]$')
+# 表注："注：……"
+_NOTE_RE = re.compile(r'^(注|说明|备注|填表说明)\s*[:：]')
+
 
 # ---------------------------------------------------------------------------
 #  Paragraph Format
@@ -885,60 +1265,142 @@ _PRINT_RE = re.compile(r'^印发机关|^印发日期')
 #  Table
 # ---------------------------------------------------------------------------
 
-def _parse_table(table, index: int) -> Table:
-    """Parse a table with cell-level paragraph preservation."""
-    from docx.oxml.ns import qn as _qn
-    cells = []
-    # P1-5 修复：合并单元格时 python-docx 对同一 XML 元素返回多个 cell 对象，
-    # 用元素对象本身去重，避免重复添加破坏写回。
-    # V2.3 修复：此前用 id(cell._element) 去重——lxml 代理对象 id 会被 GC 复用，
-    # 非合并表格也会误丢大量单元格（实测 88 个误丢 51 个），改用元素对象做 key
-    # （与 parse_docx 的 table_position_map[child] 同法，元素对象哈希基于节点身份）。
-    seen_cells: set = set()
-    for row_idx, row in enumerate(table.rows):
-        for col_idx, cell in enumerate(row.cells):
-            cell_elem = cell._element
-            if cell_elem in seen_cells:
-                continue
-            seen_cells.add(cell_elem)
-            # V2.3：表头单元格底色（w:shd fill）——供表格样式检测/修复
-            cell_fill = None
-            _tcPr = cell._tc.tcPr
-            if _tcPr is not None:
-                _shd = _tcPr.find(_qn('w:shd'))
-                if _shd is not None:
-                    cell_fill = _shd.get(_qn('w:fill')) or None
-            # Parse cell paragraphs
-            cell_paras = []
-            for p_idx, para in enumerate(cell.paragraphs):
-                cell_paras.append(_parse_paragraph(para, p_idx))
+def _read_tc_props(tc):
+    """读单元格属性（一次定位 tcPr，直读 gridSpan / vMerge / shd / vAlign）。
 
+    返回 (grid_span, vmerge, fill, valign)：
+      - grid_span: 横向合并跨度（w:gridSpan），缺省 1
+      - vmerge: 'restart' / 'continue' / None
+      - fill: 底纹色值（w:shd/@w:fill）
+      - valign: 垂直对齐（w:vAlign/@w:val）
+    """
+    span, vmerge, fill, valign = 1, None, None, None
+    tcpr = tc.find(_W_TCPR)
+    if tcpr is None:
+        return span, vmerge, fill, valign
+    gs = tcpr.find(_W_GRIDSPAN)
+    if gs is not None:
+        try:
+            span = max(1, int(gs.get(_W_VAL) or 1))
+        except (TypeError, ValueError):
+            span = 1
+    vm = tcpr.find(_W_VMERGE)
+    if vm is not None:
+        # 无 w:val 或 val="continue" 均为「续接上一行」，仅 restart 为新起
+        vmerge = "restart" if (vm.get(_W_VAL) or "continue").lower() == "restart" else "continue"
+    shd = tcpr.find(_W_SHD)
+    if shd is not None:
+        fill = shd.get(_W_FILL) or None
+    va = tcpr.find(_W_VALIGN)
+    if va is not None:
+        valign = va.get(_W_VAL) or None
+    return span, vmerge, fill, valign
+
+
+def _parse_table(table, index: int) -> Table:
+    """Parse a table with cell-level paragraph preservation.
+
+    v2.21 性能：原实现用 `row.cells` + `cell.text` 遍历，两者都极其昂贵——
+      - `row.cells` 每个行都重建整张网格（要回溯上方的 vMerge 单元格），
+      - `cell.text` 又遍历一遍单元格内全部 run 重建字符串。
+    300 页样例实测这两项合计 3.2s（占表格解析 44%），而对同一批表格直接读
+    `w:tr`/`w:tc` 只需 0.01s。改为 XML 直读后：
+      - 横向合并（gridSpan）：单元格只输出一次，col 取其起始网格列（与 row.cells 去重结果一致）
+      - 纵向合并（vMerge）：续接单元格不再输出（等价于原实现的「同一 XML 元素只取一次」）
+      - text 由已解析的段落文本拼接，不再二次遍历 run（与原 cell.text 的 "\\n" 语义一致）
+    """
+    from docx.table import _Cell
+    _qn = qn
+
+    cells = []
+    trs = table._tbl.findall(_W_TR)
+    for row_idx, tr in enumerate(trs):
+        col_idx = 0
+        for tc in tr.findall(_W_TC):
+            span, vmerge, cell_fill, cell_valign = _read_tc_props(tc)
+            if vmerge == "continue":
+                # 纵向合并的续接格：内容在前一行的起止格中，跳过（原实现被 seen_cells 去重）
+                col_idx += span
+                continue
+            cell = _Cell(tc, table)
+            cell_paras = [_parse_paragraph(p, p_idx) for p_idx, p in enumerate(cell.paragraphs)]
             cells.append(TableCell(
-                text=cell.text,
+                text="\n".join(p.text for p in cell_paras),
                 row=row_idx,
                 col=col_idx,
                 paragraphs=cell_paras,
                 fill=cell_fill,
+                valign=cell_valign,
             ))
+            col_idx += span
 
     # V2.3：单元格边距（w:tblCellMar，twips）——供表格样式检测/修复
     cell_margin = None
+    border = None
+    width_pct = None
+    alignment = None
     _tblPr = table._tbl.tblPr
     if _tblPr is not None:
-        _cm = _tblPr.find(_qn('w:tblCellMar'))
+        _cm = _tblPr.find(_W_TBLCELLMAR)
         if _cm is not None:
             cell_margin = {}
             for _edge in ('top', 'left', 'bottom', 'right'):
                 _el = _cm.find(_qn('w:' + _edge))
                 if _el is not None:
-                    cell_margin[_edge] = int(_el.get(_qn('w:w'), 0) or 0)
+                    cell_margin[_edge] = int(_el.get(_W_W, 0) or 0)
+        # v2.18：表线（取上边线为代表值，并记录六边是否一致）
+        _tb = _tblPr.find(_W_TBLBORDERS)
+        if _tb is not None:
+            _edges = {}
+            for _edge in ('top', 'left', 'bottom', 'right', 'insideH', 'insideV'):
+                _el = _tb.find(_qn('w:' + _edge))
+                if _el is not None:
+                    _edges[_edge] = (_el.get(_W_VAL) or 'nil',
+                                     int(_el.get(_W_SZ) or 0),
+                                     (_el.get(_W_COLOR) or 'auto').upper())
+            if 'top' in _edges:
+                border = {'val': _edges['top'][0], 'sz': _edges['top'][1], 'color': _edges['top'][2]}
+                border['uniform'] = len(set(_edges.values())) == 1 and len(_edges) == 6
+        # v2.18：表宽百分比 / 表格对齐
+        _tw = _tblPr.find(_W_TBLW)
+        if _tw is not None and (_tw.get(_W_TYPE) or '').lower() == 'pct':
+            try:
+                width_pct = round(int(_tw.get(_W_W) or 0) / 50.0, 1)
+            except ValueError:
+                width_pct = None
+        _jc = _tblPr.find(_W_JC)
+        if _jc is not None:
+            alignment = _jc.get(_W_VAL) or None
+
+    # v2.18：首行是否重复表头（w:tblHeader）
+    header_repeat = None
+    if trs:
+        _trPr = trs[0].find(_W_TRPR)
+        if _trPr is not None and _trPr.find(_W_TBLHEADER) is not None:
+            header_repeat = True
+    # v2.18：单元格主流垂直对齐
+    _vc = [c.valign for c in cells if c.valign]
+    valign = max(set(_vc), key=_vc.count) if _vc else None
+
+    # 网格列数：等价于 len(table.columns)，但不构造 _Column 对象
+    cols = 0
+    if trs:
+        try:
+            cols = len(table._tbl.tblGrid.gridCol_lst)
+        except Exception:
+            cols = 0
 
     return Table(
         index=index,
-        rows=len(table.rows),
-        cols=len(table.columns) if table.rows else 0,
+        rows=len(trs),
+        cols=cols,
         cells=cells,
         cell_margin=cell_margin,
+        border=border,
+        header_repeat=header_repeat,
+        valign=valign,
+        width_pct=width_pct,
+        alignment=alignment,
     )
 
 # 已迁移至 parser_format.py

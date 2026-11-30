@@ -1,0 +1,584 @@
+# (c) 2026 Jose AI (https://www.linhut.cn)
+# https://github.com/linhut/gongwen-skill
+# Licensed under the MIT License. See the LICENSE file for details.
+
+# ============================================================
+#  非公文类长文档基座（_longdoc）
+# ============================================================
+# 适用范围：技术方案、设计方案、需求规格、导则/规范、运行（运维）手册、
+#   研究报告等技术性长文档。此类文档 **不属于 GB/T 9704 公文格式适用范围**，
+#   从基座开始就与公文分离：不继承 _common.yaml 的仿宋三号、红头版记、
+#   主送机关/落款/抄送、30pt 固定行距等公文规格。
+#
+# 文种文件用顶层 `extends: _longdoc` 挂接本基座。
+#
+# 取值依据（本机定稿实测，2026-11-30）：
+#   A. 全盘 530 份候选去重后按 8 个门类抽样 28 份（技术方案/实施方案/运行手册/
+#      详细设计/运维方案/需求规格/指南导则/密码应用）：
+#        - 纸张 A4 22/28；边距 25.4/25.4/31.7|31.8（16 份）为主，其次 37/35/28/26、35/30/28/26
+#        - 正文字号 12pt（小四）最多，10.5pt（五号）次之，个别 14pt
+#        - 行距以 1.5 倍为主
+#        - 编号 1.1 式 11 份、靠样式分级无编号 12 份、"第N章" 1 份
+#        - 前置要素：目录 14/28、修订记录 7/28、页码 5/28、封面 5/28 → **可选项**
+#   B. 省民宗委"信息技术指南/运行手册"系列 76 份（内部定稿，house style）：
+#        - 全部 A4；边距 27.9/27.9/26.9/26.9（46 份）与 25.4/25.4/31.7（26 份）
+#        - H1/H2 均 16pt 宋体；正文 14pt；行距 28pt 固定值
+#        - 100% 有页眉、页码域、修订记录；目录仅 2 份
+#      该系列属"单位内部规范体"，用 `--config-overrides` 可一键切换（见 SKILL.md 附录六）。
+#
+# 设计取舍：
+#   * 字号/行距给"允许值集合"（列表）而非单值——不同单位规范并存（小四/五号/四号），
+#     命中任一即通过，另由一致性要求兜住"全文统一"。
+#   * 前置要素（封面/目录/修订记录/文档编号）设为 optional：缺失不报，
+#     一旦文档采用了前置区（有目录或修订记录），仍按完整集检查，避免"半套前置区"。
+#   * 启发式检查按需开关：封面用空行控制行距属常规做法，不查"多余空行"；
+#     页码非必备要素，不查"必须有页码"。
+# ============================================================
+
+template_name: 长文档（非公文）
+document_type: longdoc
+scope: non_gongwen            # 标记：不适用 GB/T 9704 公文格式
+doc_family: 技术性长文档
+display: 长文档（技术方案/导则/手册等技术性文档）
+
+# 编号体系：tech = 第1章 / 1.1 / 1.1.1 / 1.1.1.1（公文式"一、（一）1."视为更低层级）
+heading_scheme: tech
+
+# 长文档用段前/段后间距控制版面，不用公文式空行
+blank_line_rules:
+  doc_title_before: 0
+  doc_title_after: 0
+  heading_before: 0
+  body_to_signature: 0
+  attachment_gap: 0
+
+# 启发式检查开关（检查器本身不含文种判断，全部由这里决定）
+heuristics:
+  extra_spaces: true          # 段落内多余空格仍查（与文种无关的清理项）
+  extra_blank_lines: false    # 封面/章节间用空行控制间距属常规排法
+  page_number_required: false # 页码非必备（实测仅 5/28 有页码）
+
+# --- 页面：A4，Word 标准边距（上下 2.54 / 左右 3.18）---
+page_setup:
+  paper_size: A4
+  paper_width_mm: 210
+  paper_height_mm: 297
+  margins:
+    top: 2.54cm
+    bottom: 2.54cm
+    left: 3.18cm
+    right: 3.18cm
+  header_distance: 1.5cm
+  footer_distance: 1.75cm
+
+# --- 文档大标题（封面标题 / 正文首页标题）：宋体二号加粗居中 ---
+doc_title:
+  font: "宋体"
+  font_fallback: "SimSun"
+  size: 22pt
+  bold: true
+  align: center
+  line_spacing: "1.5倍"
+
+# --- 一级标题：1 / 第1章 → 宋体三号加粗，顶格 ---
+heading_1:
+  font: "宋体"
+  font_fallback: "SimSun"
+  size: 16pt
+  bold: true
+  line_spacing: "1.5倍"
+  first_line_indent: 0
+
+# --- 二级标题：1.1 → 宋体四号加粗，顶格 ---
+heading_2:
+  font: "宋体"
+  font_fallback: "SimSun"
+  size: 14pt
+  bold: true
+  line_spacing: "1.5倍"
+  first_line_indent: 0
+
+# --- 三级标题：1.1.1 → 宋体小四加粗，顶格 ---
+heading_3:
+  font: "宋体"
+  font_fallback: "SimSun"
+  size: 12pt
+  bold: true
+  line_spacing: "1.5倍"
+  first_line_indent: 0
+
+# --- 四级标题：1.1.1.1 / （一） → 宋体小四加粗，左空二字 ---
+heading_4:
+  font: "宋体"
+  font_fallback: "SimSun"
+  size: 12pt
+  bold: true
+  line_spacing: "1.5倍"
+  first_line_indent: 2em
+
+# --- 正文：宋体小四（推荐；五号/四号亦为常见定稿）、1.5 倍行距、首行缩进 2 字 ---
+body:
+  font: "宋体"
+  font_fallback: "SimSun"
+  size: 12pt
+  bold: false
+  line_spacing: "1.5倍"
+  first_line_indent: 2em
+  align: justify
+  # 长文档常有大量"项目名称 / 服务内容"这类未套标题样式的小标题，
+  # 按正文查字体字号会稳定误报 → 正文检查排除之（公文不设此项，行为不变）
+  exclude_subheadings: true
+
+# --- 表格：细实线、表头浅灰底加粗居中、表体左对齐 ---
+table:
+  border:
+    val: "single"
+    size: 0.5pt
+    color: "000000"
+  header:
+    font: "宋体"
+    size: 10.5pt
+    bold: true
+    align: center
+    fill: "D9D9D9"
+  body:
+    font: "宋体"
+    size: 10.5pt
+    bold: false
+    align: left
+  valign: center
+  header_repeat: true
+  width_pct: 100
+  cell_margin:
+    top: 0
+    left: 100
+    bottom: 0
+    right: 100
+
+# --- 图表题注：章节式编号（表1-1 / 图1-1）、五号居中 ---
+caption:
+  table:
+    numbering: "chapter"
+    size: 10.5pt
+    align: center
+    bold: true
+  figure:
+    numbering: "chapter"
+    size: 10.5pt
+    align: center
+    bold: false
+
+# --- 页码（页脚）：五号宋体居中 ---
+page_number:
+  font: "宋体"
+  size: 10.5pt
+  alignment: center
+  align: center
+
+# --- 前置要素默认要求（文种可覆盖；optional=true 表示缺失不报）---
+front_matter:
+  cover:
+    required: false
+    elements: [编制单位, 编制日期]
+  toc:
+    required: false
+    levels: 3
+  revision:
+    required: false
+  doc_number:
+    required: false
+    pattern: '[A-Z][A-Z0-9]{1,9}(?:-[A-Z0-9]{1,8}){1,3}-\d{2,4}'
+
+check_rules:
+  # ---------- 页面 ----------
+  - id: CHK-LD001
+    name: 纸张大小检查（长文档）
+    severity: P0
+    field: page_setup.paper_width_mm
+    expected: 210
+    message: 长文档统一使用 A4 纸（210×297mm）
+    category: format
+
+  - id: CHK-LD002
+    name: 上边距检查（长文档）
+    severity: P2
+    field: page_setup.margins.top
+    expected: 2.54cm
+    message: 推荐上下边距 2.54cm、左右 3.18cm（Word 标准）；单位另有规定时以单位规范为准
+    category: format
+
+  - id: CHK-LD003
+    name: 下边距检查（长文档）
+    severity: P2
+    field: page_setup.margins.bottom
+    expected: 2.54cm
+    message: 推荐上下边距 2.54cm
+    category: format
+
+  - id: CHK-LD004
+    name: 左边距检查（长文档）
+    severity: P2
+    field: page_setup.margins.left
+    expected: 3.18cm
+    message: 推荐左右边距 3.18cm（便于装订与批注）
+    category: format
+
+  - id: CHK-LD005
+    name: 右边距检查（长文档）
+    severity: P2
+    field: page_setup.margins.right
+    expected: 3.18cm
+    message: 推荐左右边距 3.18cm
+    category: format
+
+  # ---------- 大标题 ----------
+  - id: CHK-LD010
+    name: 文档大标题字体检查（长文档）
+    severity: P2
+    field: doc_title.font
+    expected: "宋体"
+    message: 技术性长文档统一使用宋体（不使用公文方正小标宋），标题加粗居中
+    category: format
+
+  - id: CHK-LD011
+    name: 文档大标题字号检查（长文档）
+    severity: P2
+    field: doc_title.size
+    expected: 22pt
+    message: 文档大标题推荐二号(22pt)加粗居中
+    category: format
+
+  - id: CHK-LD012
+    name: 文档大标题居中检查（长文档）
+    severity: P2
+    field: doc_title.align
+    expected: center
+    message: 文档大标题应居中
+    category: format
+
+  # ---------- 各级标题 ----------
+  - id: CHK-LD020
+    name: 一级标题字体检查（长文档）
+    severity: P2
+    field: heading_1.font
+    expected: "宋体"
+    message: 标题与正文同族字体（宋体），通过字号与加粗区分层级
+    category: format
+
+  - id: CHK-LD021
+    name: 一级标题字号检查（长文档）
+    severity: P2
+    field: heading_1.size
+    expected: [16pt, 14pt]
+    message: 一级标题（章）推荐三号(16pt)加粗，字号应明显大于正文
+    category: format
+
+  - id: CHK-LD022
+    name: 二级标题字号检查（长文档）
+    severity: P2
+    field: heading_2.size
+    expected: [14pt, 12pt]
+    message: 二级标题（节）推荐四号(14pt)加粗
+    category: format
+
+  - id: CHK-LD023
+    name: 三级标题字号检查（长文档）
+    severity: P2
+    field: heading_3.size
+    expected: [12pt, 10.5pt]
+    message: 三级标题推荐小四(12pt)加粗
+    category: format
+
+  - id: CHK-LD024
+    name: 四级标题字号检查（长文档）
+    severity: P2
+    field: heading_4.size
+    expected: [12pt, 10.5pt]
+    message: 四级标题推荐小四(12pt)加粗，左空二字
+    category: format
+
+  - id: CHK-LD025
+    name: 一级标题顶格检查（长文档）
+    severity: P2
+    field: heading_1.first_line_indent
+    expected: 0
+    message: 一至三级标题顶格排列（不缩进），四级标题左空二字
+    category: format
+
+  # ---------- 正文 ----------
+  - id: CHK-LD030
+    name: 正文字体检查（长文档）
+    severity: P1
+    field: body.font
+    expected: "宋体"
+    message: 长文档正文统一使用宋体；英文/数字可用 Times New Roman
+    category: format
+
+  - id: CHK-LD031
+    name: 正文字号检查（长文档）
+    severity: P1
+    field: body.size
+    expected: [12pt, 10.5pt, 14pt]
+    message: 正文常用小四(12pt)，五号(10.5pt)、四号(14pt)亦属常见定稿；须全文统一且不小于五号
+    category: format
+
+  - id: CHK-LD032
+    name: 正文行距检查（长文档）
+    severity: P1
+    field: body.line_spacing
+    expected: ["1.5倍", 28pt]
+    message: 正文行距用 1.5 倍（或固定值 28pt），不使用公文的 30pt 行距
+    category: format
+
+  - id: CHK-LD033
+    name: 正文首行缩进检查（长文档）
+    severity: P2
+    field: body.first_line_indent
+    expected: 2em
+    message: 正文段落首行缩进 2 字符（2em 按正文字号折算）
+    category: format
+
+  - id: CHK-LD034
+    name: 正文对齐方式检查（长文档）
+    severity: P2
+    field: body.align
+    expected: justify
+    message: 正文两端对齐，段末不出现参差
+    category: format
+
+  # ---------- 表格 ----------
+  - id: CHK-LD040
+    name: 表头字体检查（长文档）
+    severity: P2
+    field: table.header.font
+    expected: "宋体"
+    message: 表头与正文同族字体，加粗区分
+    category: format
+
+  - id: CHK-LD041
+    name: 表头字号检查（长文档）
+    severity: P2
+    field: table.header.size
+    expected: [10.5pt, 12pt]
+    message: 表头字号五号(10.5pt)或小四(12pt)，不得大于正文字号
+    category: format
+
+  - id: CHK-LD042
+    name: 表头加粗检查（长文档）
+    severity: P2
+    field: table.header.bold
+    expected: true
+    message: 表头加粗以示区分（底色可选）
+    category: format
+
+  - id: CHK-LD043
+    name: 表头底色检查（长文档）
+    severity: P2
+    field: table.header.fill
+    expected: "D9D9D9"
+    message: 表头底纹推荐浅灰(D9D9D9)；不设底纹亦可，全文须统一
+    category: format
+
+  - id: CHK-LD044
+    name: 表体字号检查（长文档）
+    severity: P2
+    field: table.body.size
+    expected: [10.5pt, 12pt]
+    message: 表体字号五号或小四，不得大于正文
+    category: format
+
+  - id: CHK-LD045
+    name: 表线粗细检查（长文档）
+    severity: P2
+    field: table.border.size
+    expected: 0.5pt
+    message: 表格用 0.5pt 细实线，不用粗线/双线
+    category: format
+
+  - id: CHK-LD046
+    name: 表头跨页重复检查（长文档）
+    severity: P2
+    field: table.header_repeat
+    expected: true
+    message: 跨页表格须重复表头
+    category: format
+
+  # ---------- 题注 ----------
+  - id: CHK-LD050
+    name: 表题注检查（长文档）
+    severity: P2
+    field: caption.table
+    expected:
+      numbering: chapter
+      size: 10.5pt
+      align: center
+    message: 表题注五号加粗居中，编号按章节式（表1-1）全文统一
+    category: format
+
+  - id: CHK-LD051
+    name: 图题注检查（长文档）
+    severity: P2
+    field: caption.figure
+    expected:
+      numbering: chapter
+      size: 10.5pt
+      align: center
+    message: 图题注五号居中，编号按章节式（图1-1）全文统一
+    category: format
+
+  # ---------- 页码 ----------
+  - id: CHK-LD055
+    name: 页码字体检查（长文档）
+    severity: P2
+    field: page_number.font
+    expected: "宋体"
+    message: 页码与正文同族字体
+    category: format
+
+  - id: CHK-LD056
+    name: 页码字号检查（长文档）
+    severity: P2
+    field: page_number.size
+    expected: 10.5pt
+    message: 页码推荐五号(10.5pt)
+    category: format
+
+  - id: CHK-LD057
+    name: 页码位置检查（长文档）
+    severity: P2
+    field: page_number.alignment
+    expected: center
+    message: 页码居中（页脚）；单面印刷亦可用右对齐
+    category: format
+
+  # ---------- 前置要素（optional：缺失不报，采用了前置区才查）----------
+  - id: CHK-LD060
+    name: 封面要素检查（长文档）
+    severity: P2
+    field: front_matter.cover
+    optional: true
+    expected: [编制单位, 编制日期]
+    message: 封面宜包含文档名称与项目名称，并标注文档编号、编制单位、编制日期
+    category: content
+
+  - id: CHK-LD061
+    name: 目录检查（长文档）
+    severity: P2
+    field: front_matter.toc
+    optional: true
+    expected: 自动目录（不超过三级）
+    message: 篇幅较长（>20 页）宜生成不超过三级的自动目录
+    category: content
+
+  - id: CHK-LD062
+    name: 修订记录检查（长文档）
+    severity: P2
+    field: front_matter.revision
+    optional: true
+    expected: 发布/修订记录表
+    message: 用于评审/交付的文档宜附发布与修订记录（版本/时间/内容/修订人/审核人）
+    category: content
+
+  - id: CHK-LD063
+    name: 文档编号检查（长文档）
+    severity: P2
+    field: front_matter.doc_number
+    optional: true
+    # 宽松编号式：<项目代号>-<类型/分册>-<序号>（MZYDH-ITS-S-001 / XX-2026-001 均可）
+    expected: '[A-Z][A-Z0-9]{1,9}(?:-[A-Z0-9]{1,8}){1,3}-\d{2,4}'
+    message: 文档编号宜按"项目代号-文档类型-序号"编制，便于归档追溯
+    category: content
+
+fix_rules:
+  - id: FIX-LD001
+    ref_check: CHK-LD001
+    action: set_paper_size
+    target: page_setup
+    value:
+      width_mm: 210
+      height_mm: 297
+
+  - id: FIX-LD002
+    ref_check: CHK-LD002
+    action: set_page_margins
+    target: page_setup
+    value:
+      top: 2.54cm
+      bottom: 2.54cm
+      left: 3.18cm
+      right: 3.18cm
+
+  - id: FIX-LD030
+    ref_check: CHK-LD030
+    action: set_font
+    target: body
+    value: "宋体"
+
+  - id: FIX-LD031
+    ref_check: CHK-LD031
+    action: set_size
+    target: body
+    value: 12pt
+
+  - id: FIX-LD032
+    ref_check: CHK-LD032
+    action: set_line_spacing
+    target: body
+    value: "1.5倍"
+
+  - id: FIX-LD033
+    ref_check: CHK-LD033
+    action: set_first_line_indent
+    target: body
+    value: 2em
+
+  - id: FIX-LD034
+    ref_check: CHK-LD034
+    action: set_alignment
+    target: body
+    value: justify
+
+  - id: FIX-LD020
+    ref_check: CHK-LD020
+    action: set_font
+    target: heading_1
+    value: "宋体"
+
+  - id: FIX-LD021
+    ref_check: CHK-LD021
+    action: set_size
+    target: heading_1
+    value: 16pt
+
+  - id: FIX-LD022
+    ref_check: CHK-LD022
+    action: set_size
+    target: heading_2
+    value: 14pt
+
+  - id: FIX-LD023
+    ref_check: CHK-LD023
+    action: set_size
+    target: heading_3
+    value: 12pt
+
+  - id: FIX-LD024
+    ref_check: CHK-LD024
+    action: set_size
+    target: heading_4
+    value: 12pt
+
+  - id: FIX-LD025
+    ref_check: CHK-LD025
+    action: set_first_line_indent
+    target: heading_1
+    value: 0
+
+  - id: FIX-LD055
+    ref_check: CHK-LD055
+    action: set_page_number
+    target: page_footer
+    value:
+      font: "宋体"
+      size: 10.5pt
+      alignment: center

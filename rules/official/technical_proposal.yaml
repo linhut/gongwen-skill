@@ -2,52 +2,126 @@
 # https://github.com/linhut/gongwen-skill
 # Licensed under the MIT License. See the LICENSE file for details.
 
+# ============================================================
+#  技术方案（非公文类长文档）
+# ============================================================
+# 继承 base：_longdoc（非公文类基座）——不继承公文 _common，与 GB/T 9704 无涉。
+# 本文件只写"技术方案"相对基座的差异：章节骨架、内容要素、题注要求、可选项开关。
+#
+# 依据（本机定稿与单位规范）：
+#   1) F:\省民宗委\02_制度规范\文档规范\项目技术文档格式规范.docx（单位权威规范，十章）
+#   2) F:\省民宗委\03_发文管理\发文\1225…信息技术服务方案.docx（三级大纲实测：
+#      项目概述 / 背景必要性 / 现状与需求分析 / 总体服务方案 / 集成服务方案 /
+#      商用密码应用方案 / 实施进度 / 建设与运行管理 / 验收与交付 / 招标方案 / 风险管理）
+#   3) 全盘长文档抽样（2026-11-30，28 份 8 门类）：正文小四 12pt 与 1.5 倍行距为多数，
+#      编号以 1.1 式为主，封面/目录/修订记录非必备 → 基座按此定默认值、前置要素设为可选。
+#
+# 排版取值：全部走 _longdoc 基座（宋体体系、正文小四、1.5 倍行距、章节式题注）。
+# 需要"以通知印发的方案"（仿宋_GB2312 16pt、30pt 行距、有落款）时改用
+#   -t implementation_plan（该文种继承公文基座 _common）。
+# 需要贴合省民宗委"信息技术指南/运行手册"house style（正文 14pt、行距 28pt、有页眉）时
+#   用 --config-overrides 覆盖（见 SKILL.md 附录六）。
+# ============================================================
+
+extends: _longdoc
+
 template_name: 技术方案
 document_type: technical_proposal
+display: 技术方案（项目建设/服务/集成类技术文档）
 
-# --- 技术方案特有格式覆盖 ---
-# 正文使用四号(14pt)，区别于标准公文的三号(16pt)
-body:
-  size: 14pt
+# 文件名关键词 → 自动识别为该文种（长词优先匹配；供 check/optimize 未指定 -t 时使用）
+filename_keywords:
+  - 技术方案
+  - 建设方案
+  - 设计方案
+  - 服务方案
+  - 总体设计
+  - 详细设计
+  - 需求规格
+  - 项目建议书
+  - 可行性研究
+
+# --- 章节骨架（template 命令据此生成可复用骨架文档；check 依据 CHK-TP101 查完整性）---
+skeleton:
+  sections:
+    - name: 项目概述
+      hint: 项目名称、建设单位、服务目标与范围、服务期与地点、投资与资金来源、建设方式
+    - name: 项目背景和必要性
+      hint: 政策背景、业务背景、现状痛点、建设的必要性与紧迫性
+    - name: 现状与需求分析
+      hint: 赛事/业务基本情况、信息化现状、用户需求、技术需求、其他需求
+    - name: 总体技术方案
+      hint: 设计原则、总体架构、技术路线与选型、系统组成与边界
+    - name: 分项建设或服务方案
+      hint: 逐项展开各子系统/服务的建设内容、接口关系、配置清单
+    - name: 安全与密码应用方案
+      hint: 网络安全等级保护、密码应用（商用密码）、数据安全与个人信息保护
+    - name: 项目实施进度
+      hint: 阶段划分、里程碑、进度计划表、关键路径
+    - name: 项目建设与运行管理
+      hint: 组织机构与分工、管理制度、运维保障、培训与知识转移
+    - name: 验收与交付
+      hint: 验收依据与标准、验收流程、交付物清单（技术类/文档类/数据类）
+    - name: 风险分析与应对
+      hint: 风险识别、风险等级、应对措施与应急预案
+    - name: 投资估算或预算
+      hint: 投资构成、分项估算、资金来源与年度安排
 
 check_rules:
-  # 格式检查 — 覆盖 _common 的 CHK-C005(16pt)
-  - id: CHK-TP001
-    name: 正文字号检查（技术方案）
-    severity: P0
-    field: body.size
-    expected: 14pt
-    message: 技术方案正文应使用四号字(14pt)
-    category: format
+  # --- 章节结构 ---
+  - id: CHK-TP101
+    name: 章节结构完整性检查（技术方案）
+    severity: P1
+    field: structure.sections
+    expected:
+      - 项目概述
+      - 项目背景
+      - 需求分析
+      - 总体技术方案
+      - 实施进度
+      - 验收与交付
+    message: 技术方案应包含"概述—背景—需求—方案—进度—验收"主线章节
+    category: content
 
-  # 内容检查
-  - id: CHK-TP002
+  # --- 内容要素 ---
+  - id: CHK-TP201
     name: 技术背景检查
     severity: P1
     field: content.background
     expected: 包含技术背景
-    message: 技术方案应包含项目背景和技术现状
+    message: 技术方案应说明项目背景与技术现状，为选型提供依据
     category: content
 
-  - id: CHK-TP003
+  - id: CHK-TP202
     name: 方案对比检查
-    severity: P1
+    severity: P2
     field: content.alternatives
     expected: 有方案对比
-    message: 技术方案应有多种方案的对比分析
+    message: 技术方案宜对关键技术路线作多方案对比与选型说明
     category: content
 
-  - id: CHK-TP004
+  - id: CHK-TP203
     name: 实施计划检查
     severity: P1
     field: content.implementation_plan
     expected: 有实施计划
-    message: 技术方案应包含详细的实施计划和时间表
+    message: 技术方案应包含阶段划分、里程碑与进度计划表
     category: content
 
-fix_rules:
-  - id: FIX-TP001
-    ref_check: CHK-TP001
-    action: set_size
-    target: body
-    value: 14pt
+  - id: CHK-TP204
+    name: 安全与密码应用检查
+    severity: P1
+    field: content.security
+    expected: 有安全保障措施
+    keywords: [安全, 等保, 等级保护, 密码, 加密, 防护, 数据安全, 备份]
+    message: 政务信息化技术方案应单列安全保障（等保/密码应用/数据安全）
+    category: content
+
+  - id: CHK-TP205
+    name: 投资估算检查
+    severity: P2
+    field: content.budget
+    expected: 有投资估算
+    keywords: [投资, 估算, 预算, 造价, 万元, 费用, 资金]
+    message: 技术方案宜给出投资构成或预算估算，并说明资金来源
+    category: content

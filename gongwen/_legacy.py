@@ -16,7 +16,7 @@ from gongwen.cli.helpers import (
     parse_config_overrides as _parse_config_overrides,
     load_rules_with_overrides as _load_rules_with_overrides,
 )
-__version__ = "2.17.0"
+__version__ = "2.21.0"
 # 版本号应与 gongwen/__init__.py 保持一致，每次发版同步更新
 """
 中文公文全流程处理专家 —— 基于 GB/T 9704《党政机关公文格式》国家标准。
@@ -106,20 +106,41 @@ def cmd_list_types(args):
 
 
 def cmd_template(args):
-    """生成标准公文模板。"""
+    """生成标准模板。
+
+    - 公文类：走 template_builder，产出该文种的示范文本；
+    - 非公文长文档（规则里带 skeleton.sections）：走 skeleton_builder，
+      产出「封面 + 修订记录 + 目录 + 章节骨架 + 页脚页码」的可复用骨架。
+    """
     from datetime import date as _dt
     from engine.core.document.generator import generate_docx
-    from engine.template_builder import create_template_document
 
     doc_type = args.type
     rules = _load_rules_with_overrides(doc_type, getattr(args, "config_overrides", ""))
-    model = create_template_document(doc_type, rules)
 
     if args.output:
         out = Path(args.output)
     else:
         today = _dt.today().strftime("%Y-%m-%d")
-        out = Path(f"修订版+{doc_type}-模板+{today}+v1.docx")
+        out = Path(f"{doc_type}-模板_{today}_v1.docx")
+
+    skeleton = (rules.get("skeleton") or {}).get("sections")
+    if skeleton:
+        from engine.skeleton_builder import build_skeleton_document
+        build_skeleton_document(
+            rules, output=out,
+            title=getattr(args, "doc_title", None),
+            project=getattr(args, "project", None),
+            doc_no=getattr(args, "doc_no", None),
+            unit=getattr(args, "unit", None),
+            version=getattr(args, "version", None),
+            with_hints=not getattr(args, "no_hints", False),
+        )
+        print(f"骨架模板已生成: {out} (类型: {doc_type}，{len(skeleton)} 章)")
+        return
+
+    from engine.template_builder import create_template_document
+    model = create_template_document(doc_type, rules)
     generate_docx(model, out)
     print(f"模板已生成: {out} (类型: {doc_type})")
 
@@ -157,13 +178,16 @@ def cmd_check(args):
     if overrides:
         engine.set_config_overrides(overrides)
     model = parse_docx(args.input)
-    issues = engine.check(model, args.doc_type)
+    # v2.20：未指定 -t 时按"文件名关键词 + 结构特征"自动识别（与 optimize 一致）
+    # v2.21：把已解析的 model 传入，结构判定不再二次解析文档
+    doc_type, type_source = _detect_doc_type(args.input, args.doc_type or None, model)
+    issues = engine.check(model, doc_type)
 
     if args.severity:
         issues = [i for i in issues if i.severity == args.severity]
 
     # V2.14：未知公文类型显式警告（拼错类型不再静默回退 common）
-    _warn_unknown_doc_type(args.doc_type)
+    _warn_unknown_doc_type(doc_type)
 
     if args.json:
         results = [{
@@ -174,6 +198,7 @@ def cmd_check(args):
         } for i in issues]
         print(json.dumps(results, ensure_ascii=False, indent=2))
     else:
+        print(f"文种：{doc_type}（{type_source}）")
         p0 = sum(1 for i in issues if i.severity == "P0")
         p1 = sum(1 for i in issues if i.severity == "P1")
         p2 = sum(1 for i in issues if i.severity == "P2")
@@ -236,14 +261,15 @@ def cmd_optimize(args):
     input_path = Path(args.input)
     out = Path(args.output) if args.output else input_path.parent / _build_output_name(input_path, "A")
 
-    # 确定文档类型（共享辅助函数，优先 -t 参数，其次文件名推断）
-    doc_type, type_source = _detect_doc_type(input_path, args.doc_type)
+    # 确定文档类型（共享辅助函数，优先 -t 参数，其次文件名/结构推断）
+    # v2.21：先解析再识别，把 model 传给结构判定，避免同文档被解析两次
+    model = parse_docx(str(input_path))
+    doc_type, type_source = _detect_doc_type(input_path, args.doc_type, model)
 
     # V2.14：未知公文类型显式警告（拼错类型不再静默回退 common）
     _warn_unknown_doc_type(doc_type)
 
     # 解析文档并检查
-    model = parse_docx(str(input_path))
     issues = engine.check(model, doc_type)
 
     p0 = [i for i in issues if i.severity == "P0"]
@@ -325,7 +351,11 @@ def cmd_optimize(args):
     # B-03（方案八）：optimize 增加首句加粗能力——修复后补齐缺失的首句加粗，
     # 与 fix-common 行为对齐（speech 文种跳过：整段加粗为朗读件规范）
     n_bold = 0
-    if doc_type not in ('speech', 'host_speech'):
+    # v2.19：非公文类长文档不做首句加粗（首句加粗是公文正文的行文规范，
+    # 技术方案/实施方案/导则的加粗由作者按内容决定）
+    _NO_BOLD_TYPES = ('speech', 'host_speech', 'technical_proposal',
+                      'implementation_plan', 'guideline')
+    if doc_type not in _NO_BOLD_TYPES:
         n_bold = bold_first_sentence_of_body(fixed)
     # 改动9：按 blank_line_rules 配置主动插入必要空行（省筹委会规范：标题前后/落款前/附件后）
     try:
@@ -414,7 +444,7 @@ def cmd_generate(args):
         out = Path(args.output)
     else:
         stem = Path(args.input).stem.replace(".model", "").replace("_model", "")
-        out = Path(f"修订版+{stem}+生成.docx")
+        out = Path(args.input).parent / f"{stem}_生成.docx"
     generate_docx(model, out)
     print(f"文档已生成: {out}")
 
@@ -447,6 +477,7 @@ def cmd_md2docx(args):
 
     # 加载规则（含 DSH 配置覆盖）
     rules = _load_rules_with_overrides(doc_type, getattr(args, "config_overrides", ""))
+    _rules_loaded_for = doc_type
 
     # 读取输入（FIX-C001：utf-8-sig 自动剥离 BOM——BOM 字符使 Markdown # 号标题正则失配，
     # BOM 和 # 被原样写入 docx；无 BOM 时 utf-8-sig 与 utf-8 完全一致）
@@ -490,8 +521,31 @@ def cmd_md2docx(args):
             signer = front_matter.get("signer", signer)
             doc_date = front_matter.get("date", doc_date)
             attachments = front_matter.get("attachments", attachments)
+            # v2.18 修复：Front Matter 的 doc_type 在规则加载之后才解析，此前被静默忽略
+            # （`doc_type: speech` 仍按 notice 排版，朗读件大字号失效）→ 类型变化即重载规则
+            if doc_type != _rules_loaded_for:
+                rules = _load_rules_with_overrides(doc_type, getattr(args, "config_overrides", ""))
+                _rules_loaded_for = doc_type
 
     # 加载规则获取页边距等
+
+    # v2.18：字号/行距/落款字体取自规则配置段，而非写死——
+    # 讲话稿/主持词（speech/host_speech）为台前朗读件：正文与各级标题 18pt、标题 24pt、
+    # 署名/日期楷体居中；常规印发文种仍为 16pt/22pt、行距 30pt（GB/T 9704 每面 22 行）。
+    from engine.utils.parse import parse_pt as _ppt
+    _b = rules.get("body", {}) or {}
+    _t = rules.get("doc_title", {}) or {}
+    _s = rules.get("signature", {}) or {}
+    _d = rules.get("date", {}) or {}
+    _line = _ppt(_b.get("line_spacing", 30)) or 30.0
+    _body_pt = _ppt(_b.get("size", 16)) or 16.0
+    _title_pt = _ppt(_t.get("size", 22)) or 22.0
+    _sig_pt = _ppt(_s.get("size", 18)) or 18.0
+    _sig_font = _s.get("font", "仿宋_GB2312")
+    _date_pt = _ppt(_d.get("size", 16)) or 16.0
+    _date_font = _d.get("font", "仿宋_GB2312")
+    _date_align = _d.get("align", "right")
+    _sig_align = _s.get("align", "center")
     margins = rules.get("page_setup", {}).get("margins", {})
 
     # 使用统一的解析工具（跨模块#3 修复：消除重复 _parse_margin/_parse_cm 实现）
@@ -535,11 +589,11 @@ def cmd_md2docx(args):
         model.paragraphs.append(Paragraph(
             index=para_offset + i, text=stripped, role="body",
             runs=[Run(index=0, text=stripped, format=RunFormat())],
-            format=ParagraphFormat(alignment="justify", line_spacing_pt=33),
+            format=ParagraphFormat(alignment="justify", line_spacing_pt=_line),
         ))
 
     # 执行 Markdown 转换（#标题 → 标题样式，**加粗** → bold，|表格| → Word 表格）
-    changes = convert_markdown(model)
+    changes = convert_markdown(model, rules)
 
     # 若 Markdown 未用 # 标记标题，自动将首个正文段落设为标题
     has_title = any(getattr(p, 'is_heading', False) and p.heading_level == 0 for p in model.paragraphs)
@@ -553,7 +607,7 @@ def cmd_md2docx(args):
                 para.format.alignment = 'center'
                 for r in para.runs:
                     r.format.font_name = '方正小标宋简体'
-                    r.format.font_size_pt = 22.0
+                    r.format.font_size_pt = _title_pt
                 break
 
     # 主送机关：插入到标题之后（V2.3 修复——原先 append 在头部，主送机关会排在标题
@@ -590,7 +644,7 @@ def cmd_md2docx(args):
                 if _ep.runs:
                     _ep.runs[0].text = rcp_text
                     _ep.runs[0].format.font_name = "仿宋_GB2312"
-                    _ep.runs[0].format.font_size_pt = 16.0
+                    _ep.runs[0].format.font_size_pt = _body_pt
                 if _ep.format is None:
                     _ep.format = ParagraphFormat()
                 _ep.format.first_line_indent_pt = 0
@@ -602,8 +656,8 @@ def cmd_md2docx(args):
                         _t.insert_after_index += 1
                 model.paragraphs.insert(_pos, Paragraph(
                     index=_pos, text=rcp_text, role="recipient",
-                    runs=[Run(index=0, text=rcp_text, format=RunFormat(font_name="仿宋_GB2312", font_size_pt=16.0))],
-                    format=ParagraphFormat(alignment="justify", first_line_indent_pt=0, line_spacing_pt=33),
+                    runs=[Run(index=0, text=rcp_text, format=RunFormat(font_name="仿宋_GB2312", font_size_pt=_body_pt))],
+                    format=ParagraphFormat(alignment="justify", first_line_indent_pt=0, line_spacing_pt=_line),
                 ))
 
     # 领句加粗（路径 C 生成公文时，Markdown 中的"一是/二是/第一/第二"等领句自动加粗）
@@ -630,12 +684,12 @@ def cmd_md2docx(args):
         para.runs[0].text = lead_in
         para.runs[0].format.bold = True
         para.runs[0].format.font_name = _BOLD_LEADIN[matched]
-        para.runs[0].format.font_size_pt = 16.0
+        para.runs[0].format.font_size_pt = _body_pt
         # 领句加粗的余下部分沿用领句字体（一律仿宋_GB2312 正文字体），
         # 使整段字体统一且保持正文字体，符合 CHK-C004 正文字体要求
         para.runs.append(Run(
             index=len(para.runs), text=remaining,
-            format=RunFormat(font_name=_BOLD_LEADIN[matched], font_size_pt=16.0),
+            format=RunFormat(font_name=_BOLD_LEADIN[matched], font_size_pt=_body_pt),
         ))
 
     # 落款与附件说明：插入到正文之后、附件分页/附件标题（# 附件：）之前，
@@ -701,7 +755,7 @@ def cmd_md2docx(args):
             for _n in range(_need):
                 model.paragraphs.insert(_first_sig, Paragraph(
                     index=0, text="", role="body", runs=[],
-                    format=ParagraphFormat(line_spacing_pt=33)))
+                    format=ParagraphFormat(line_spacing_pt=_line)))
             _inline_sig_idxs = [i + _need for i in _inline_sig_idxs]
             if _inline_date_idx is not None:
                 _inline_date_idx += _need
@@ -710,7 +764,7 @@ def cmd_md2docx(args):
         if signer:
             _sp = model.paragraphs[_inline_sig_idxs[0]]
             _sp.text = signer
-            _sp.runs = [Run(index=0, text=signer, format=RunFormat(font_name="仿宋_GB2312", font_size_pt=18.0))]
+            _sp.runs = [Run(index=0, text=signer, format=RunFormat(font_name=_sig_font, font_size_pt=_sig_pt))]
             if _sp.format is None:
                 _sp.format = ParagraphFormat()
             _sp.format.alignment = "center"
@@ -721,10 +775,10 @@ def cmd_md2docx(args):
         if doc_date and _inline_date_idx is not None:
             _dp = model.paragraphs[_inline_date_idx]
             _dp.text = doc_date
-            _dp.runs = [Run(index=0, text=doc_date, format=RunFormat(font_name="仿宋_GB2312", font_size_pt=16.0))]
+            _dp.runs = [Run(index=0, text=doc_date, format=RunFormat(font_name=_date_font, font_size_pt=_date_pt))]
             if _dp.format is None:
                 _dp.format = ParagraphFormat()
-            _dp.format.alignment = "right"
+            _dp.format.alignment = _date_align
             _dp.format.first_line_indent_pt = 0
         # 其余署名/日期段应用样式（渲染按 role 取样式；未覆盖文本的保留原文）
         for _i2 in _inline_sig_idxs:
@@ -734,25 +788,26 @@ def cmd_md2docx(args):
             _p2.role = "signature"
             if _p2.format is None:
                 _p2.format = ParagraphFormat()
-            _p2.format.alignment = "center"
+            _p2.format.alignment = _sig_align
             _p2.format.first_line_indent_pt = 0
             if not _p2.runs:
-                _p2.runs = [Run(index=0, text=_p2.text, format=RunFormat(font_name="仿宋_GB2312", font_size_pt=18.0))]
+                _p2.runs = [Run(index=0, text=_p2.text, format=RunFormat(font_name=_sig_font, font_size_pt=_sig_pt))]
             for _r in _p2.runs:
-                _r.format.font_name = "仿宋_GB2312"
-                _r.format.font_size_pt = 18.0
+                _r.format.font_name = _sig_font
+                _r.format.font_size_pt = _sig_pt
         if _inline_date_idx is not None:
             _dp2 = model.paragraphs[_inline_date_idx]
             _dp2.role = "date"
             if _dp2.format is None:
                 _dp2.format = ParagraphFormat()
-            _dp2.format.alignment = "right"
+            _dp2.format.alignment = _date_align
             _dp2.format.first_line_indent_pt = 0
             if not _dp2.runs:
-                _dp2.runs = [Run(index=0, text=_dp2.text, format=RunFormat(font_name="仿宋_GB2312", font_size_pt=16.0))]
+                _dp2.runs = [Run(index=0, text=_dp2.text,
+                                 format=RunFormat(font_name=_date_font, font_size_pt=_date_pt))]
             for _r in _dp2.runs:
-                _r.format.font_name = "仿宋_GB2312"
-                _r.format.font_size_pt = 16.0
+                _r.format.font_name = _date_font
+                _r.format.font_size_pt = _date_pt
 
     # 组装待插入段落：附件说明 → 落款（署名前 2 空行）
     new_paras: list = []
@@ -783,7 +838,7 @@ def cmd_md2docx(args):
             _existing_att.text = att_text
             _existing_att.role = "attachment"
             _existing_att.runs = [Run(index=0, text=att_text,
-                                      format=RunFormat(font_name="仿宋_GB2312", font_size_pt=16.0))]
+                                      format=RunFormat(font_name="仿宋_GB2312", font_size_pt=_body_pt))]
             if _existing_att.format is None:
                 _existing_att.format = ParagraphFormat()
             _existing_att.format.alignment = "justify"
@@ -791,8 +846,8 @@ def cmd_md2docx(args):
         else:
             new_paras.append(Paragraph(
                 index=0, text=att_text, role="attachment",
-                runs=[Run(index=0, text=att_text, format=RunFormat(font_name="仿宋_GB2312", font_size_pt=16.0))],
-                format=ParagraphFormat(alignment="justify", line_spacing_pt=33),
+                runs=[Run(index=0, text=att_text, format=RunFormat(font_name="仿宋_GB2312", font_size_pt=_body_pt))],
+                format=ParagraphFormat(alignment="justify", line_spacing_pt=_line),
             ))
 
     # 落款与日期（P10: 署名前增加2个空行；P4: 署名段居中 18pt）
@@ -804,19 +859,19 @@ def cmd_md2docx(args):
                 new_paras.append(Paragraph(
                     index=0, text="", role="body",
                     runs=[],
-                    format=ParagraphFormat(line_spacing_pt=33),
+                    format=ParagraphFormat(line_spacing_pt=_line),
                 ))
         if signer:
             new_paras.append(Paragraph(
                 index=0, text=signer, role="signature",
-                runs=[Run(index=0, text=signer, format=RunFormat(font_name="仿宋_GB2312", font_size_pt=18.0))],
-                format=ParagraphFormat(alignment="center", line_spacing_pt=33),
+                runs=[Run(index=0, text=signer, format=RunFormat(font_name=_sig_font, font_size_pt=_sig_pt))],
+                format=ParagraphFormat(alignment=_sig_align, line_spacing_pt=_line),
             ))
         if doc_date:
             new_paras.append(Paragraph(
                 index=0, text=doc_date, role="date",
-                runs=[Run(index=0, text=doc_date, format=RunFormat(font_name="仿宋_GB2312", font_size_pt=16.0))],
-                format=ParagraphFormat(alignment="right", line_spacing_pt=33),
+                runs=[Run(index=0, text=doc_date, format=RunFormat(font_name=_date_font, font_size_pt=_date_pt))],
+                format=ParagraphFormat(alignment=_date_align, line_spacing_pt=_line),
             ))
 
     if new_paras:
@@ -839,7 +894,7 @@ def cmd_md2docx(args):
         out = Path(args.output)
     else:
         today = _dt.today().strftime("%Y-%m-%d")
-        out = Path(f"修订版+{doc_type}-草稿+{today}+v1.docx")
+        out = Path(f"{doc_type}-草稿_{today}_v1.docx")
     # 既定方案：直接按 GB/T 9704 渲染初稿（python-docx 直写，不走通用管线）
     _render_docx(model, str(out), rules=rules,
                  no_ai_declaration=getattr(args, "no_ai_declaration", False))

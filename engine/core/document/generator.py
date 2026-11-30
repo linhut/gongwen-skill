@@ -16,11 +16,9 @@ from pathlib import Path
 import io
 from typing import Any
 from docx import Document
-from docx.shared import Pt, Mm, Cm, RGBColor
-from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.shared import Pt, Mm, Cm
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
-from lxml import etree
 
 from engine.core.document.models import DocumentModel, Paragraph, HeaderFooter
 from engine.core.document.font_utils import (
@@ -195,68 +193,23 @@ def generate_docx(model: DocumentModel, output_path: Path | str | "io.BytesIO",
 # ---------------------------------------------------------------------------
 
 def _apply_ai_declaration(doc: Document, no_ai_declaration: bool) -> None:
-    """在文档末尾追加/修正 AI 声明段（去重 + 统一格式）。
+    """文末 AI 声明归一化（委托 identity 模块，唯一事实来源）。
+
+    - Agent 平台（WorkBuddy/CodeBuddy/Claude 等）写入的通用声明 → 改写为本 skill 声明
+    - 多段声明只保留一段，并保证位于正文最末
+    - 没有声明则在文末新增
 
     Args:
         doc: 待处理的 python-docx Document
         no_ai_declaration: 为 True 时跳过（不追加也不修正）
     """
-    if no_ai_declaration:
-        return
-    ai_variants = [
-        "（内容由GongWen-skill-AI生成，仅供参考）",
-        "（内容由AI生成，仅供参考）",
-    ]
-    ai_text = ai_variants[0]
-
-    # 去重：在 doc 中移除多余声明段落（从后往前删避免索引偏移）
-    ai_doc_indices = [i for i, p in enumerate(doc.paragraphs)
-                      if any(v in (p.text or "") for v in ai_variants)]
-    if len(ai_doc_indices) > 1:
-        body = doc.element.body
-        for idx in reversed(ai_doc_indices[:-1]):
-            p_elem = doc.paragraphs[idx]._element
-            body.remove(p_elem)
-
-    # 检查是否已有声明；如有则修正其格式，无则添加
-    from engine.core.document.font_utils import set_run_font
-    existing_ai_para = None
-    for p in doc.paragraphs:
-        if any(v in (p.text or "") for v in ai_variants):
-            existing_ai_para = p
-            break
-
-    if existing_ai_para:
-        # 修正已有声明的字体格式
-        existing_ai_para.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        # 标记为 AI 注释段落，避免 check 误判为标题
-        p_elem = existing_ai_para._element
-        pPr = p_elem.find('{http://schemas.openxmlformats.org/wordprocessingml/2006/main}pPr')
-        if pPr is None:
-            pPr = etree.SubElement(p_elem, '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}pPr')
-        # 添加 pStyle 标记段落样式（不依赖 role，仅用于 check 时跳过）
-        pStyle = pPr.find('{http://schemas.openxmlformats.org/wordprocessingml/2006/main}pStyle')
-        if pStyle is None:
-            pStyle = etree.SubElement(pPr, '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}pStyle')
-        pStyle.set('{http://schemas.openxmlformats.org/wordprocessingml/2006/main}val', 'Annotation')
-        for r in existing_ai_para.runs:
-            set_run_font(r, '楷体_GB2312')
-            r.font.size = Pt(9)
-            r.font.color.rgb = RGBColor(0x00, 0x00, 0x00)
-    else:
-        ai_para = doc.add_paragraph()
-        ai_para.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        # 通过 pStyle 标记为注释，避免 check 误判
-        p_elem = ai_para._element
-        pPr = p_elem.find('{http://schemas.openxmlformats.org/wordprocessingml/2006/main}pPr')
-        if pPr is None:
-            pPr = etree.SubElement(p_elem, '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}pPr')
-        pStyle = etree.SubElement(pPr, '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}pStyle')
-        pStyle.set('{http://schemas.openxmlformats.org/wordprocessingml/2006/main}val', 'Annotation')
-        ai_run = ai_para.add_run(ai_text)
-        set_run_font(ai_run, '楷体_GB2312')
-        ai_run.font.size = Pt(9)
-        ai_run.font.color.rgb = RGBColor(0x00, 0x00, 0x00)
+    from engine.core.document.identity import normalize_ai_declaration
+    result = normalize_ai_declaration(doc, no_ai_declaration=no_ai_declaration)
+    if result.get("replaced"):
+        logger.info(f"AI 声明归一化：已将 {result['replaced']} 段 Agent 声明改写为 GongWen-skill 声明")
+    if result.get("removed"):
+        logger.info(f"AI 声明去重：移除 {result['removed']} 段重复声明")
+    logger.debug(f"AI declaration: {result}")
 
 
 # ---------------------------------------------------------------------------
@@ -660,10 +613,9 @@ def _update_metadata(doc: Document, model: DocumentModel):
     try:
         meta = model.metadata
         props = doc.core_properties
-        if meta.title:
-            props.title = meta.title
-        # 统一文档作者为 "Jose AI"（用户要求：生成文档的作者都写为 Jose AI）
-        props.author = "Jose AI"
+        # 统一文档作者为 AUTHOR（identity 唯一事实来源；用户要求：生成文档的作者都写为 Jose AI）
+        from engine.core.document.identity import set_document_author
+        set_document_author(doc, meta.title)
         if meta.subject:
             props.subject = meta.subject
         if meta.category:

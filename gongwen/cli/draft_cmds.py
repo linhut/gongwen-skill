@@ -77,7 +77,7 @@ def cmd_draft(args: argparse.Namespace) -> int:
         out = Path(args.output)
     else:
         today = _dt.today().strftime("%Y-%m-%d")
-        out = Path(f"修订版+{doc_type}-成品+{today}+v1.docx")
+        out = Path(f"{doc_type}-成品_{today}_v1.docx")
 
     tmp_dir = Path(tempfile.mkdtemp(prefix="gongwen_draft_"))
     interim = tmp_dir / "初稿.docx"

@@ -128,6 +128,13 @@ def main():
     p.add_argument("-o", "--output", help="输出文件路径")
     p.add_argument("--config-overrides", default="",
                    help="规则覆盖 JSON（DSH 插件注入，如 '{\"body\":{\"line_spacing\":\"28pt\"}}'）")
+    # 长文档骨架参数（仅 skeleton 类文种生效：technical_proposal / implementation_plan / guideline）
+    p.add_argument("--doc-title", default=None, help="骨架封面文档名称（如 XX项目实施方案）")
+    p.add_argument("--project", default=None, help="骨架封面项目名称")
+    p.add_argument("--doc-no", default=None, help="文档编号（默认 MZYDH-ITS-S-001）")
+    p.add_argument("--unit", default=None, help="编制单位")
+    p.add_argument("--version", default=None, help="版本号（默认 V1.0）")
+    p.add_argument("--no-hints", action="store_true", help="章节内不写编写提示行")
     p.set_defaults(func=cmd_template)
 
     p = sub.add_parser("parse", help="解析文档为结构化 JSON")
@@ -138,7 +145,8 @@ def main():
 
     p = sub.add_parser("check", help="检查文档格式（只读）")
     p.add_argument("input", help="输入 .docx 路径")
-    p.add_argument("-t", "--doc-type", default="notice", help="公文类型（默认 notice）")
+    p.add_argument("-t", "--doc-type", default="",
+                   help="文种（默认自动识别：文件名关键词 + 结构特征；识别结果会在输出首行标注）")
     p.add_argument("-s", "--severity", choices=["P0", "P1", "P2"], help="仅显示指定级别")
     p.add_argument("--json", action="store_true", help="JSON 输出")
     p.add_argument("--config-overrides", default="",
@@ -213,7 +221,7 @@ def main():
     # ---- draft：路径 C 一站式生成（Markdown → 国标成品 + 验证）----
     p = sub.add_parser("draft", help="Markdown 草稿 → 国标成品 + 验证（路径 C 四步合一）")
     p.add_argument("input", help="输入 .md 路径，或 '-' 从标准输入读取（支持管道）")
-    p.add_argument("-o", "--output", help="输出 .docx 路径（默认 修订版+{类型}-成品+{日期}+v1.docx）")
+    p.add_argument("-o", "--output", help="输出 .docx 路径（默认 {类型}-成品_{YYYY-MM-DD}_v1.docx）")
     p.add_argument("-t", "--doc-type", default="", help="公文类型（默认自动检测/Front Matter，可指定）")
     p.add_argument("--recipients", nargs="*", help="主送机关（逗号分隔）")
     p.add_argument("--signer", default="", help="落款单位")
@@ -232,7 +240,7 @@ def main():
 
     p = sub.add_parser("optimize-content", help="内容优化差异对比：原文灰色+删除线，修改后红色高亮，每段附修改说明与依据")
     p.add_argument("input", help="输入 .docx 路径")
-    p.add_argument("-o", "--output", help="输出 .docx 路径（默认按规范自动命名：{原文档名}+{内容风格}+{日期}+v1.docx）")
+    p.add_argument("-o", "--output", help="输出 .docx 路径（默认在原文档目录下自动命名：{原文档名}_{内容风格}_{YYYY-MM-DD}_v1.docx）")
     p.add_argument("--changes", required=False, default="",
                    help="变更 JSON 文件路径（含 paragraph_index/original_text/optimized_text/reason/reference）；"
                         "不提供且加 --auto-generate 时基于内置规则自动生成")

@@ -7,11 +7,13 @@ Format checker: validates a DocumentModel against loaded rules.
 Returns a list of CheckIssue objects.
 """
 from __future__ import annotations
+import re
 from dataclasses import dataclass
 from typing import Any
 
 from engine.core.document.models import DocumentModel
 from engine.utils.logger import logger
+from engine.utils.parse import parse_line_spacing, parse_indent, em_base_pt
 
 # P2-26: 1em = 16pt（公文字号基准，正文 16pt），与 modifier 保持一致
 EM_TO_PT = 16.0
@@ -43,9 +45,27 @@ def check_document(model: DocumentModel, rules: dict[str, Any]) -> list[CheckIss
     """
     issues: list[CheckIssue] = []
     check_rules = rules.get("check_rules", [])
+    # v2.19：文种级"停用检查"清单——非公文类长文档（技术方案/实施方案/导则）不适用
+    # 公文专有项（主送机关、抄送、落款、编号正文首句加粗等），在规则文件里声明停用。
+    disabled = set(rules.get("disabled_checks") or [])
+    # v2.20：编号体系（gongwen 公文 / tech 技术文档），影响标题层级的选取
+    em_base = em_base_pt(rules)      # "2em" 折算基准（公文16pt / 技术文档10.5pt）
+    _body_cfg = rules.get("body") if isinstance(rules.get("body"), dict) else {}
+    _structure = rules.get("structure")
+    heading_scheme = (rules.get("heading_scheme")
+                      or (_structure.get("heading_scheme")
+                          if isinstance(_structure, dict) else None)
+                      or "gongwen")
+
+    # v2.21：单次检查内的派生结果缓存（目录位置、正文段列表、小标题判定），
+    # 避免同一份文档被 65 条规则各扫一遍。作用域限于本次调用，不跨文档累积。
+    _check_cache: dict = {}
 
     for rule in check_rules:
         rule_id = rule.get("id", "UNKNOWN")
+        if rule_id in disabled:
+            logger.debug(f"check_document: 规则 {rule_id} 在本文种下已停用")
+            continue
         field_path = rule.get("field", "")
         expected = rule.get("expected")
         severity = rule.get("severity", "P2")
@@ -58,24 +78,28 @@ def check_document(model: DocumentModel, rules: dict[str, Any]) -> list[CheckIss
         # Dispatch based on field path prefix
         # P2-17 修复：title.* 与 heading_0./doc_title.* 统一走 level=0 检查（同一大标题），
         # 避免两套路径逻辑不一致导致同一规则重复/漏报
-        if field_path.startswith("heading_0.") or field_path.startswith("doc_title.") \
-                or field_path.startswith("title."):
-            issues.extend(_check_heading_level(model, rule_id, severity, name, field_path, expected, message, level=0))
+        # 规则字段 → 检查函数的公共实参（v2.21：收敛成一行为下方分发复用）
+        _args = (model, rule_id, severity, name, field_path, expected, message)
+        if field_path.startswith(("heading_0.", "doc_title.", "title.")):
+            issues.extend(_check_heading_level(*_args, level=0, em_base=em_base))
         elif field_path.startswith("heading_1."):
-            issues.extend(_check_heading_level(model, rule_id, severity, name, field_path, expected, message, level=1))
+            issues.extend(_check_heading_level(*_args, level=1,
+                                               heading_scheme=heading_scheme, em_base=em_base))
         elif field_path.startswith("heading_2."):
-            issues.extend(_check_heading_level(model, rule_id, severity, name, field_path, expected, message, level=2))
+            issues.extend(_check_heading_level(*_args, level=2,
+                                               heading_scheme=heading_scheme, em_base=em_base))
         elif field_path.startswith("heading_3."):
-            issues.extend(_check_heading_level(model, rule_id, severity, name, field_path, expected, message, level=3))
+            issues.extend(_check_heading_level(*_args, level=3,
+                                               heading_scheme=heading_scheme, em_base=em_base))
         elif field_path.startswith("heading_4."):
             # 改动3：四级标题（（1）（2）…）检查
-            issues.extend(_check_heading_level(model, rule_id, severity, name, field_path, expected, message, level=4))
+            issues.extend(_check_heading_level(*_args, level=4,
+                                               heading_scheme=heading_scheme, em_base=em_base))
         elif field_path.startswith("body."):
-            # B-01（方案二）：speech 文种正文整段加粗是规范，跳过 CHK-C030 整段加粗检查
-            if rules.get('_doc_type') in ('speech', 'host_speech') and field_path.endswith('bold_range'):
-                logger.info("check_document: speech 文种跳过 CHK-C030（整段加粗为规范）")
-                continue
-            issues.extend(_check_body(model, rule_id, severity, name, field_path, expected, message))
+            issues.extend(_check_body(model, rule_id, severity, name, field_path, expected, message,
+                                      em_base=em_base,
+                                      skip_subheadings=bool(_body_cfg.get("exclude_subheadings")),
+                                      cache=_check_cache))
         elif field_path.startswith("page_setup."):
             issues.extend(_check_page_setup(model, rule_id, severity, name, field_path, expected, message))
         elif field_path.startswith("signature.") or field_path.startswith("date."):
@@ -84,7 +108,7 @@ def check_document(model: DocumentModel, rules: dict[str, Any]) -> list[CheckIss
             # P2-20/P2-21 修复：recipient/attachment/cc 及 salutation/introduction/transition/
             # meeting_date/numbered_body 等段落类型字段此前无处理分支（规则永不触发），
             # 新增按段落类型选段并检查对应字段
-            issues.extend(_check_paragraph_type_field(model, rule_id, severity, name, field_path, expected, message))
+            issues.extend(_check_paragraph_type_field(*_args, em_base=em_base))
         elif field_path.startswith("page_number."):
             # P3-10 修复：page_number.* 检查规则（CHK-C023/024/029）此前无处理分支，
             # 从页脚段落中检查页码域字体/对齐/字号
@@ -96,7 +120,8 @@ def check_document(model: DocumentModel, rules: dict[str, Any]) -> list[CheckIss
             # P2-22 修复：content.* 内容要素检查（CHK-N003 等 37 条规则此前无分发分支，
             # 全部"定义但从不执行"且每次 check 刷"未支持字段"告警）
             issues.extend(_check_content_field(model, rule_id, severity, name, field_path,
-                                               expected, message))
+                                               expected, message,
+                                               keywords=rule.get("keywords")))
         elif field_path.startswith("header."):
             # P2-23 修复：header.* 版头检查（CHK-CM002 令号、CHK-R003 主送机关）
             # 此前无分发分支，规则定义但从不执行
@@ -107,6 +132,21 @@ def check_document(model: DocumentModel, rules: dict[str, Any]) -> list[CheckIss
             # 单元格边距）——此前 _common.yaml 的 table 配置块为死配置，无任何 CHK 规则
             issues.extend(_check_table_style(model, rule_id, severity, name, field_path,
                                              expected, message))
+        elif field_path.startswith("structure."):
+            # v2.19：structure.sections 章节骨架完整性（技术方案/实施方案/导则）
+            issues.extend(_check_structure_field(model, rule_id, severity, name, field_path,
+                                                 expected, message))
+        elif field_path.startswith("caption."):
+            # v2.19：caption.table / caption.figure 图表题注（编号体系/连续性/字号/对齐）
+            issues.extend(_check_caption_field(model, rule_id, severity, name, field_path,
+                                               expected, message))
+        elif field_path.startswith("front_matter."):
+            # v2.19：front_matter.* 封面/目录/修订记录/文档编号（长文档前置要素）
+            # v2.20：optional=true 的要素按"存在才管"处理——多数方案类定稿无封面/目录，
+            # 缺失不报；一旦文档采用了前置区（有目录或修订记录），仍按完整集要求。
+            issues.extend(_check_front_matter_field(model, rule_id, severity, name, field_path,
+                                                    expected, message,
+                                                    optional=bool(rule.get("optional"))))
         elif field_path.startswith("language."):
             # 整改补强：CHK-L003（language.formal 语言规范）等语义类规则——
             # 语言是否规范/得体/简明属人工或 LLM 审校范畴（optimize-content/review 覆盖），
@@ -119,7 +159,10 @@ def check_document(model: DocumentModel, rules: dict[str, Any]) -> list[CheckIss
             logger.warning(f"check_document: 未支持的检查字段 '{field_path}'（rule {rule_id}），跳过")
 
     # Additional heuristic checks (not from YAML)
-    issues.extend(_check_common_issues(model))
+    # v2.20：启发式检查改为规则驱动——rules.heuristics 打开/关闭各项，
+    # 检查器本身不含任何文种判断（公文基座全开，非公文基座按需关闭）。
+    heur_cfg = rules.get("heuristics")
+    issues.extend(i for i in _check_common_issues(model, heur_cfg) if i.rule_id not in disabled)
 
     # P1-10 修复：同 rule_id 去重/汇总——长文档逐段检查会产生海量同类 issue
     # （如 100 段正文 → 100+ 条 CHK-C004），折叠为前 N 条 + 汇总条目
@@ -187,7 +230,16 @@ def _check_title(model, rule_id, severity, name, field_path, expected, message) 
     """
     issues = []
     # Find main title: only heading_level=0（公文大标题）
-    headings = [p for p in model.paragraphs if p.is_heading and p.heading_level == 0]
+    # v2.18：解析器已标出 role=='title' 时以角色为准（红头文件的机关标志/文号曾被
+    # 误判为 heading_level=0），并排除版头/版记/落款等非标题角色
+    _NON_TITLE_ROLES = {'letterhead', 'doc_number', 'attachment_title', 'attachment_label',
+                        'signature', 'date', 'cc', 'notes'}
+    _titled = [p for p in model.paragraphs if p.role == 'title']
+    if _titled:
+        headings = _titled
+    else:
+        headings = [p for p in model.paragraphs
+                    if p.is_heading and p.heading_level == 0 and p.role not in _NON_TITLE_ROLES]
     if not headings:
         # Check if first non-empty paragraph could be the title
         non_empty = [p for p in model.paragraphs if p.text.strip()]
@@ -238,15 +290,87 @@ def _check_title(model, rule_id, severity, name, field_path, expected, message) 
     return issues
 
 
-def _check_heading_level(model, rule_id, severity, name, field_path, expected, message, level: int) -> list[CheckIssue]:
+_GONGWEN_NUM_RE = re.compile(
+    r'^(?:[一二三四五六七八九十]+、|（[一二三四五六七八九十]+）|\d+[.](?!\d)|[（(]\d+[）)])')
+
+
+def _drop_gongwen_numbered(headings: list) -> list:
+    """技术文档编号体系下剔除公文式序号标题（一、/（一）/1./（1））。
+
+    技术方案的层级是"第1章 → 1.1 → 1.1.1 → （一）→ 1）"，公文式序号在此属更低层级。
+    解析器无法预知文种，仍按公文规则把它们标成一级/二级标题；检查器按 rules 里的
+    heading_scheme 过滤掉，避免"字号与一级标题不符"的海量误报。
+    """
+    kept = []
+    for p in headings:
+        t = (p.text or "").strip()
+        if t and _GONGWEN_NUM_RE.match(t):
+            continue
+        kept.append(p)
+    return kept
+
+
+def _parse_expected_values(expected, sub_field: str, em_base: float = EM_TO_PT) -> list[float]:
+    """把 expected 解析为"允许值"列表（标量或列表均可）。
+
+    v2.20：非公文类长文档在不同单位规范下常有多档并存（正文小四 12pt / 五号 10.5pt
+    / 四号 14pt），规则用列表声明"允许集合"：命中任一即通过，另由一致性检查兜住"全文统一"。
+    公文规则仍写标量，行为不变。
+    """
+    items = expected if isinstance(expected, (list, tuple)) else [expected]
+    out: list[float] = []
+    for it in items:
+        if it is None:
+            continue
+        exp_str = str(it).strip()
+        if not exp_str:
+            continue
+        try:
+            if "em" in exp_str:
+                out.append(parse_indent(exp_str, em_base))
+            elif sub_field == "line_spacing" and (
+                    "倍" in exp_str or "行" in exp_str
+                    or "单倍" in exp_str or "最小值" in exp_str):
+                out.append(parse_line_spacing(exp_str)[0])
+            else:
+                out.append(float(exp_str.replace("pt", "").strip()))
+        except (ValueError, TypeError) as e:
+            logger.warning(f"期望值解析失败（{sub_field}='{exp_str}'）: {e}")
+    return out
+
+
+def _fmt_expected(expected) -> str:
+    """期望值的人类可读写法（列表 → "12pt 或 10.5pt"）。"""
+    if isinstance(expected, (list, tuple)):
+        return " 或 ".join(str(x) for x in expected)
+    return str(expected)
+
+
+def _match_any(actual: float, allowed: list[float], tol: float) -> bool:
+    """actual 是否落在允许值集合内（任一命中）。"""
+    return any(abs(actual - v) <= tol for v in allowed)
+
+
+def _check_heading_level(model, rule_id, severity, name, field_path, expected, message, level: int,
+                         heading_scheme: str = "gongwen", em_base: float = EM_TO_PT) -> list[CheckIssue]:
     """
     检查指定级别的标题段落格式。
 
     Args:
         level: 标题级别 (0=公文大标题, 1=一级标题, 2=二级标题, 3=三级标题)
+        heading_scheme: 编号体系。"tech" 时公文式序号（一、/（一）/1./(1)）视为更低层级，
+            不参与一级/二级标题的字号比对（技术方案里"一、"是章下的小节）。
     """
     issues = []
-    headings = [p for p in model.paragraphs if p.is_heading and p.heading_level == level]
+    _NON_TITLE_ROLES = {'letterhead', 'doc_number', 'attachment_title', 'attachment_label',
+                        'signature', 'date', 'cc', 'notes'}
+    if level == 0 and any(p.role == 'title' for p in model.paragraphs):
+        headings = [p for p in model.paragraphs if p.role == 'title']
+    else:
+        headings = [p for p in model.paragraphs
+                    if p.is_heading and p.heading_level == level and p.role not in _NON_TITLE_ROLES]
+        if heading_scheme == "tech" and level >= 1:
+            headings = _drop_gongwen_numbered(headings)
 
     if not headings:
         # 对于 level 0 的大标题，尝试回退到第一个非空段落
@@ -265,69 +389,65 @@ def _check_heading_level(model, rule_id, severity, name, field_path, expected, m
     sub_field = field_path.split(".", 1)[1] if "." in field_path else ""
 
     _NUMERIC_FIELDS = {"size", "line_spacing", "first_line_indent"}
-    expected_val: float | None = None
-    if expected and sub_field in _NUMERIC_FIELDS:
-        try:
-            exp_str = str(expected).strip()
-            if "em" in exp_str:
-                # P2-26 修复：1em 按正文基准 16pt 换算（与 modifier 一致），提取为常量
-                expected_val = float(exp_str.replace("em", "").strip()) * EM_TO_PT
-            else:
-                expected_val = float(exp_str.replace("pt", "").strip())
-        except (ValueError, TypeError) as e:
-            logger.warning(f"期望值解析失败: {e}")
+    allowed = (_parse_expected_values(expected, sub_field, em_base)
+               if sub_field in _NUMERIC_FIELDS else [])
+    _exp_list = expected if isinstance(expected, (list, tuple)) else [expected]
+    fonts = [str(x) for x in _exp_list] if sub_field == "font" else []
+    aligns = [str(x).lower() for x in _exp_list] if sub_field == "align" else []
 
     # 检查该级别的所有标题段落
     for title_para in headings:
 
         if sub_field == "font":
             for run in title_para.runs:
-                if run.format.font_name is None or run.format.font_name != expected:
+                if not _has_cjk(run.text):
+                    continue
+                if run.format.font_name is None or run.format.font_name not in fonts:
                     issues.append(CheckIssue(
                         rule_id=rule_id, check_type="format", severity=severity,
                         name=name, location=f"paragraph:{title_para.index}",
-                        original_text=run.format.font_name, suggested_fix=str(expected),
+                        original_text=run.format.font_name, suggested_fix=_fmt_expected(expected),
                         reason=message,
                     ))
                     break
         elif sub_field == "size":
             for run in title_para.runs:
-                if run.format.font_size_pt and expected_val and abs(run.format.font_size_pt - expected_val) > 0.5:
+                if run.format.font_size_pt and allowed and not _match_any(run.format.font_size_pt, allowed, 0.5):
                     issues.append(CheckIssue(
                         rule_id=rule_id, check_type="format", severity=severity,
                         name=name, location=f"paragraph:{title_para.index}",
                         original_text=f"{run.format.font_size_pt}pt",
-                        suggested_fix=str(expected),
+                        suggested_fix=_fmt_expected(expected),
                         reason=message,
                     ))
                     break
         elif sub_field == "align":
             actual = title_para.format.alignment
-            if actual and actual != str(expected).lower():
+            if actual and actual not in aligns:
                 issues.append(CheckIssue(
                     rule_id=rule_id, check_type="format", severity=severity,
                     name=name, location=f"paragraph:{title_para.index}",
-                    original_text=actual, suggested_fix=str(expected),
+                    original_text=actual, suggested_fix=_fmt_expected(expected),
                     reason=message,
                 ))
         elif sub_field == "first_line_indent":
-            if title_para.format.first_line_indent_pt is not None and expected_val:
-                if abs(title_para.format.first_line_indent_pt - expected_val) > 4:
+            if title_para.format.first_line_indent_pt is not None and allowed:
+                if not _match_any(title_para.format.first_line_indent_pt, allowed, 4):
                     issues.append(CheckIssue(
                         rule_id=rule_id, check_type="format", severity=severity,
                         name=name, location=f"paragraph:{title_para.index}",
                         original_text=f"{title_para.format.first_line_indent_pt}pt",
-                        suggested_fix=str(expected),
+                        suggested_fix=_fmt_expected(expected),
                         reason=message,
                     ))
         elif sub_field == "line_spacing":
-            if title_para.format.line_spacing_pt and expected_val:
-                if abs(title_para.format.line_spacing_pt - expected_val) > 1:
+            if title_para.format.line_spacing_pt and allowed:
+                if not _match_any(title_para.format.line_spacing_pt, allowed, 1):
                     issues.append(CheckIssue(
                         rule_id=rule_id, check_type="format", severity=severity,
                         name=name, location=f"paragraph:{title_para.index}",
                         original_text=f"{title_para.format.line_spacing_pt}pt",
-                        suggested_fix=str(expected),
+                        suggested_fix=_fmt_expected(expected),
                         reason=message,
                     ))
 
@@ -354,7 +474,65 @@ def _count_sentence_end(text: str) -> int:
     return sum(1 for ch in text if ch in '。！？.!?')
 
 
-def _check_body(model, rule_id, severity, name, field_path, expected, message) -> list[CheckIssue]:
+def _front_matter_end(model: DocumentModel, cache: dict | None = None) -> int:
+    """"目录"所在段落索引；其之前的段落属封面/修订记录区，不参与正文格式检查。
+
+    封面按规范用空行控制间距、编制单位居中，若被当成正文检查会稳定误报缩进与对齐。
+    文档没有目录（多数公文）时返回 -1，行为与原先一致。
+
+    v2.21：结果可缓存到本次检查的 cache（正文类规则有 5 条，每次都重扫全文档）。
+    """
+    if cache is not None and "fm_end" in cache:
+        return cache["fm_end"]
+    result = -1
+    for p in model.paragraphs:
+        t = (p.text or "").strip()
+        if t and (t in ("目录", "目 录", "目　录") or t.startswith("目录")) and p.index >= 3:
+            result = p.index
+            break
+    if cache is not None:
+        cache["fm_end"] = result
+    return result
+
+
+_CJK_RE = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf]")
+# 套了 Word 标题样式（Heading N / 标题 N）的段落一律不按正文检查
+# （v2.20：长文档表格行/小标题常带 Heading 7/8 等样式，此前被当正文误报字体字号）
+_STYLE_HEADING_RE = re.compile(r"^(?:Heading|标题)\s*[1-9]", re.I)
+
+
+def _has_cjk(text: str) -> bool:
+    """run 是否含中文字符。
+
+    v2.20：中文字体检查只看含中文的 run——数字/英文/代号用 Times New Roman 属常规排法，
+    不能算"字体不统一"（长文档里 991 处误报的主因）。
+    """
+    return bool(_CJK_RE.search(text or ""))
+
+
+def _is_subheading_like(para, body_size_pt: float | None) -> bool:
+    """段落是否像"小标题"（无编号、短、无句末标点、加粗或字号大于正文）。
+
+    长文档里大量"项目名称 / 服务内容 / 建设方式"这类小标题未套标题样式，
+    按正文检查会稳定误报字体/字号；识别出来后不纳入正文格式检查。
+    """
+    text = (para.text or "").strip()
+    if not text or len(text) > 30:
+        return False
+    if any(ch in text for ch in "。！？；"):
+        return False
+    runs = [r for r in para.runs if r.text.strip()]
+    if not runs:
+        return False
+    bold = any(bool(r.format.bold) for r in runs)
+    size = next((r.format.font_size_pt for r in runs if r.format.font_size_pt), None)
+    bigger = bool(size and body_size_pt and size >= body_size_pt + 1.0)
+    return bold or bigger
+
+
+def _check_body(model, rule_id, severity, name, field_path, expected, message,
+                em_base: float = EM_TO_PT, skip_subheadings: bool = False,
+                cache: dict | None = None) -> list[CheckIssue]:
     """Check body paragraph formatting (excluding signature/date/annotation/recipient)."""
     issues = []
     # 顶格左对齐的段落（主送机关/称呼段、署名、日期、AI 声明批注）不属于正文，
@@ -362,10 +540,27 @@ def _check_body(model, rule_id, severity, name, field_path, expected, message) -
     # V2.3 修复：附件说明（attachment）有自己的格式规范（CHK-C027 左空二字），
     # 不属于正文——若纳入正文行距检查，会报出 FIX-C015（target=body，仅 role=='body'）
     # 修不到的问题，形成"检查报错但优化不动"的不一致。
-    _EXCLUDE_ROLES = {'signature', 'date', 'annotation', 'notes', 'recipient',
-                      'salutation', 'attachment'}
-    body_paras = [p for p in model.paragraphs
-                  if not p.is_heading and p.text.strip() and p.role not in _EXCLUDE_ROLES]
+    # v2.18：正文检查只针对 role=='body'（或未标角色）的段落。红头文件的发文机关标志 /
+    # 发文字号 / 版记 / 附件页标识与附件标题等新角色不属于正文，不再被套用正文缩进与字体检查。
+    fm_end = _front_matter_end(model, cache)
+    # v2.21：正文段列表与"小标题"判定结果在同一次检查内复用 —— 正文类规则有 5 条
+    # （字体/字号/行距/缩进/对齐），每条都重扫 1 万段、重跑 3.5 万次小标题判定。
+    _key = ("body_paras", id(model), skip_subheadings, em_base)
+    cached = None if cache is None else cache.get(_key)
+    if cached is not None:
+        body_paras = cached
+    else:
+        body_paras = [p for p in model.paragraphs
+                      if not p.is_heading and p.text.strip()
+                      and (p.role is None or p.role == 'body')
+                      and (fm_end < 0 or p.index > fm_end)
+                      and not _STYLE_HEADING_RE.match((p.style_name or "").strip())
+                      and not _CAPTION_RE.match((p.text or "").strip())]
+        if skip_subheadings:
+            # 长文档：未套标题样式的小标题（短句、无句末标点、加粗或大字号）不按正文检查
+            body_paras = [p for p in body_paras if not _is_subheading_like(p, em_base)]
+        if cache is not None:
+            cache[_key] = body_paras
     if not body_paras:
         return issues
 
@@ -374,77 +569,72 @@ def _check_body(model, rule_id, severity, name, field_path, expected, message) -
     # Only attempt numeric conversion for fields that expect numeric values.
     # Font fields pass a string like "仿宋_GB2312" which would crash float().
     _NUMERIC_FIELDS = {"size", "line_spacing", "first_line_indent"}
-    expected_val: float | None = None
-    if expected and sub_field in _NUMERIC_FIELDS:
-        try:
-            exp_str = str(expected).strip()
-            if "em" in exp_str:
-                # P2-26 修复：1em 按正文基准 16pt 换算（与 modifier 一致），
-                # 提取为常量避免散落的魔数
-                expected_val = float(exp_str.replace("em", "").strip()) * EM_TO_PT
-            else:
-                expected_val = float(exp_str.replace("pt", "").strip())
-        except (ValueError, TypeError):
-            logger.warning(f"Cannot convert expected value '{expected}' to float for field '{sub_field}'")
+    allowed = (_parse_expected_values(expected, sub_field, em_base)
+               if sub_field in _NUMERIC_FIELDS else [])
+    _exp_list = expected if isinstance(expected, (list, tuple)) else [expected]
+    fonts = [str(x) for x in _exp_list] if sub_field == "font" else []
+    aligns = [str(x).lower() for x in _exp_list] if sub_field == "align" else []
 
     for para in body_paras:  # Check ALL body paragraphs
         if sub_field == "font":
             for run in para.runs:
-                if run.format.font_name is None or run.format.font_name != expected:
+                if not _has_cjk(run.text):
+                    continue
+                if run.format.font_name is None or run.format.font_name not in fonts:
                     issues.append(CheckIssue(
                         rule_id=rule_id, check_type="format", severity=severity,
                         name=name, location=f"paragraph:{para.index}",
-                        original_text=run.format.font_name, suggested_fix=str(expected),
+                        original_text=run.format.font_name, suggested_fix=_fmt_expected(expected),
                         reason=message,
                     ))
                     break
         elif sub_field == "size":
             for run in para.runs:
-                if run.format.font_size_pt and expected_val and abs(run.format.font_size_pt - expected_val) > 0.5:
+                if run.format.font_size_pt and allowed and not _match_any(run.format.font_size_pt, allowed, 0.5):
                     issues.append(CheckIssue(
                         rule_id=rule_id, check_type="format", severity=severity,
                         name=name, location=f"paragraph:{para.index}",
                         original_text=f"{run.format.font_size_pt}pt",
-                        suggested_fix=str(expected),
+                        suggested_fix=_fmt_expected(expected),
                         reason=message,
                     ))
                     break
         elif sub_field == "line_spacing":
-            if para.format.line_spacing_pt and expected_val:
-                if abs(para.format.line_spacing_pt - expected_val) > 1:
+            if para.format.line_spacing_pt and allowed:
+                if not _match_any(para.format.line_spacing_pt, allowed, 1):
                     issues.append(CheckIssue(
                         rule_id=rule_id, check_type="format", severity=severity,
                         name=name, location=f"paragraph:{para.index}",
                         original_text=f"{para.format.line_spacing_pt}pt",
-                        suggested_fix=str(expected),
+                        suggested_fix=_fmt_expected(expected),
                         reason=message,
                     ))
         elif sub_field == "first_line_indent":
-            if expected_val:
+            if allowed:
                 if para.format.first_line_indent_pt is None:
                     # 未检测到首行缩进 — 视为格式缺失
                     issues.append(CheckIssue(
                         rule_id=rule_id, check_type="format", severity=severity,
                         name=name, location=f"paragraph:{para.index}",
                         original_text="无缩进",
-                        suggested_fix=str(expected),
-                        reason=f"正文首行缺少缩进（期望{expected}）",
+                        suggested_fix=_fmt_expected(expected),
+                        reason=f"正文首行缺少缩进（期望{_fmt_expected(expected)}）",
                     ))
-                elif abs(para.format.first_line_indent_pt - expected_val) > 4:
+                elif not _match_any(para.format.first_line_indent_pt, allowed, 4):
                     issues.append(CheckIssue(
                         rule_id=rule_id, check_type="format", severity=severity,
                         name=name, location=f"paragraph:{para.index}",
                         original_text=f"{para.format.first_line_indent_pt}pt",
-                        suggested_fix=str(expected),
+                        suggested_fix=_fmt_expected(expected),
                         reason=message,
                     ))
         elif sub_field == "align":
             actual = para.format.alignment
-            if actual and actual != str(expected).lower():
+            if actual and actual not in aligns:
                 issues.append(CheckIssue(
                     rule_id=rule_id, check_type="format", severity=severity,
                     name=name, location=f"paragraph:{para.index}",
-                    original_text=actual, suggested_fix=str(expected),
+                    original_text=actual, suggested_fix=_fmt_expected(expected),
                     reason=message,
                 ))
         elif sub_field == "bold_range":
@@ -571,7 +761,9 @@ def _is_paragraph_type_field(field_path: str) -> bool:
     return any(field_path.startswith(p) for p in _PARAGRAPH_TYPE_FIELDS)
 
 
-def _check_paragraph_type_field(model, rule_id, severity, name, field_path, expected, message) -> list[CheckIssue]:
+def _check_paragraph_type_field(
+        model, rule_id, severity, name, field_path, expected, message,
+        em_base: float = EM_TO_PT) -> list[CheckIssue]:
     """按段落类型选中段落并检查格式字段（P2-20/P2-21）。
 
     - recipient/attachment/cc：按 role 匹配
@@ -596,7 +788,7 @@ def _check_paragraph_type_field(model, rule_id, severity, name, field_path, expe
         try:
             exp_str = str(expected).strip()
             if "em" in exp_str:
-                expected_val = float(exp_str.replace("em", "").strip()) * EM_TO_PT
+                expected_val = parse_indent(exp_str, em_base)
             else:
                 expected_val = float(exp_str.replace("pt", "").strip())
         except (ValueError, TypeError) as e:
@@ -797,20 +989,25 @@ _CONTENT_FIELD_KEYWORDS = {
     "lead":             ["导语", "开头", "首先"],
     "source":           ["来源", "据", "报道"],
     "report_section":   ["部分", "章节", "如下"],
+    # v2.19：实施方案/技术方案的附件与进度要素
+    "attachment_table": ["附件", "进度", "分工", "计划表", "时刻表", "时间表"],
+    "references":       ["引用文件", "规范性引用", "参考文件", "标准", "依据文件"],
 }
 
 
 def _check_content_field(model, rule_id: str, severity: str, name: str,
-                         field_path: str, expected: str, message: str) -> list[CheckIssue]:
+                         field_path: str, expected: str, message: str,
+                         keywords=None) -> list[CheckIssue]:
     """P2-22 修复：content.* 内容要素检查（此前所有该前缀规则被跳过并告警）。
 
     策略：按字段名尾部映射要素关键词组，检查正文（body 段落）是否包含任一组关键词。
     - 宽松匹配：命中任一关键词即通过（避免误报）
     - 无法映射的字段名保持跳过（返回空列表，不产生告警噪音）
+    - v2.20：规则可用 `keywords:` 自带要素词表（文种差异写在规则里，检查器不含文种判断）
     """
     issues = []
     field_name = field_path.split(".", 1)[1] if "." in field_path else ""
-    keywords = _CONTENT_FIELD_KEYWORDS.get(field_name)
+    keywords = keywords or _CONTENT_FIELD_KEYWORDS.get(field_name)
     if not keywords:
         return issues
 
@@ -845,6 +1042,256 @@ def _check_content_field(model, rule_id: str, severity: str, name: str,
     except Exception as e:
         logger.warning(f"_check_content_field 检查失败: {e}")
 
+    return issues
+
+
+# ---------------------------------------------------------------------------
+#  v2.19：技术文档（技术方案/实施方案/导则）结构类检查
+# ---------------------------------------------------------------------------
+
+# 题注：图1 / 图 1-1 / 表1-1（章节式）或 表1（全文顺序式）
+_CAPTION_RE = re.compile(r"^\s*(图|表)\s*(\d+(?:\s*[-－.．]\s*\d+)?)")
+# 文档编号：MZYDH-ITS-S-001 形式（《项目技术文档格式规范》2.1）
+_DOC_NO_RE = re.compile(r"[A-Z]{2,8}(?:-[A-Z]{2,8}){2,4}-\d{3}")
+
+
+def _split_expected_list(expected) -> list[str]:
+    """把规则里的期望值统一成字符串列表（支持 list / "A|B|C" / "A、B、C"）。"""
+    if isinstance(expected, (list, tuple)):
+        items = [str(x) for x in expected]
+    else:
+        raw = str(expected or "")
+        items = [x for x in re.split(r"[|｜;；、,，\n]+", raw)]
+    return [i.strip() for i in items if i.strip()]
+
+
+def _heading_texts(model: DocumentModel) -> list[str]:
+    """候选标题文本（标题段 + 形似标题的短行），用于章节完整性比对。"""
+    out = []
+    for p in model.paragraphs:
+        t = (p.text or "").strip()
+        if not t:
+            continue
+        looks_like_heading = bool(re.match(
+            r"^(第[一二三四五六七八九十百]+[章节篇部分]|附录[A-Z]|"
+            r"\d+(?:\.\d+){0,4}[\s、．.]|[一二三四五六七八九十]+[、.]|（[一二三四五六七八九十]+）)",
+            t)) and len(t) <= 60
+        if getattr(p, "is_heading", False) or looks_like_heading:
+            out.append(t)
+    return out
+
+
+def _check_structure_field(model: DocumentModel, rule_id: str, severity: str, name: str,
+                           field_path: str, expected, message: str) -> list[CheckIssue]:
+    """章节骨架完整性检查（structure.sections）。
+
+    规则 expected 写必需章节名列表（可含"第X章"编号前缀）；文档标题中任一标题
+    包含该章节名即视为具备。缺失章节合并为一条问题，便于一次性补齐骨架。
+    """
+    required = _split_expected_list(expected)
+    if not required:
+        return []
+    heads = _heading_texts(model)
+    if not heads:
+        return []
+    joined = "\n".join(heads)
+    missing = []
+    for req in required:
+        # 去掉编号前缀后按名称比对（"1 项目概述" / "第一章 概述" 均可命中"概述"）
+        core = re.sub(r"^(第[一二三四五六七八九十百]+[章节篇]|\d+(?:\.\d+)*[、.．]?)\s*", "", req).strip()
+        # v2.19：单个条目内可用 "|" 给同义写法（如"实施内容|实施范围"），命中任一即算具备
+        alts = [a.strip() for a in re.split(r"[|｜]", req) if a.strip()]
+        keys = [k for k in (req, core, *alts) if k]
+        if not any(k in joined for k in keys):
+            missing.append(req)
+    if missing:
+        return [CheckIssue(
+            rule_id=rule_id, check_type="content", severity=severity, name=name,
+            location="全文标题",
+            original_text=f"现有标题 {len(heads)} 个",
+            suggested_fix="补充章节：" + "、".join(missing),
+            reason=(message or "文档章节结构不完整") + f"（缺少：{'、'.join(missing)}）",
+        )]
+    return []
+
+
+def _check_caption_field(model: DocumentModel, rule_id: str, severity: str, name: str,
+                         field_path: str, expected, message: str) -> list[CheckIssue]:
+    """图表题注检查（caption.table / caption.figure）。
+
+    expected 支持 dict：{numbering: chapter|sequential, size: "10.5pt", align: center}
+    检查项：编号格式是否统一、编号是否连续、题注字号与对齐。
+    """
+    kind = "表" if field_path.endswith("table") else "图"
+    cfg = expected if isinstance(expected, dict) else {}
+    want_numbering = str(cfg.get("numbering", "chapter"))
+    want_size, _ = parse_line_spacing(cfg.get("size")) if cfg.get("size") else (None, "exact")
+    want_align = cfg.get("align")
+
+    issues: list[CheckIssue] = []
+    caps = []   # [(para, style: chapter|sequential, number_str)]
+    for p in model.paragraphs:
+        t = (p.text or "").strip()
+        m = _CAPTION_RE.match(t)
+        if not m or m.group(1) != kind:
+            continue
+        if len(t) > 80:      # 长段是正文里提到"图1"，不是题注
+            continue
+        style = "chapter" if m.group(2) and re.search(r"[-－.．]", m.group(2)) else "sequential"
+        caps.append((p, style, m.group(2)))
+    if not caps:
+        return issues
+
+    # 1) 编号体系统一
+    styles = {c[1] for c in caps}
+    if len(styles) > 1:
+        issues.append(CheckIssue(
+            rule_id=rule_id, check_type="format", severity=severity, name=name,
+            location=f"{kind}题注",
+            original_text="混用：" + "、".join(f"{kind}{c[2]}" for c in caps[:6]),
+            suggested_fix=f"统一为{'章节式（如 %s1-1）' % kind if want_numbering == 'chapter' else '顺序式（如 %s1）' % kind}",
+            reason=(message or "图表题注编号体系应全文统一"),
+        ))
+
+    # 2) 顺序式编号连续性
+    if want_numbering == "sequential" and styles == {"sequential"}:
+        nums = []
+        for _p, _s, n in caps:
+            try:
+                nums.append(int(re.sub(r"\D", "", n)))
+            except ValueError:
+                continue
+        for prev, cur in zip(nums, nums[1:]):
+            if cur != prev + 1:
+                issues.append(CheckIssue(
+                    rule_id=rule_id, check_type="format", severity=severity, name=name,
+                    location=f"{kind}题注",
+                    original_text=f"{kind}{prev} → {kind}{cur}",
+                    suggested_fix=f"{kind}{prev + 1}",
+                    reason=f"{kind}题注编号不连续（应顺序递增）",
+                ))
+                break
+
+    # 3) 字号 / 对齐
+    for p, _s, _n in caps:
+        if want_size:
+            for r in p.runs:
+                if r.format.font_size_pt and abs(r.format.font_size_pt - want_size) > 0.5:
+                    issues.append(CheckIssue(
+                        rule_id=rule_id, check_type="format", severity=severity, name=name,
+                        location=f"paragraph:{p.index}",
+                        original_text=f"{r.format.font_size_pt}pt",
+                        suggested_fix=str(cfg.get("size")),
+                        reason=f"{kind}题注字号应为{cfg.get('size')}",
+                    ))
+                    break
+        if want_align and p.format.alignment and p.format.alignment != str(want_align).lower():
+            issues.append(CheckIssue(
+                rule_id=rule_id, check_type="format", severity=severity, name=name,
+                location=f"paragraph:{p.index}",
+                original_text=p.format.alignment, suggested_fix=str(want_align),
+                reason=f"{kind}题注应{('居中' if str(want_align) == 'center' else want_align)}对齐",
+            ))
+    return issues
+
+
+_FM_MARKERS = ("目录", "目 录", "目　录", "修订记录", "版本及发布时间", "文档编号",
+               "文件编号", "文档编码", "编制单位", "编制人", "版本号", "密级")
+
+
+def _has_front_matter(model: DocumentModel) -> bool:
+    """文档是否采用了"前置区"（封面/修订记录/目录/文档编号）。
+
+    v2.20：非公文类长文档的前置要素是可选项——定稿里常见"无封面无目录"的简化版。
+    只要文档采用了其中任一项，就按完整集要求（避免半套前置区）；一项都没有则整体跳过。
+    """
+    head = [(p.text or "").strip() for p in model.paragraphs[:80] if (p.text or "").strip()]
+    joined = "\n".join(head)
+    return any(m in joined for m in _FM_MARKERS)
+
+
+def _check_front_matter_field(model: DocumentModel, rule_id: str, severity: str, name: str,
+                              field_path: str, expected, message: str,
+                              optional: bool = False) -> list[CheckIssue]:
+    """前置要素检查（front_matter.cover / toc / revision / doc_number）。
+
+    技术文档（长篇幅方案类）宜有封面信息区、目录、发布/修订记录；
+    封面"文档编号"须符合 MZYDH-项目-类型-序号 规则。
+    optional=True：要素缺失不报（多数方案类定稿无封面/目录），仅在文档已采用前置区时检查。
+    """
+    sub = field_path.split(".", 1)[1] if "." in field_path else ""
+    head_texts = [(p.text or "").strip() for p in model.paragraphs[:80] if (p.text or "").strip()]
+    all_texts = [(p.text or "").strip() for p in model.paragraphs if (p.text or "").strip()]
+    issues: list[CheckIssue] = []
+    if optional and not _has_front_matter(model):
+        return issues
+
+    if sub == "cover":
+        required = _split_expected_list(expected) or ["文档名称", "文档编号", "编制单位", "编制日期"]
+        joined = "".join(head_texts)
+        missing = [r for r in required if r not in joined]
+        if missing:
+            issues.append(CheckIssue(
+                rule_id=rule_id, check_type="content", severity=severity, name=name,
+                location="封面",
+                original_text="、".join(head_texts[:6]),
+                suggested_fix="补充：" + "、".join(missing),
+                reason=(message or "封面要素不完整") + f"（缺少：{'、'.join(missing)}）",
+            ))
+    elif sub == "toc":
+        if not any(t in ("目录", "目 录", "目　录") or t.startswith("目录") for t in head_texts[:30]):
+            issues.append(CheckIssue(
+                rule_id=rule_id, check_type="content", severity=severity, name=name,
+                location="目录",
+                original_text="未检测到目录",
+                suggested_fix="在修订记录后插入自动生成的目录（不超过三级）",
+                reason=message or "长篇幅技术文档应有目录",
+            ))
+    elif sub == "revision":
+        has = any(("修订记录" in t) or ("版本及发布时间" in t) for t in head_texts[:40])
+        if not has:
+            for tb in model.tables[:3]:
+                # Table.rows 是行数（int），单元格在 Table.cells（带 row/col）
+                head_cells = [c.text or "" for c in tb.cells if c.row == 0]
+                cells = " ".join(head_cells) or " ".join(c.text or "" for c in tb.cells[:8])
+                if "版本" in cells and ("修订" in cells or "审核" in cells):
+                    has = True
+                    break
+        if not has:
+            issues.append(CheckIssue(
+                rule_id=rule_id, check_type="content", severity=severity, name=name,
+                location="修订记录",
+                original_text="未检测到发布/修订记录表",
+                suggested_fix="在目录前增加发布/修订记录表（版本号/修订时间/修订内容/修订人/审核人）",
+                reason=message or "技术文档应有发布/修订记录",
+            ))
+    elif sub == "references":
+        # 规范/导则类文本：须有"引用文件（规范性引用文件）"章节且含标准编号
+        joined = "\n".join(all_texts)
+        has_sec = any(("引用文件" in t) or ("规范性引用" in t) or ("编制依据" in t)
+                      for t in all_texts[:300])
+        has_std = bool(re.search(r"(GB/?T?\s*\d{3,}|GB\s*\d+|DB\s*\d+|ISO/?IEC\s*\d+|"
+                                 r"湘[^\s]{0,4}\s*[〔【(]?\d{4})", joined))
+        if not (has_sec and has_std):
+            issues.append(CheckIssue(
+                rule_id=rule_id, check_type="content", severity=severity, name=name,
+                location="引用文件",
+                original_text="未检测到完整的引用文件章节" if not has_sec else "引用文件缺标准编号",
+                suggested_fix="增加“引用文件”章，逐条列出标准编号与年份（如 GB/T 22239-2019）",
+                reason=message or "规范类文本应列明引用文件及标准编号",
+            ))
+    elif sub == "doc_number":
+        pattern = str(expected) if expected and str(expected) not in ("", "None") else None
+        joined = "".join(all_texts[:60])
+        hit = re.search(pattern, joined) if pattern else _DOC_NO_RE.search(joined)
+        if not hit:
+            issues.append(CheckIssue(
+                rule_id=rule_id, check_type="content", severity=severity, name=name,
+                location="封面",
+                original_text="未检测到文档编号",
+                suggested_fix="按 MZYDH-项目代号-文档类型-序号 编号（示例 MZYDH-ITS-R-001）",
+                reason=message or "技术文档应有唯一文档编号",
+            ))
     return issues
 
 
@@ -980,15 +1427,42 @@ def _check_page_number(model, rule_id, severity, name, field_path, expected, mes
     return issues
 
 
-def _check_common_issues(model: DocumentModel) -> list[CheckIssue]:
-    """Heuristic checks not driven by YAML rules."""
+# v2.20：启发式检查项的默认开关（规则文件未声明 heuristics 时全开，保持公文行为不变）
+_HEUR_DEFAULTS = {
+    "extra_spaces": True,          # CHK-HEUR-001 段落内连续空格
+    "extra_blank_lines": True,     # CHK-HEUR-002 连续 3+ 空行
+    "page_number_required": True,  # CHK-HEUR-004 页脚应含页码
+}
+
+
+def _heur_enabled(cfg, key: str) -> bool:
+    """读取启发式检查开关；cfg 为 None 时按公文默认（全开）。"""
+    if not isinstance(cfg, dict):
+        return _HEUR_DEFAULTS.get(key, True)
+    return bool(cfg.get(key, _HEUR_DEFAULTS.get(key, True)))
+
+
+def _check_common_issues(model: DocumentModel, heuristics=None) -> list[CheckIssue]:
+    """Heuristic checks not driven by YAML rules.
+
+    v2.20：逐项受 rules.heuristics 开关控制——检查器不再内置文种判断，
+    「公文要查什么、方案类不必查什么」全部由规则文件声明。
+    """
     issues = []
+    want_spaces = _heur_enabled(heuristics, "extra_spaces")
+    want_blank = _heur_enabled(heuristics, "extra_blank_lines")
+    want_pageno = _heur_enabled(heuristics, "page_number_required")
 
     for para in model.paragraphs:
         text = para.text
 
         # Extra spaces (2+ consecutive spaces)
-        if "  " in text:
+        # v2.18：只看正文内部——落款/日期/版记/附件标识等用首尾空格定位属常规做法，
+        # 版记"印发机关␣␣印发日期"两空格亦为规范排法，不再误报
+        _space_exempt = {'signature', 'date', 'cc', 'attachment_label', 'letterhead', 'doc_number'}
+        _core = text.strip(' \u3000\t')
+        _toc_title = _core.replace(" ", "").replace("\u3000", "") == "目录"
+        if want_spaces and "  " in _core and para.role not in _space_exempt and not _toc_title:
             issues.append(CheckIssue(
                 rule_id="CHK-HEUR-001", check_type="format", severity="P1",
                 name="多余空格",
@@ -1002,7 +1476,7 @@ def _check_common_issues(model: DocumentModel) -> list[CheckIssue]:
         # V2.3 修复：连续 2 个空行是规范允许的（blank_line_rules.body_to_signature=2，
         # 附件说明/正文与落款之间空 2 行）；仅当连续空行 >= 3 时，第 3 个起才算多余。
         # 原实现把任意连续 2 空行都报"多余空行"，与规范冲突（误报）。
-        if not text.strip() and para.index > 1:
+        if want_blank and not text.strip() and para.index > 1:
             # 连续空行数：从本段向前数（含本段）
             run_len = 0
             j = para.index
@@ -1025,7 +1499,7 @@ def _check_common_issues(model: DocumentModel) -> list[CheckIssue]:
         if footer.has_page_number:
             has_page_num = True
             break
-    if not has_page_num and model.footers:
+    if want_pageno and not has_page_num and model.footers:
         # 有页脚但没有检测到页码域
         issues.append(CheckIssue(
             rule_id="CHK-HEUR-004", check_type="format", severity="P1",
@@ -1055,6 +1529,15 @@ def _check_table_style(model, rule_id, severity, name, field_path, expected, mes
     if not model.tables:
         return issues
     sub = field_path.split(".", 1)[1] if "." in field_path else ""
+    # v2.20：expected 支持"允许值集合"（长文档表头/表体字号多档并存）
+    _exp_list = expected if isinstance(expected, (list, tuple)) else [expected]
+    _exp_fonts = [str(x) for x in _exp_list]
+    _exp_nums: list[float] = []
+    for _x in _exp_list:
+        try:
+            _exp_nums.append(float(str(_x).lower().replace("pt", "").strip()))
+        except (ValueError, TypeError):
+            pass
 
     def _style_run(cell):
         """取单元格用于样式检查的 run：优先第一个非空文本 run，其次第一个有样式 run。"""
@@ -1082,14 +1565,13 @@ def _check_table_style(model, rule_id, severity, name, field_path, expected, mes
                     continue
                 if sub == "header.font":
                     got = run.format.font_name
-                    if got != expected:
+                    if got not in _exp_fonts:
                         issues.append(CheckIssue(rule_id, "format", severity, name, loc,
                                                  str(got), str(expected), message))
                         break
                 elif sub == "header.size":
                     got = run.format.font_size_pt
-                    exp_pt = float(str(expected).replace("pt", ""))
-                    if got is None or abs(got - exp_pt) > 0.5:
+                    if got is None or not _match_any(got, _exp_nums, 0.5):
                         issues.append(CheckIssue(rule_id, "format", severity, name, loc,
                                                  str(got), str(expected), message))
                         break
@@ -1110,12 +1592,65 @@ def _check_table_style(model, rule_id, severity, name, field_path, expected, mes
             hdr_cells = [c for c in table.cells if c.row == 0]
             if not hdr_cells:
                 continue
+            exp = str(expected).strip().lower()
+            want_none = exp in ("none", "auto", "ffffff", "")
             for c in hdr_cells:
                 got = getattr(c, "fill", None)
-                if (got or "").strip().lower() != str(expected).strip().lower():
+                got_s = (got or "").strip().lower()
+                if want_none:
+                    ok = got_s in ("", "auto", "ffffff")
+                else:
+                    ok = got_s == exp
+                if not ok:
                     issues.append(CheckIssue(rule_id, "format", severity, name, loc,
                                              str(got), str(expected), message))
                     break
+
+        elif sub.startswith("border."):
+            # v2.18：表线 val / size（磅）/ color
+            border = getattr(table, "border", None)
+            if border is None:
+                # 表格级未定义表线时可能来自样式，无法判定，不报
+                continue
+            if sub == "border.val":
+                got = border.get("val")
+                if got != str(expected):
+                    issues.append(CheckIssue(rule_id, "format", severity, name, loc,
+                                             str(got), str(expected), message))
+            elif sub == "border.size":
+                got_pt = (border.get("sz") or 0) / 8.0
+                if not _match_any(got_pt, _exp_nums, 0.05):
+                    issues.append(CheckIssue(rule_id, "format", severity, name, loc,
+                                             f"{got_pt:g}pt", str(expected), message))
+            elif sub == "border.color":
+                got = str(border.get("color") or "").upper().lstrip("#")
+                if got in ("", "AUTO"):          # auto 在白底上即黑色
+                    got = "000000"
+                exp = str(expected).upper().lstrip("#")
+                if exp in ("", "AUTO"):
+                    exp = "000000"
+                if got != exp:
+                    issues.append(CheckIssue(rule_id, "format", severity, name, loc,
+                                             str(got), str(expected), message))
+
+        elif sub == "valign":
+            got = getattr(table, "valign", None)
+            if got != str(expected):
+                issues.append(CheckIssue(rule_id, "format", severity, name, loc,
+                                         str(got), str(expected), message))
+
+        elif sub == "header_repeat":
+            got = bool(getattr(table, "header_repeat", False))
+            if got != bool(expected):
+                issues.append(CheckIssue(rule_id, "format", severity, name, loc,
+                                         str(got), str(expected), message))
+
+        elif sub == "width_pct":
+            got = getattr(table, "width_pct", None)
+            exp = float(expected)
+            if got is None or abs(got - exp) > 1.0:
+                issues.append(CheckIssue(rule_id, "format", severity, name, loc,
+                                         str(got), str(expected), message))
 
         elif sub in ("body.font", "body.size"):
             body_cells = [c for c in table.cells if c.row > 0 and (c.text or "").strip()]
@@ -1127,14 +1662,13 @@ def _check_table_style(model, rule_id, severity, name, field_path, expected, mes
                     continue
                 if sub == "body.font":
                     got = run.format.font_name
-                    if got != expected:
+                    if got not in _exp_fonts:
                         issues.append(CheckIssue(rule_id, "format", severity, name, loc,
                                                  str(got), str(expected), message))
                         break
                 else:  # body.size
                     got = run.format.font_size_pt
-                    exp_pt = float(str(expected).replace("pt", ""))
-                    if got is None or abs(got - exp_pt) > 0.5:
+                    if got is None or not _match_any(got, _exp_nums, 0.5):
                         issues.append(CheckIssue(rule_id, "format", severity, name, loc,
                                                  str(got), str(expected), message))
                         break

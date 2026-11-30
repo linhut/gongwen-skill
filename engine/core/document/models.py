@@ -98,8 +98,10 @@ class TableCell(BaseModel):
     col: int
     text: str
     paragraphs: list[Paragraph] = Field(default_factory=list)
-    # V2.3：表头单元格底色（w:shd fill，如 D9E2F3）——供表格样式检测/修复
+    # V2.3：表头单元格底色（w:shd fill）；公文默认无底色，单位模板可指定——供表格样式检测/修复
     fill: Optional[str] = None
+    # v2.18：单元格垂直对齐（w:vAlign：center / top / bottom）
+    valign: Optional[str] = None
 
 
 class Table(BaseModel):
@@ -111,6 +113,15 @@ class Table(BaseModel):
     insert_after_index: int = -1  # 表格紧跟在哪个段落索引之后（-1 表示文档开头）
     # V2.3：表格单元格边距（twips，{top,left,bottom,right}）——供表格样式检测/修复
     cell_margin: Optional[dict] = None
+    # v2.18：表线（取 tblBorders 六边一致的值；sz 为八分之一磅，如 single/4/000000 = 0.5 磅实线）
+    border: Optional[dict] = None
+    # v2.18：首行是否为重复表头（w:tblHeader，跨页自动重复）
+    header_repeat: Optional[bool] = None
+    # v2.18：单元格主流垂直对齐（center / top / bottom）
+    valign: Optional[str] = None
+    # v2.18：表宽（百分比，如 100.0 表示占版心 100%）与表格对齐（jc）
+    width_pct: Optional[float] = None
+    alignment: Optional[str] = None
 
 
 class HeaderFooter(BaseModel):

@@ -5,12 +5,20 @@
 template_name: 主持词
 document_type: host_speech
 
+
+# 讲话稿是台前朗读件：正文整段加粗属规范，停用公文 CHK-C030（整段加粗）检查
+# （v2.20：检查器不再内置文种判断，文种差异一律由规则声明）
+disabled_checks:
+  - CHK-C030
+
 # --- 主持词特有格式覆盖（以最终版定稿为准）---
 # 主持词是台前朗读件（read-aloud document），非印发公文：
 #   - 标题：方正小标宋简体 24pt（比标准公文 22pt 大 2pt），行距 35pt
 #   - 主持人信息/日期：楷体_GB2312 18pt 居中，行距 30pt
 #   - 正文：仿宋_GB2312 18pt 不加粗，行距 30pt，首行缩进 2 字
+#   - 议程标题（一、…/（一）…）：黑体/楷体_GB2312 18pt，与正文同字号（v2.18：避免继承 _common 的 16pt 造成大小不一）
 #   - 议程引导句（"下面，进行第X项议程…"）可局部加粗
+# 注：常规印发文种（通知/函/报告等）仍按规范 16pt/30pt；仅讲话稿/主持词这类台前朗读件用大字号。
 
 page_setup:
   header_distance: 1.27cm
@@ -21,9 +29,23 @@ title:
   line_spacing: 35pt
   bold: false
 
+heading_1:
+  size: 18pt
+  line_spacing: 30pt
+
+heading_2:
+  size: 18pt
+  line_spacing: 30pt
+
 body:
   size: 18pt
   bold: false
+  line_spacing: 30pt
+  first_line_indent: 2em
+
+# 称呼段（各位领导、各位同志：）与正文同字号，顶格
+salutation:
+  size: 18pt
   line_spacing: 30pt
 
 signature:
@@ -89,6 +111,22 @@ check_rules:
     message: 日期应使用楷体_GB2312 小三(18pt)居中
     category: format
 
+  - id: CHK-H007
+    name: 一级议程标题字号检查（主持词）
+    severity: P1
+    field: heading_1.size
+    expected: 18pt
+    message: 主持词一级议程标题应使用黑体 18pt，与正文同字号
+    category: format
+
+  - id: CHK-H008
+    name: 二级议程标题字号检查（主持词）
+    severity: P1
+    field: heading_2.size
+    expected: 18pt
+    message: 主持词二级议程标题应使用楷体_GB2312 18pt，与正文同字号
+    category: format
+
 fix_rules:
   - id: FIX-H001
     ref_check: CHK-H001
@@ -124,4 +162,16 @@ fix_rules:
     ref_check: CHK-H006
     action: set_size
     target: date
+    value: 18pt
+
+  - id: FIX-H007
+    ref_check: CHK-H007
+    action: set_size
+    target: heading_1
+    value: 18pt
+
+  - id: FIX-H008
+    ref_check: CHK-H008
+    action: set_size
+    target: heading_2
     value: 18pt

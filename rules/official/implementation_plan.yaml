@@ -1,0 +1,183 @@
+# (c) 2026 Jose AI (https://www.linhut.cn)
+# https://github.com/linhut/gongwen-skill
+# Licensed under the MIT License. See the LICENSE file for details.
+
+# ============================================================
+#  实施方案（非公文类长文档 · 公文排版风）
+# ============================================================
+# 依据（本机定稿实测）：
+#   F:\省民宗委\15_项目实施\测试赛\…\秋千项目综合演练实施方案（0917）.docx
+#     - 标题三行居中；正文仿宋_GB2312 三号、固定行距 28pt；
+#     - 一级"一、"黑体、二级"（一）"楷体、三级"1."仿宋加粗；
+#     - 骨架：演练基本概述（时间/人员/项目/区域/运行模式）→ 演练内容 →
+#       测试项目及业务领域（（一）业务领域专题演练内容 → 1.…7.）→ 附件（进程表/时刻表）；
+#     - 附件用表格承载进度与分工，常以"附件1：…""附件2：…"编号。
+# 与 technical_proposal 的区别：这是"以公文格式印发的行动方案"，
+#   沿用 GB/T 9704 的仿宋三号/黑体楷体分级/固定行距，不用宋体小字号体系。
+# v2.20：基座显式声明为 _common（公文基座）——实施方案是"公文体方案"，
+#   与非公文长文档（_longdoc）分属两套规范，只有排版像公文才算公文。
+# 需要用宋体小字号长文档范式时改用 -t technical_proposal。
+# ============================================================
+
+extends: _common
+
+template_name: 实施方案
+document_type: implementation_plan
+display: 实施方案（以公文格式印发的行动方案）
+
+filename_keywords:
+  - 实施方案
+  - 工作方案
+  - 专项行动方案
+  - 演练方案
+  - 应急预案
+
+# 沿用 _common 的公文页面设置（A4、2.8/2.8/2.7/2.7cm）
+# 编号体系：gongwen（一、/（一）/1.），与公文一致
+# 空行插入：长文档用段前/段后间距控制，不用公文式空行
+blank_line_rules:
+  doc_title_before: 0
+  doc_title_after: 0
+  heading_before: 0
+  body_to_signature: 0
+  attachment_gap: 0
+
+heading_scheme: gongwen
+
+# 停用与本类文档无关的公文要素（方案正文无主送机关、抄送、版记）
+disabled_checks:
+  - CHK-C026   # 主送机关格式
+  - CHK-C028   # 抄送机关格式
+  - CHK-HEUR-002   # 多余空行（封面按规范用空行控制间距）
+
+# --- 页码：公文页码为四号半角宋体，单面居右下 ---
+page_number:
+  font: "宋体"
+  size: 14pt
+  align: right
+
+# --- 章节骨架：实施方案的固定写法 ---
+skeleton:
+  sections:
+    - name: 指导思想
+      hint: 依据的上位文件与工作要求、总体思路、要达到的目的
+    - name: 工作目标
+      hint: 可考核的目标（时间节点、覆盖范围、验收标准），避免空泛表述
+    - name: 组织机构与职责
+      hint: 领导小组/工作专班构成，各成员单位与业务领域的职责分工（建议配责任分工表）
+    - name: 实施范围与内容
+      hint: 实施对象（场馆/系统/事项）、实施内容逐项列明、边界与不在范围内的说明
+    - name: 实施步骤与时间安排
+      hint: 分阶段（准备/实施/测试/验收/收尾），每阶段起止时间、里程碑、交付物
+    - name: 工作要求
+      hint: 组织保障、进度报送、质量与安全管理、纪律与保密要求
+    - name: 保障措施
+      hint: 人员、经费、技术、场地、应急等保障；风险与应对
+    - name: 附件
+      hint: 附件1 进度计划表；附件2 责任分工表；附件3 联系人名单
+
+check_rules:
+  # --- 结构类 ---
+  - id: CHK-IP101
+    name: 章节结构完整性检查（实施方案）
+    severity: P1
+    field: structure.sections
+    expected:
+      - 指导思想
+      - 组织机构
+      - 实施内容|实施范围
+      - 时间安排
+      - 工作要求
+    message: 实施方案应具备"指导思想—组织机构—实施内容—时间安排—工作要求"主线
+    category: content
+
+  - id: CHK-IP102
+    name: 时间节点检查
+    severity: P1
+    field: content.implementation_plan
+    expected: 含时间节点与阶段划分
+    message: 实施方案必须写明阶段划分与具体时间节点（年月日），不能只写"尽快""适时"
+    category: content
+
+  - id: CHK-IP103
+    name: 责任分工检查
+    severity: P1
+    field: content.responsibilities
+    expected: 明确责任单位与责任人
+    message: 实施方案应明确每项任务的责任单位/业务领域与责任人
+    category: content
+
+  - id: CHK-IP104
+    name: 附件进度表检查
+    severity: P2
+    field: content.attachment_table
+    expected: 附件含进度或分工表
+    message: 篇幅较长的实施方案宜在附件中给出进度计划表与责任分工表
+    category: content
+
+  # --- 格式（与公文一致的显式约束，避免被 _common 之外的模板覆盖后失控）---
+  - id: CHK-IP001
+    name: 正文行距检查（实施方案）
+    severity: P1
+    field: body.line_spacing
+    expected: 28pt
+    message: 实施方案作为公文类文档，正文固定行距 28pt（可按单位习惯调为 30pt）
+    category: format
+
+  - id: CHK-IP002
+    name: 一级标题字体检查（实施方案）
+    severity: P1
+    field: heading_1.font
+    expected: "黑体"
+    message: 一级标题（一、）用黑体三号
+    category: format
+
+  - id: CHK-IP003
+    name: 二级标题字体检查（实施方案）
+    severity: P1
+    field: heading_2.font
+    expected: "楷体_GB2312"
+    message: 二级标题（（一））用楷体三号
+    category: format
+
+  - id: CHK-IP004
+    name: 三级标题字体检查（实施方案）
+    severity: P2
+    field: heading_3.font
+    expected: "仿宋_GB2312"
+    message: 三级标题（1.）用仿宋三号加粗
+    category: format
+
+fix_rules:
+  - id: FIX-IP001
+    ref_check: CHK-IP001
+    action: set_line_spacing
+    target: body
+    value: 28pt
+
+  - id: FIX-IP002
+    ref_check: CHK-IP002
+    action: set_font
+    target: heading_1
+    value: "黑体"
+
+  - id: FIX-IP003
+    ref_check: CHK-IP003
+    action: set_font
+    target: heading_2
+    value: "楷体_GB2312"
+
+  - id: FIX-IP004
+    ref_check: CHK-IP004
+    action: set_font
+    target: heading_3
+    value: "仿宋_GB2312"
+
+  - id: FIX-IP005
+    ref_check: CHK-IP004
+    action: set_bold
+    target: heading_3
+    value: true
+
+  # 结构类（CHK-IP101~104）不做自动修复：章节缺失属于内容问题，
+  # 由 Agent 按 rules 的 skeleton.sections 补齐。

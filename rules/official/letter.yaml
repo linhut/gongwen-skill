@@ -5,6 +5,28 @@
 template_name: 函
 document_type: letter
 
+# --- 版式预设（v2.18）---
+# 供 `optimize --layout <json>` / inject_header 使用；键名与 inject_header 参数一致。
+# 取值依据 GB/T 9704-2012 函的版式，并吸收"民筹办函"带文号定稿的做法：
+#   - 机关名字号按机关名长度自适应（char_scale 不填则自动横向压缩保持一行）
+#   - 机关名行距 80pt、发文字号行距 20pt（定稿实测；常规文种不填则取正文行距）
+# 单位专用版式建议复制为 JSON 文件后按需修改，参见 docs/layout_presets/ 目录。
+layout_preset:
+  header:
+    size: 30
+    color: "E00000"          # 国标标准红为 FF0000；定稿用 FF0000，可按单位红头实样调整
+    blank_lines: 2
+    font: "方正小标宋简体"
+  footer:
+    enabled: true
+    line_spacing_pt: 30
+  page_number:
+    enabled: true
+    font: "宋体"
+    size: 14
+    alignment: "right"       # 单页码居右空一字、双页码居左空一字
+    format: "- {PAGE} -"
+
 check_rules:
   - id: CHK-L001
     name: 称谓检查

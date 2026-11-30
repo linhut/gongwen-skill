@@ -28,8 +28,9 @@ Licensed under the MIT License. See the LICENSE file for details.
 
 | 能力 | 命令 | 说明 |
 |------|------|------|
-| 📋 列类型 | `list-types` | 列出 25 种支持的公文类型（新增主持词 host_speech；含新闻稿/讲话稿） |
-| 🏗️ 模板生成 | `template` | 按类型生成 GB/T 9704 标准空白模板 |
+| 📋 列类型 | `list-types` | 列出 27 种支持的文种（24 种公文+桌签 + 技术方案/实施方案/导则） |
+| 🏗️ 模板生成 | `template` | 按类型生成模板：公文出示范文本；技术方案/实施方案/导则出**长文档骨架**（封面+修订记录+目录域+章节+页码域，可用 `--doc-title/--project/--doc-no/--unit/--version/--no-hints`） |
+| 🧭 文种识别 | `check`/`optimize` 免 `-t` | 文件名关键词（规则文件 `filename_keywords` 声明）+ 结构特征（目录/多级编号/无落款）双通道；"方案"家族结构为长文档时自动纠正 |
 | 🔍 解析 | `parse` | `.docx` → 结构化 DocumentModel（含文本框/修订摘要） |
 | ✅ 格式检查 | `check` | 按国标检查，分级 P0/P1/P2（只读） |
 | 🔧 格式修复 | `optimize` | 自动修复字体/字号/行距/页边距，输出合规文档；`--verify` 单命令闭环自动复查、P0 存在时退出码非 0；`--json` 结构化输出 |
@@ -88,7 +89,17 @@ Licensed under the MIT License. See the LICENSE file for details.
    |:---------|:-------------|
    | 检查公文格式 | `python -m gongwen check 公文.docx -t notice --json` |
    | 自动修复格式 | `python -m gongwen optimize 公文.docx -o 成品.docx -t notice --apply` |
-   | 生成标准模板 | `python -m gongwen template notice -o 通知模板.docx` |
+   | 生成标准模板 | `python -m gongwen template notice -o 通知模板.docx
+
+# 长文档：技术方案 / 实施方案 / 导则（生成封面+修订记录+目录域+章节骨架+页脚页码）
+# 注意：技术方案/导则继承非公文基座 _longdoc（A4、正文小四、1.5 倍行距），
+#       与公文规范（_common：仿宋三号、30pt 行距）是两套体系，互不继承
+python -m gongwen template technical_proposal -o 技术方案.docx \
+    --doc-title "XX项目技术方案" --project "XX项目" --unit 信息技术部 --version V1.0
+python -m gongwen check 技术方案.docx -t technical_proposal   # 结构/题注/封面要素/字号行距
+python -m gongwen template implementation_plan -o 实施方案.docx --doc-title "XX实施方案"
+python -m gongwen template guideline -o 导则.docx --doc-title "XX建设导则"
+` |
    | Markdown 转公文 | `python -m gongwen md2docx 草稿.md -o 正式公文.docx -t report` |
    | 内容润色（修订+批注） | `python -m gongwen optimize-content 原文.docx --changes 修订内容.json --apply --mode tracked` |
    | 注入版头/版记/页码 | `python -m gongwen header/footer/pagenum 公文.docx ...` |
@@ -381,7 +392,7 @@ DSH 采用 **Cordis 模块化微内核架构**：技能体系基于本地文件�
 git clone https://github.com/linhut/gongwen-skill.git
 cd gongwen-skill
 pip install -r requirements.txt   # 或 pip install gongwen-skill（已上 PyPI）
-python -m gongwen --version       # 检验：gongwen-skill v2.17.0
+python -m gongwen --version       # 检验：gongwen-skill v2.18.0
 ```
 
 ### 方式一：作为 DSH Skill 注册（基于本地文件系统）
@@ -437,7 +448,7 @@ pnpm add -w gongwen-skill
   "dependencies": {
     "@deepseek-ai/dsh-base": "...",
     "@deepseek-ai/dsh-web-app": "...",
-    "gongwen-skill": "^2.17.0"
+    "gongwen-skill": "^2.18.0"
   },
   "dsh": {
     "profile": {
@@ -686,12 +697,12 @@ pip install -r requirements.txt
 用户：帮我优化这份会议通知的第二章节措辞
 
 Agent：📋 合规自检报告
-Skill 版本: v2.17.0（版本自检已确认最新）
+Skill 版本: v2.18.0（版本自检已确认最新）
 路径判定: B（内容优化）
 依据: 用户指定了已有文档，且要求"优化措辞"
 命令调用: 1. python -m gongwen optimize-content 会议通知.docx --changes changes.json --apply --paragraphs "5-8"
 是否绕过: 否
-交付物: 会议通知+庄重严谨+2026-08-01+v1.docx（Word 原生修订+批注版）
+交付物: 会议通知_庄重严谨_2026-08-01_v1.docx（Word 原生修订+批注版，位于原文档目录）
 质量验证: check 通过
 ```
 
@@ -710,6 +721,19 @@ Skill 定位为**工具层**，默认不依赖 LLM（确定性工作全自包含
 ## 📦 依赖
 
 仅 3 个纯 Python 包：`python-docx`、`pydantic`、`pyyaml`。无数据库、无 Web 框架、无桌面端。
+
+## ⚡ 性能
+
+解析层为纯 Python 算法级实现，Windows / macOS / Linux 一致（无 C 扩展、无多进程、无平台 API）。
+v2.21 起表格解析、段落格式、文本聚合均改为 OOXML 直读：
+
+| 文档规模 | `parse` | `check` | `check` 端到端 |
+|:--|--:|--:|--:|
+| 10 段通知 | 28ms | 28ms | <0.6s |
+| 290 段 / 8 表导则 | 0.5s | 0.03–0.1s | ~0.8s |
+| 300 页 / 37MB / 10089 段 / 95 表 | 7.4s | ~0.2s | 9.4s |
+
+> 大文档耗时约 90% 在解析，"慢"通常是文档本身大。判读与排错见 `SKILL.md` 附录二。
 
 ## 💬 社区交流
 

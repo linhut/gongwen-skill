@@ -616,8 +616,11 @@ def _parse_pt_value(value: str | float | None) -> float | None:
     return parse_pt(value)
 
 
-def _parse_indent_value(value: str | float | None) -> float | None:
-    """Parse indent value like '2em' or '32pt' to pt."""
+def _parse_indent_value(value: str | float | None, em_base: float = 16.0) -> float | None:
+    """Parse indent value like '2em' or '32pt' to pt.
+
+    em_base：1em 对应磅值。公文正文三号 16pt 用默认值；技术文档五号正文须传 10.5。
+    """
     if value is None:
         return None
     if isinstance(value, (int, float)):
@@ -625,7 +628,7 @@ def _parse_indent_value(value: str | float | None) -> float | None:
     value = str(value).strip()
     try:
         if "em" in value:
-            return float(value.replace("em", "").strip()) * 16
+            return round(float(value.replace("em", "").strip()) * em_base, 2)
         return float(value.replace("pt", "").strip())
     except (ValueError, TypeError):
         logger.warning(f"无法解析 indent 值: {value!r}")

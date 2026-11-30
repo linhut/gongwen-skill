@@ -27,16 +27,16 @@ from engine.utils.logger import logger
 # ---------------------------------------------------------------------------
 
 def _get_line_spacing_pt() -> float:
-    """从规则体系获取正文行距（pt），失败时回退到 33pt。"""
+    """从规则体系获取正文行距（pt），失败时回退到 30pt。"""
     try:
         from engine.core.rules.manager import load_rules_merged
         rules = load_rules_merged("notice")
-        ls = rules.get("body", {}).get("line_spacing", "33pt")
+        ls = rules.get("body", {}).get("line_spacing", "30pt")
         from engine.utils.parse import parse_pt
         val = parse_pt(ls)
-        return val if val and val > 0 else 33.0
+        return val if val and val > 0 else 30.0
     except Exception:
-        return 33.0
+        return 30.0
 
 
 def _insert_before(new_para, reference_p, body) -> None:
@@ -85,15 +85,49 @@ def _atomic_save(doc, output_path: str) -> None:
 #  版头注入：发文机关标志 + 发文字号 + 签发人 + 红色反线
 # ---------------------------------------------------------------------------
 
+def _hex_color(value, default: str):
+    """'FF0000' / '#FF0000' / 'E00000' → RGBColor；空值回退 default。"""
+    from docx.shared import RGBColor
+    s = str(value or "").strip().lstrip("#").upper()
+    if len(s) != 6 or any(ch not in "0123456789ABCDEF" for ch in s):
+        s = default
+    return RGBColor(int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16))
+
+
+def _fit_char_scale(text: str, size_pt: float, avail_pt: float, spacing_pt: float,
+                    requested: int | None) -> int:
+    """发文机关标志字符缩放比例（w:w 百分数）。
+
+    依据"民筹办通〔2025〕6号"等带文号定稿实测：长机关名用大字号 + 横向压缩保持一行。
+    - 未指定 requested：按版心宽度自动计算，刚好放一行（下限 40%，再长就换行）
+    - 指定 requested：直接采用
+    """
+    if requested:
+        return int(requested)
+    need = len(text) * size_pt + max(len(text) - 1, 0) * spacing_pt
+    if need <= avail_pt or need <= 0:
+        return 100
+    return max(40, min(100, int(avail_pt / need * 100)))
+
+
 def inject_header(output_path: str, header_config: dict) -> None:
     """注入版头：发文机关标志 + 空行 + 发文字号 + 红色分隔线。
 
     header_config 字段：
-        org_name   发文机关标志（红色 30pt 方正小标宋简体，居中）
-        doc_number 发文字号（三号仿宋）
-        signer     签发人姓名（上行文时与发文字号同行右对齐）
+        org_name       发文机关标志（红色、方正小标宋简体、居中）
+        doc_number     发文字号（三号仿宋；无签发人时居中）
+        signer         签发人姓名（上行文时与发文字号同行右对齐）
+        size           机关名字号（默认 30；民筹办定稿实测 50）
+        color          机关名颜色（默认 E00000；国标标准红为 FF0000）
+        char_scale     字符横向缩放百分比（w:w，如 35）；不填则按版心自动压缩保持一行
+        letter_spacing_pt  字间距磅值（定稿实测 0.7）
+        line_spacing_pt    机关名行距（默认取规则 body.line_spacing；定稿实测 80）
+        blank_lines       机关名与发文字号之间空行数（默认 2）
+        doc_number_line_spacing_pt  发文字号行距（默认同机关名行距；定稿实测 20）
+        font             机关名字体（默认方正小标宋简体）
+        border_color     红线颜色（默认 E00000）
 
-    公文版头顺序（从上到下）：机关名 → 空二行 → 发文字号/签发人 → 红色反线
+    公文版头顺序（从上到下）：机关名 → 空行 → 发文字号/签发人 → 红色反线
     """
     try:
         from docx import Document
@@ -112,28 +146,24 @@ def inject_header(output_path: str, header_config: dict) -> None:
             logger.warning("inject_header: org_name 为空，跳过版头注入")
             return
 
+        def _num(key: str, default: float) -> float:
+            try:
+                return float(str(header_config.get(key, default)).replace("pt", "").strip())
+            except (TypeError, ValueError):
+                return float(default)
+
+        org_size = _num('size', 30)
+        org_line = _num('line_spacing_pt', _get_line_spacing_pt())
+        num_line = _num('doc_number_line_spacing_pt', org_line)
+        letter_sp = _num('letter_spacing_pt', 0)
+        blank_lines = int(_num('blank_lines', 2))
+        org_font = header_config.get('font') or TITLE_FONT
+        org_color = _hex_color(header_config.get('color'), 'E00000')
+
         body = doc.element.body
         first_p = body.find(qn('w:p'))
 
-        # 1. 发文机关标志：红色 30pt 方正小标宋简体 居中（最顶部）
-        p_org = doc.add_paragraph()
-        p_org.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        run_org = p_org.add_run(org_name)
-        set_run_font(run_org, TITLE_FONT)
-        run_org.font.size = Pt(30)
-        run_org.font.color.rgb = RGBColor(0xE0, 0x00, 0x00)
-        p_org.paragraph_format.line_spacing = Pt(_get_line_spacing_pt())
-        p_org.paragraph_format.line_spacing_rule = WD_LINE_SPACING.EXACTLY
-        _insert_before(p_org, first_p, body)
-
-        # 2. 空二行（保持版头与发文字号之间的间距）
-        for _ in range(2):
-            p_empty = doc.add_paragraph()
-            p_empty.paragraph_format.line_spacing = Pt(_get_line_spacing_pt())
-            p_empty.paragraph_format.line_spacing_rule = WD_LINE_SPACING.EXACTLY
-            _insert_before(p_empty, first_p, body)
-
-        # 3. 计算右对齐制表位位置（基于页面实际宽度）
+        # 版心宽度（twips）——同时用于制表位与机关名自适应
         page_w_mm, margin_l_mm, margin_r_mm = 210.0, 28.0, 26.0
         try:
             pw = doc.sections[0].page_width
@@ -145,14 +175,46 @@ def inject_header(output_path: str, header_config: dict) -> None:
                 tab_pos = int((page_w_mm - margin_l_mm - margin_r_mm) / 25.4 * 1440)
         except Exception:
             tab_pos = int((page_w_mm - margin_l_mm - margin_r_mm) / 25.4 * 1440)
+        avail_pt = tab_pos / 20.0
 
-        # 4. 发文字号 / 签发人
+        # 1. 发文机关标志：红色 方正小标宋简体 居中（最顶部）；超长机关名横向压缩保持一行
+        p_org = doc.add_paragraph()
+        p_org.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        run_org = p_org.add_run(org_name)
+        set_run_font(run_org, org_font)
+        run_org.font.size = Pt(org_size)
+        run_org.font.color.rgb = org_color
+        scale = _fit_char_scale(org_name, org_size, avail_pt, letter_sp,
+                                int(_num('char_scale', 0)) or None)
+        rPr = run_org._element.get_or_add_rPr()
+        if scale != 100:
+            w_el = rPr.find(qn('w:w'))
+            if w_el is None:
+                w_el = OxmlElement('w:w')
+                rPr.append(w_el)
+            w_el.set(qn('w:val'), str(scale))
+        if letter_sp:
+            sp_el = OxmlElement('w:spacing')
+            sp_el.set(qn('w:val'), str(int(round(letter_sp * 20))))
+            rPr.append(sp_el)
+        p_org.paragraph_format.line_spacing = Pt(org_line)
+        p_org.paragraph_format.line_spacing_rule = WD_LINE_SPACING.EXACTLY
+        _insert_before(p_org, first_p, body)
+
+        # 2. 空行（版头与发文字号之间的间距）
+        for _ in range(max(blank_lines, 0)):
+            p_empty = doc.add_paragraph()
+            p_empty.paragraph_format.line_spacing = Pt(org_line)
+            p_empty.paragraph_format.line_spacing_rule = WD_LINE_SPACING.EXACTLY
+            _insert_before(p_empty, first_p, body)
+
+        # 3. 发文字号 / 签发人（制表位位置 = 版心宽度 tab_pos）
         if doc_number and signer:
             # 同一段落：发文号左 + 制表位右 + 签发人右
             p_num = doc.add_paragraph()
             p_num.alignment = WD_ALIGN_PARAGRAPH.LEFT
             pf = p_num.paragraph_format
-            pf.line_spacing = Pt(_get_line_spacing_pt())
+            pf.line_spacing = Pt(num_line)
             pf.line_spacing_rule = WD_LINE_SPACING.EXACTLY
 
             tabs_el = OxmlElement('w:tabs')
@@ -179,7 +241,7 @@ def inject_header(output_path: str, header_config: dict) -> None:
             run_num = p_num.add_run(doc_number)
             set_run_font(run_num, BODY_FONT)
             run_num.font.size = Pt(16)
-            p_num.paragraph_format.line_spacing = Pt(_get_line_spacing_pt())
+            p_num.paragraph_format.line_spacing = Pt(num_line)
             p_num.paragraph_format.line_spacing_rule = WD_LINE_SPACING.EXACTLY
             _insert_before(p_num, first_p, body)
         elif signer:
@@ -189,11 +251,11 @@ def inject_header(output_path: str, header_config: dict) -> None:
             run_signer = p_signer.add_run(f'签发人：{signer}')
             set_run_font(run_signer, BODY_FONT)
             run_signer.font.size = Pt(16)
-            p_signer.paragraph_format.line_spacing = Pt(_get_line_spacing_pt())
+            p_signer.paragraph_format.line_spacing = Pt(num_line)
             p_signer.paragraph_format.line_spacing_rule = WD_LINE_SPACING.EXACTLY
             _insert_before(p_signer, first_p, body)
 
-        # 5. 红色反线（底部边框）— 紧贴发文字号下方
+        # 4. 红色反线（底部边框）— 紧贴发文字号下方
         p_border = doc.add_paragraph()
         p_border.alignment = WD_ALIGN_PARAGRAPH.CENTER
         pPr = p_border._element.get_or_add_pPr()
@@ -201,7 +263,7 @@ def inject_header(output_path: str, header_config: dict) -> None:
         bottom = OxmlElement('w:bottom')
         bottom.set(qn('w:val'), 'single')
         bottom.set(qn('w:sz'), '15')
-        bottom.set(qn('w:color'), 'E00000')
+        bottom.set(qn('w:color'), str(header_config.get('border_color') or 'E00000').lstrip('#').upper())
         bottom.set(qn('w:space'), '1')
         pBdr.append(bottom)
         pPr.append(pBdr)
@@ -255,7 +317,7 @@ def inject_footer(output_path: str, footer_config: dict) -> None:
             ph, tm, bm = section.page_height, section.top_margin, section.bottom_margin
             if ph and tm and bm:
                 content_height_emu = ph - tm - bm
-                line_height_emu = 419100  # ≈ 33pt（FIX-A001：28.95pt→33pt 同步）
+                line_height_emu = 381000  # = 30pt（v2.18：与 body.line_spacing 30pt 同步；GB/T 9704 每面22行≈30磅）
                 lines_per_page = int(content_height_emu / line_height_emu)
                 para_count = len(doc.paragraphs)
                 MIN_LINES_FOR_FOOTER = 3

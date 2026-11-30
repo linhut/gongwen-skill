@@ -19,24 +19,40 @@
 """
 from __future__ import annotations
 
+import re
+
 from engine.core.document.models import (
     DocumentModel, Paragraph, Run, RunFormat,
     ParagraphFormat, PageSetup,
 )
+
+# 成文日期行（可带括号，如决议/公报题注"（XXXX年XX月XX日XXX会议通过）"）
+_DATE_LINE_RE = re.compile(r"^[（(]?XXXX年XX月XX日")
 
 
 def create_template_document(template_id: str, rules: dict) -> DocumentModel:
     """
     根据规则创建带样式的示例公文模板。
     所有格式严格遵循传入的 YAML 规则。
+
+    v2.18：
+      - 标题配置读 doc_title（三层合并后类型 YAML 的 title: 已并入 doc_title，
+        旧代码读 "title" 永远取不到 → 所有文种标题固定 22pt，讲话稿 24pt 失效）
+      - 正文行距/首行缩进/署名/日期均跟随规则配置段；em 缩进按正文字号换算
+      - 讲话稿/主持词模板内容补齐（称呼顶格、致谢结尾、主持人信息居中）
     """
-    title_config = rules.get("title", {})
+    title_config = rules.get("doc_title") or rules.get("title") or {}
     body_config = rules.get("body", {})
+    signature_config = rules.get("signature") or {}
+    date_config = rules.get("date") or {}
+    salutation_config = rules.get("salutation") or body_config
 
     page_setup_rules = rules.get("page_setup", {})
     margins = page_setup_rules.get("margins", {})
 
     template_name = rules.get("template_name", "文档")
+    body_size = _parse_size(body_config.get("size", 16)) or 16.0
+    body_line = _parse_size(body_config.get("line_spacing", 30)) or 30.0
 
     doc = DocumentModel(
         filename=f"{template_id}_template.docx",
@@ -60,7 +76,8 @@ def create_template_document(template_id: str, rules: dict) -> DocumentModel:
         format=ParagraphFormat(
             alignment=title_config.get("align", "center"),
             first_line_indent_pt=0,
-            space_after_pt=_parse_size(title_config.get("spacing_after", 20)),
+            space_after_pt=_parse_size(title_config.get("spacing_after", 0)) or 0.0,
+            line_spacing_pt=_parse_size(title_config.get("line_spacing")) or None,
         ),
         runs=[
             Run(
@@ -68,7 +85,7 @@ def create_template_document(template_id: str, rules: dict) -> DocumentModel:
                 text=template_content["title"],
                 format=RunFormat(
                     font_name=title_config.get("font", "方正小标宋简体"),
-                    font_size_pt=_parse_size(title_config.get("size", 22)),
+                    font_size_pt=_parse_size(title_config.get("size", 22)) or 22.0,
                     bold=title_config.get("bold", False),
                 ),
             )
@@ -83,26 +100,54 @@ def create_template_document(template_id: str, rules: dict) -> DocumentModel:
             ))
             continue
 
-        is_signature = any(k in para_text for k in ["落款", "单位名称", "XXXX年"])
-        alignment = "right" if is_signature else body_config.get("align", "justify")
-        indent = 0 if (is_signature or _is_recipient(para_text)) else \
-            _parse_indent(body_config.get("first_line_indent", "2em"))
+        role = _classify_para(para_text, template_id)
+        cfg = body_config
+        if role == "signature":
+            cfg = signature_config
+        elif role == "date":
+            cfg = date_config
+        elif role == "salutation":
+            cfg = salutation_config
+        heading_level = _detect_heading_level(para_text) if role == "body" else None
+        if heading_level == 1:
+            cfg = rules.get("heading_1") or cfg
+        elif heading_level == 2:
+            cfg = rules.get("heading_2") or cfg
+
+        size = _parse_size(cfg.get("size")) or body_size
+        if heading_level:
+            alignment = "left"
+        else:
+            alignment = cfg.get("align", body_config.get("align", "justify"))
+            if role in ("signature", "date", "salutation") or alignment != "justify":
+                alignment = {"left": "left", "center": "center", "right": "right"}.get(
+                    str(alignment), "justify")
+        indent = 0.0
+        if role == "body":
+            indent = _parse_indent(cfg.get("first_line_indent", "2em"), body_size) or 0.0
+            if heading_level:
+                # 各级标题首行缩进 2 字（GB/T 9704：标题与正文同缩进）
+                indent = _parse_indent(cfg.get("first_line_indent", "2em"), size) or 0.0
+        line_spacing = _parse_size(cfg.get("line_spacing")) or body_line
 
         doc.paragraphs.append(Paragraph(
             text=para_text,
             index=idx + 1,
+            is_heading=bool(heading_level),
+            heading_level=heading_level,
             format=ParagraphFormat(
                 alignment=alignment,
                 first_line_indent_pt=indent,
-                line_spacing_pt=_parse_size(body_config.get("line_spacing", 33)),
+                line_spacing_pt=line_spacing,
             ),
             runs=[
                 Run(
                     index=0,
                     text=para_text,
                     format=RunFormat(
-                        font_name=body_config.get("font", "仿宋_GB2312"),
-                        font_size_pt=_parse_size(body_config.get("size", 16)),
+                        font_name=cfg.get("font", "仿宋_GB2312"),
+                        font_size_pt=size,
+                        bold=bool(cfg.get("bold", False)),
                     )
                 )
             ],
@@ -111,9 +156,46 @@ def create_template_document(template_id: str, rules: dict) -> DocumentModel:
     return doc
 
 
+def _detect_heading_level(text: str) -> int | None:
+    """模板占位行标题层级：一、→1；（一）→2；1. →3。"""
+    t = text.strip()
+    if re.match(r"^[一二三四五六七八九十]+、", t):
+        return 1
+    if re.match(r"^（[一二三四五六七八九十]+）", t):
+        return 2
+    if re.match(r"^\d+[.、]", t) and len(t) <= 30:
+        return 3
+    return None
+
+
+def _classify_para(text: str, template_id: str = "") -> str:
+    """模板段落角色：signature（落款）/ date（成文日期）/ salutation（称呼）/ body。"""
+    t = text.strip()
+    if _DATE_LINE_RE.match(t):
+        return "date"
+    # 主持词：主持人信息行按署名样式（楷体居中）；会议纪要的"主持人："仍是会议要素行
+    if template_id == "host_speech" and t.startswith("主持人"):
+        return "signature"
+    if any(k in t for k in ("单位名称", "发布机关", "提案机关", "会议名称", "签发人")):
+        return "signature"
+    # 讲话稿/主持词：标题下讲话人"XXX"按署名样式
+    if template_id in ("speech", "host_speech") and t == "XXX":
+        return "signature"
+    if _is_recipient(t):
+        return "salutation"
+    return "body"
+
+
 def _is_recipient(text: str) -> bool:
-    """判断段落是否为称谓/主送机关行。"""
-    return bool(text.strip().endswith("：") or text.strip().endswith(":"))
+    """判断段落是否为称谓/主送机关行。
+
+    以冒号结尾且句内无逗号/句号/分号才算（旧逻辑把"现将有关事项通知如下："
+    这类导语段也当成称呼行，导致正文首段丢失首行缩进）。
+    """
+    t = text.strip()
+    if not (t.endswith("：") or t.endswith(":")):
+        return False
+    return not any(ch in t for ch in "，。；,;") and len(t) <= 60
 
 
 def _get_template_content(template_id: str, template_name: str) -> dict:
@@ -338,6 +420,34 @@ def _get_template_content(template_id: str, template_name: str) -> dict:
                 "（单位名称）", "XXXX年XX月XX日",
             ],
         },
+        "speech": {
+            "title": "在XXX会议上的讲话",
+            "paragraphs": [
+                "", "各位领导、各位同志：", "",
+                "（开场：点明会议主题与场合）", "",
+                "一、充分认识XXX的重要意义", "（具体内容）",
+                "（一）XXX。", "（二）XXX。",
+                "二、准确把握XXX的目标任务", "（具体内容）",
+                "三、切实加强XXX的组织领导", "（具体内容）", "",
+                "同志们，（号召性结尾）。", "谢谢大家！", "", "",
+                "XXX", "XXXX年XX月XX日",
+            ],
+        },
+        "host_speech": {
+            "title": "XXX会议主持词",
+            "paragraphs": [
+                "", "主持人：XXX", "",
+                "各位领导、各位同志：",
+                "大家好！今天我们召开XXX会议，主要任务是XXX。", "",
+                "下面，进行第一项议程：XXX。", "（具体内容）",
+                "下面，进行第二项议程：XXX。", "（具体内容）",
+                "下面，进行第三项议程：XXX。", "（具体内容）", "",
+                "同志们，刚才XXX。下面就贯彻落实会议精神，我再强调三点意见。",
+                "一、XXX。", "二、XXX。", "三、XXX。", "",
+                "散会！", "", "",
+                "XXX", "XXXX年XX月XX日",
+            ],
+        },
         "opinion": {
             "title": "关于XXX工作的意见",
             "paragraphs": [
@@ -369,10 +479,17 @@ def _parse_size(size_value) -> float:
     return parse_pt(size_value) or 0.0
 
 
-def _parse_indent(indent_str) -> float:
-    """解析 '2em' → pt（1em ≈ 16pt）。（跨模块#3: 委托 utils.parse）"""
-    from engine.utils.parse import parse_indent
-    return parse_indent(indent_str) or 0.0
+def _parse_indent(indent_str, font_size_pt: float = 16.0) -> float:
+    """解析 '2em' → pt（1em = 正文字号，朗读件 18pt 时 2em=36pt）；'32pt' 原样。"""
+    from engine.utils.parse import parse_pt
+    if indent_str is None:
+        return 0.0
+    if isinstance(indent_str, str) and "em" in indent_str:
+        try:
+            return float(indent_str.replace("em", "").strip()) * font_size_pt
+        except ValueError:
+            return 0.0
+    return parse_pt(indent_str) or 0.0
 
 
 def _parse_margin(value) -> float:

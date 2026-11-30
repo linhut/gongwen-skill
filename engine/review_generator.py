@@ -226,6 +226,9 @@ def generate_review_template(
     note_run.font.color.rgb = RGBColor(0x66, 0x66, 0x66)
 
     out = Path(output_path)
+    # 核心属性作者统一（identity 唯一事实来源）；审稿单属内部流转件，不追加文末 AI 声明
+    from engine.core.document.identity import set_document_author
+    set_document_author(doc, f"审稿流转单-{doc_type}")
     doc.save(str(out))
     logger.info(f"审稿流转单已生成: {out}（{scheme_label}）")
     return out

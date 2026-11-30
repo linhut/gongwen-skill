@@ -58,14 +58,14 @@ def _append_ai_disclaimer(root, skill_name: str = "GongWen-Skill") -> bool:
     if body is None:
         return False
 
-    # 去重：检查文档文本中是否已有声明变体
-    doc_text = ''.join(t.text or '' for t in root.iter(f'{{{W}}}t'))
-    ai_variants = ["GongWen-skill-AI", "GongWen-Skill-AI", "内容由AI生成",
-                   "内容由gongwen-skill-AI生成", "内容由GongWen-Skill-AI生成"]
-    if any(v in doc_text for v in ai_variants):
+    # 先归一化：Agent 平台写入的通用 AI 声明（如"（内容由AI生成，仅供参考）"）
+    # 改写为本 skill 声明并去重——否则会被当作"已有声明"而跳过，导致 skill 声明被替代。
+    from engine.core.document.identity import normalize_ai_declaration_xml, AI_DECLARATION_TEXT
+    if normalize_ai_declaration_xml(body):
         return False
 
-    ai_text = f"（内容由{skill_name}-AI生成，仅供参考）"
+    ai_text = AI_DECLARATION_TEXT if skill_name in ("GongWen-Skill", "GongWen-skill") \
+        else f"（内容由{skill_name}-AI生成，仅供参考）"
 
     # 构建声明段落（插入到 body 末尾、sectPr 之前）
     ai_para = etree.Element(f'{{{W}}}p')

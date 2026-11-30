@@ -1,0 +1,133 @@
+# (c) 2026 Jose AI (https://www.linhut.cn)
+# https://github.com/linhut/gongwen-skill
+# Licensed under the MIT License. See the LICENSE file for details.
+
+# ============================================================
+#  导则 / 指南 / 规范 / 手册（非公文类长文档 · 标准文本风）
+# ============================================================
+# 继承 base：_longdoc（非公文类基座）——不继承公文 _common。
+# 条文型文本的差别只在：骨架（总则—术语—要求—附则）、引用文件必备、
+# 正文用五号（便于逐条引用），其余排版走基座。
+#
+# 依据（本机定稿实测）：
+#   1) F:\省民宗委\03_发文管理\发文\关于印发《…场馆信息化建设导则》的通知.docx
+#      —— 附件导则（作为公文附件印发时随通知走 GB/T 9704；独立成册时按本规则）
+#   2) F:\省民宗委\03_发文管理\发文\…竞赛场馆（场地）信息技术指南-蹴球场馆V1.0.docx
+#      —— 有 outline 样式但正文字体不统一（Times New Roman/宋体混排），
+#         属"条文可读性差"的典型反例，本规则据此强制统一为宋体体系。
+#   3) 76 份"信息技术指南/运行手册"系列（内部定稿）：A4、H1/H2 16pt 宋体、
+#      正文 14pt、行距 28pt、100% 有页眉与修订记录（house style，
+#      用 --config-overrides 一键切换，见 SKILL.md 附录六）。
+# ============================================================
+
+extends: _longdoc
+
+template_name: 导则
+document_type: guideline
+display: 导则/指南/规范（条文型技术文档）
+
+filename_keywords:
+  - 导则
+  - 指南
+  - 技术规范
+  - 运行手册
+  - 运维手册
+  - 操作手册
+  - 使用手册
+  - 说明书
+
+# --- 条文型文本用五号正文，便于打印与逐条引用（覆盖基座 12pt）---
+body:
+  size: 10.5pt
+heading_1:
+  size: 14pt
+heading_2:
+  size: 12pt
+heading_3:
+  size: 12pt
+heading_4:
+  size: 10.5pt
+page_number:
+  alignment: right
+  align: right
+
+# --- 导则固定骨架：总则 → 术语 → 总体要求 → 技术要求 → 管理要求 → 附则 → 引用文件 ---
+skeleton:
+  sections:
+    - name: 总则
+      hint: 编制目的、编制依据（上位文件/标准编号）、适用范围、基本原则
+    - name: 术语和定义
+      hint: 只列本导则反复使用且易混淆的术语；引用外部定义的注明出处
+    - name: 总体要求
+      hint: 目标、总体架构/功能定位、分级分类要求、与既有系统的关系
+    - name: 技术要求
+      hint: 按对象分节（场地/网络/设备/系统/数据/接口），逐条写"应/宜/可"三级要求
+    - name: 安全要求
+      hint: 网络安全等级保护、密码应用、数据安全与个人信息保护、物理安全
+    - name: 管理要求
+      hint: 组织机构与职责、建设与验收流程、运维与更新、文档与记录
+    - name: 附则
+      hint: 解释权归属、施行日期、与国家/行业标准冲突时的处理原则
+    - name: 引用文件
+      hint: 逐条列出引用的国家标准/行业标准/上位文件，注明标准号与年份
+        （示例：GB/T 22239-2019 信息安全技术 网络安全等级保护基本要求）
+
+check_rules:
+  # --- 结构类 ---
+  - id: CHK-GL101
+    name: 章节结构完整性检查（导则）
+    severity: P2
+    field: structure.sections
+    expected:
+      - 总则
+      - 术语
+      - 技术要求
+      - 管理要求
+      - 附则
+    message: 导则应有"总则—术语—技术要求—管理要求—附则"的条文骨架
+    category: content
+
+  - id: CHK-GL102
+    name: 引用文件检查
+    severity: P2
+    field: front_matter.references
+    expected: 引用文件（含标准编号）
+    message: 规范类文本必须列明引用文件，并注明标准编号与年份
+    category: content
+
+  - id: CHK-GL103
+    name: 适用范围检查
+    severity: P1
+    field: content.scope
+    expected: 明确适用范围
+    message: 总则中必须写明"本导则适用于……"
+    category: content
+
+  - id: CHK-GL104
+    name: 术语条目检查
+    severity: P2
+    field: content.references
+    expected: 术语与引用文件
+    keywords: [术语, 定义, 引用文件, 规范性引用, 缩略语]
+    message: 条文型文本宜设"术语和定义"与"引用文件"两章
+    category: content
+
+  # --- 条文写法（标准文本用"应/宜/可"表述要求强度）---
+  - id: CHK-GL105
+    name: 条文表述强度检查
+    severity: P2
+    field: content.clauses
+    expected: 使用应/宜/可表述要求强度
+    keywords: [应, 宜, 可, 不应, 不宜, 不得]
+    message: 条文应以"应/宜/可"区分强制、推荐、允许三级要求，避免"要/必须/最好"等口语表述
+    category: content
+
+  # --- 反例拦截（实测反例：Times New Roman 与宋体混排、正文整段加粗）---
+  - id: CHK-GL003
+    name: 正文字体检查（导则）
+    severity: P1
+    field: body.font
+    # 实测两种都常见：标准文本风用宋体，公文附件风用仿宋_GB2312；关键是全文统一
+    expected: ["宋体", "仿宋_GB2312"]
+    message: 条文正文须全文统一为宋体或仿宋_GB2312，禁止中英文混排（实测反例：Times New Roman 混宋体）
+    category: format

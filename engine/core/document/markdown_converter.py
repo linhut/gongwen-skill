@@ -18,6 +18,19 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
+
+def _pt(value, default: float) -> float:
+    """'18pt' / 18 → float；空值回退 default。"""
+    if value is None:
+        return float(default)
+    if isinstance(value, (int, float)):
+        return float(value)
+    try:
+        return float(str(value).replace("pt", "").strip())
+    except ValueError:
+        return float(default)
+
+
 _MD_HEADING_RE = re.compile(r'^(#{1,6})\s+(.*)')
 
 # markdown 加粗标记 **text** 和 __text__（不含斜体 *text* 避免误伤）
@@ -81,15 +94,15 @@ def _reconstruct_bold_segments(raw: str, cleaned: str):
     return [(cleaned or "", False)]
 
 
-def convert_markdown(model: DocumentModel) -> int:
+def convert_markdown(model: DocumentModel, rules: dict | None = None) -> int:
     """
     识别 Markdown 格式标记并转换为对应的 Word 格式属性。
 
     转换规则：
-    - # 标题     → heading_level=0, 方正小标宋 22pt 居中（公文标题）
-    - ## 一、    → heading_level=1, 黑体 16pt（一级标题）
-    - ### （一）  → heading_level=2, 楷体 16pt（二级标题）
-    - #### 1.    → heading_level=3, 仿宋 16pt 加粗（三级标题）
+    - # 标题     → heading_level=0, 方正小标宋（常规 22pt / 朗读件 24pt）居中（公文标题）
+    - ## 一、    → heading_level=1, 黑体（常规 16pt / 朗读件 18pt）（一级标题）
+    - ### （一）  → heading_level=2, 楷体（二级标题）
+    - #### 1.    → heading_level=3, 仿宋加粗（三级标题）
     - **文字**   → bold=True（加粗）
     - - 列表     → 保留，添加左缩进
     - | 表格 |   → 转为真正的 Word Table 对象
@@ -97,9 +110,32 @@ def convert_markdown(model: DocumentModel) -> int:
     - <br>       → 删除（HTML标签）
     - [text](url) → 保留 text
 
+    v2.18：字号/表格样式取自 rules 配置段（rules 为空时回退 GB/T 9704 常规值），
+    使讲话稿/主持词等朗读件的大字号规则在 Markdown 路径同样生效。
+
     返回修改次数。
     """
     changes = 0
+    _RULES = rules or {}
+
+    def _sec(key: str, default_size: float) -> tuple[str | None, float]:
+        c = _RULES.get(key) or {}
+        return c.get("font"), float(_pt(c.get("size"), default_size))
+
+    _body_size = float(_pt((_RULES.get("body") or {}).get("size"), 16))
+
+    def _line_of(key: str) -> float:
+        return _pt((_RULES.get(key) or {}).get("line_spacing"), 30.0)
+
+    _t_font, _t_size = _sec("doc_title", 22)
+    _h1_font, _h1_size = _sec("heading_1", 16)
+    _h2_font, _h2_size = _sec("heading_2", 16)
+    _h3_font, _h3_size = _sec("heading_3", 16)
+    _tcfg = _RULES.get("table") or {}
+    _th = _tcfg.get("header") or {}
+    _tb = _tcfg.get("body") or {}
+    _th_font, _th_size, _th_bold = _th.get("font", "黑体"), float(_pt(_th.get("size"), 14)), bool(_th.get("bold", False))
+    _tb_font, _tb_size = _tb.get("font", "仿宋_GB2312"), float(_pt(_tb.get("size"), 14))
 
     # === 第一步：识别并提取 markdown 表格 ===
     # 连续的 |...| 行构成一个表格，|----| 为分隔行（跳过）
@@ -131,7 +167,7 @@ def convert_markdown(model: DocumentModel) -> int:
             cell_para = Paragraph(
                 index=0, text=cell_text, is_heading=False,
                 runs=[Run(index=0, text=cell_text, format=RunFormat(
-                    font_name='黑体', font_size_pt=12, bold=True,
+                    font_name=_th_font, font_size_pt=_th_size, bold=True if _th_bold else None,
                 ))],
                 format=ParagraphFormat(alignment='center'),
             )
@@ -152,7 +188,7 @@ def convert_markdown(model: DocumentModel) -> int:
                 cell_para = Paragraph(
                     index=0, text=cell_text, is_heading=False,
                     runs=[Run(index=0, text=cell_text, format=RunFormat(
-                        font_name='仿宋_GB2312', font_size_pt=12,
+                        font_name=_tb_font, font_size_pt=_tb_size,
                         bold=True if clean_bold else None,
                     ))],
                     format=ParagraphFormat(alignment='left'),
@@ -215,22 +251,26 @@ def convert_markdown(model: DocumentModel) -> int:
                 para.heading_level = 0
                 para.role = 'title'
                 _apply_heading_format(para, content,
-                                      font='方正小标宋简体', size=22, align='center', bold=False)
+                                      font=_t_font or '方正小标宋简体', size=_t_size, align='center', bold=False,
+                                      line=_line_of("doc_title"))
             elif level == 2:
                 para.is_heading = True
                 para.heading_level = 1
                 _apply_heading_format(para, content,
-                                      font='黑体', size=16, align='left', bold=False)
+                                      font=_h1_font or '黑体', size=_h1_size, align='left', bold=False,
+                                      line=_line_of("heading_1"))
             elif level == 3:
                 para.is_heading = True
                 para.heading_level = 2
                 _apply_heading_format(para, content,
-                                      font='楷体_GB2312', size=16, align='left', bold=False)
+                                      font=_h2_font or '楷体_GB2312', size=_h2_size, align='left', bold=False,
+                                      line=_line_of("heading_2"))
             elif level >= 4:
                 para.is_heading = True
                 para.heading_level = 3
                 _apply_heading_format(para, content,
-                                      font='仿宋_GB2312', size=16, align='left', bold=True)
+                                      font=_h3_font or '仿宋_GB2312', size=_h3_size, align='left', bold=True,
+                                      line=_line_of("heading_3"))
 
             changes += 1
 
@@ -312,7 +352,7 @@ def convert_markdown(model: DocumentModel) -> int:
                             _nr = Run(index=len(_new_runs), text=_t,
                                       format=RunFormat(
                                           font_name=_base_format.font_name if _base_format else None,
-                                          font_size_pt=_base_format.font_size_pt if _base_format else 16.0,
+                                          font_size_pt=_base_format.font_size_pt if _base_format else _body_size,
                                       ))
                             if _b:
                                 _nr.format.bold = True
@@ -408,7 +448,7 @@ def _split_inline_headings(model: DocumentModel) -> None:
             runs=[Run(index=0, text=title_text, format=RunFormat(
                 font_name='方正小标宋简体', font_size_pt=22,
             ))],
-            format=ParagraphFormat(alignment='center', line_spacing_pt=33.0),
+            format=ParagraphFormat(alignment='center', line_spacing_pt=30.0),
         )
 
         # 创建正文段落
@@ -418,7 +458,7 @@ def _split_inline_headings(model: DocumentModel) -> None:
                 font_name='仿宋_GB2312', font_size_pt=16,
             ))],
             format=ParagraphFormat(
-                alignment='justify', line_spacing_pt=33, first_line_indent_pt=32.0,
+                alignment='justify', line_spacing_pt=30, first_line_indent_pt=32.0,
             ),
         )
 
@@ -502,11 +542,13 @@ def _detect_md_table_regions(paragraphs: list) -> list[dict]:
 
 
 def _apply_heading_format(para, text: str, font: str, size: int,
-                          align: str, bold: bool) -> None:
-    """给段落应用标题格式。"""
+                          align: str, bold: bool, line: float | None = None) -> None:
+    """给段落应用标题格式（line：标题行距，取规则对应层级的 line_spacing）。"""
     para.text = text
     para.format.alignment = align
     para.format.first_line_indent_pt = 0
+    if line:
+        para.format.line_spacing_pt = float(line)
     if para.runs:
         para.runs[0].text = text
         # P2-4 修复：清空文本但保留格式会产生空 run，直接移除空 run 保留首个

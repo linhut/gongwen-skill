@@ -82,13 +82,37 @@ def list_rule_files(source: str = "all") -> list[dict]:
     return result
 
 
+def _resolve_extends(doc_type: str) -> str:
+    """确定该文种继承的"基座"规则文件名（不含 .yaml），默认 _common（公文基座）。
+
+    v2.20：非公文类文档（技术方案/导则等）不属于 GB/T 9704 适用范围，改用独立基座
+    `_longdoc.yaml`，从机制上不再继承公文规格（不再靠"覆盖 + 停用清单"打补丁）。
+    优先级：user > custom > official，取第一个存在的文种文件里声明的 extends。
+    """
+    if not doc_type:
+        return "_common"
+    for d in (USER_RULES_DIR, CUSTOM_RULES_DIR, OFFICIAL_RULES_DIR):
+        f = d / f"{doc_type}.yaml"
+        if not f.exists():
+            continue
+        data = _load_yaml(f)
+        ext = data.get("extends")
+        if isinstance(ext, str) and ext.strip():
+            return ext.strip()
+        return "_common"
+    return "_common"
+
+
 def _load_merged_uncached(doc_type: str = "") -> dict[str, Any]:
     """
     Load and merge rules for a document type with priority:
     official < custom < user（无缓存版本，供 load_rules_merged 填充缓存）。
+
+    每层先加载该文种的基座（_common 公文 / _longdoc 非公文长文档），再叠加文种差异。
     """
     _ensure_dirs()
     merged: dict[str, Any] = {}
+    base_name = _resolve_extends(doc_type)
 
     layers = [
         ("official", OFFICIAL_RULES_DIR),
@@ -96,16 +120,21 @@ def _load_merged_uncached(doc_type: str = "") -> dict[str, Any]:
         ("user", USER_RULES_DIR),
     ]
     for _source, dir_path in layers:
-        # Load common
-        common_file = dir_path / "_common.yaml"
-        if common_file.exists():
-            _deep_merge(merged, _load_yaml(common_file))
+        # Load base（默认公文基座 _common；文种可用 extends: _longdoc 切换）
+        base_file = dir_path / f"{base_name}.yaml"
+        if not base_file.exists() and base_name != "_common":
+            base_file = dir_path / "_common.yaml"      # 该层未提供同基座时回退
+        if base_file.exists():
+            _deep_merge(merged, _load_yaml(base_file))
 
         # Load type-specific
         if doc_type:
             type_file = dir_path / f"{doc_type}.yaml"
             if type_file.exists():
-                _deep_merge(merged, _load_yaml(type_file))
+                data = _load_yaml(type_file)
+                data.pop("extends", None)      # 继承声明本身不进规则字典
+                data.pop("base", None)
+                _deep_merge(merged, data)
 
     # Merge fix_rules and check_rules as distinct lists, not overwritten
     merged.setdefault("fix_rules", [])
@@ -174,11 +203,15 @@ _FIELD_CFG_SECTION = {
     'heading_3': 'heading_3', 'heading_4': 'heading_4',
     'body': 'body', 'signature': 'signature', 'date': 'date',
     'meeting_date': 'meeting_date', 'salutation': 'salutation',
+    'page_number': 'page_number',   # v2.19：页码（技术文档"第X页"五号，可由规则覆盖）
     'introduction': 'introduction', 'transition': 'transition',
 }
 # 可直接同名映射的样式子键
 _STYLE_KEYS = {'font', 'size', 'line_spacing', 'align', 'bold',
-               'first_line_indent', 'fill'}
+               'first_line_indent', 'fill', 'alignment'}
+
+# 字段子键 → 配置段子键（field 里叫 alignment，规则段里习惯写 align）
+_SUB_ALIAS = {'alignment': 'align'}
 
 
 def _resolve_style_config(rules: dict[str, Any], field: str):
@@ -207,9 +240,12 @@ def _resolve_style_config(rules: dict[str, Any], field: str):
     if section is None or sub not in _STYLE_KEYS:
         return None
     cfg = rules.get(section)
-    if not isinstance(cfg, dict) or sub not in cfg:
+    if not isinstance(cfg, dict):
         return None
-    val = cfg[sub]
+    key = _SUB_ALIAS.get(sub, sub)
+    if key not in cfg:
+        return None
+    val = cfg[key]
     if isinstance(val, (dict, list)):
         return None
     return val
@@ -223,6 +259,10 @@ def _sync_style_expected(rules: dict[str, Any]) -> None:
     """
     # 1) 同步 check_rules.expected
     for rule in rules.get('check_rules', []):
+        # v2.20：expected 为列表 = "允许值集合"（长文档字号/行距多档并存），
+        # 由规则自身声明，不被配置段单值覆盖
+        if isinstance(rule.get('expected'), (list, tuple)):
+            continue
         resolved = _resolve_style_config(rules, rule.get('field', ''))
         if resolved is not None:
             rule['expected'] = resolved

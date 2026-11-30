@@ -59,17 +59,107 @@ def _smart_align_cell(cell_text: str, is_header: bool, col_idx: int, total_cols:
 
 
 def _write_cell_shd(cell, fill: str | None) -> None:
-    """写入单元格底色（w:shd fill）。"""
-    if not fill:
-        return
+    """写入/清除单元格底色（w:shd fill）。fill 为空（含 "none"）时移除已有底色。"""
     tcPr = cell._tc.get_or_add_tcPr()
     shd = tcPr.find(qn('w:shd'))
+    if not fill or str(fill).strip().lower() in ('none', 'auto', 'ffffff'):
+        if shd is not None:
+            tcPr.remove(shd)
+        return
     if shd is None:
         shd = tcPr.makeelement(qn('w:shd'), {})
         tcPr.append(shd)
     shd.set(qn('w:val'), 'clear')
     shd.set(qn('w:color'), 'auto')
     shd.set(qn('w:fill'), str(fill))
+
+
+def _write_cell_valign(cell, valign: str | None) -> None:
+    """写入单元格垂直对齐（w:vAlign）。valign 为空时不动。"""
+    if not valign:
+        return
+    tcPr = cell._tc.get_or_add_tcPr()
+    va = tcPr.find(qn('w:vAlign'))
+    if va is None:
+        va = tcPr.makeelement(qn('w:vAlign'), {})
+        tcPr.append(va)
+    va.set(qn('w:val'), str(valign))
+
+
+# 公文表格默认表线：0.5 磅黑色实线（GB/T 9704 单色印制；民筹办定稿表格实测均为 single/4/000000）
+DEFAULT_TABLE_BORDER = {'val': 'single', 'sz': 4, 'color': '000000'}
+
+
+def _write_table_borders(table, border: dict | None) -> None:
+    """写出六边表线（w:tblBorders），直接格式覆盖表格样式。"""
+    b = dict(border or DEFAULT_TABLE_BORDER)
+    tblPr = table._tbl.tblPr
+    if tblPr is None:
+        tblPr = table._tbl._add_tblPr()
+    old = tblPr.find(qn('w:tblBorders'))
+    if old is not None:
+        tblPr.remove(old)
+    borders = tblPr.makeelement(qn('w:tblBorders'), {})
+    for edge in ('top', 'left', 'bottom', 'right', 'insideH', 'insideV'):
+        el = borders.makeelement(qn(f'w:{edge}'), {
+            qn('w:val'): str(b.get('val', 'single')),
+            qn('w:sz'): str(int(b.get('sz', 4))),
+            qn('w:space'): '0',
+            qn('w:color'): str(b.get('color', '000000')).upper().replace('#', ''),
+        })
+        borders.append(el)
+    tblPr.append(borders)
+
+
+def _write_table_header_repeat(table, enabled: bool | None) -> None:
+    """首行重复表头（w:tblHeader），跨页时自动重复标题行。"""
+    if not enabled or not table.rows:
+        return
+    trPr = table.rows[0]._tr.get_or_add_trPr()
+    if trPr.find(qn('w:tblHeader')) is None:
+        trPr.append(trPr.makeelement(qn('w:tblHeader'), {}))
+
+
+def _write_table_width(table, width_pct: float | None, alignment: str | None) -> None:
+    """表宽（百分比）与表格对齐（w:tblW pct / w:jc）。"""
+    if width_pct is None and not alignment:
+        return
+    tblPr = table._tbl.tblPr
+    if tblPr is None:
+        tblPr = table._tbl._add_tblPr()
+    if width_pct:
+        tw = tblPr.find(qn('w:tblW'))
+        if tw is None:
+            tw = tblPr.makeelement(qn('w:tblW'), {})
+            tblPr.insert(0, tw)
+        tw.set(qn('w:w'), str(int(round(float(width_pct) * 50))))
+        tw.set(qn('w:type'), 'pct')
+    if alignment:
+        jc = tblPr.find(qn('w:jc'))
+        if jc is None:
+            jc = tblPr.makeelement(qn('w:jc'), {})
+            tblPr.append(jc)
+        jc.set(qn('w:val'), str(alignment))
+
+
+def _write_table_props(table, table_model: TableModel, *, include_borders: bool = True) -> None:
+    """把 Table 模型上的表格级样式（表线/表宽/对齐/表头重复/垂直对齐）写回 docx。
+
+    模型字段为 None 表示"源文档未解析到 / 未修改"，此时不写，保留原貌。
+    """
+    try:
+        if include_borders:
+            _write_table_borders(table, getattr(table_model, 'border', None))
+        _write_table_width(table, getattr(table_model, 'width_pct', None),
+                           getattr(table_model, 'alignment', None))
+        _write_table_header_repeat(table, getattr(table_model, 'header_repeat', None))
+        valign = getattr(table_model, 'valign', None)
+        if valign:
+            for row in table.rows:
+                for cell in row.cells:
+                    _write_cell_valign(cell, valign)
+    except Exception as e:
+        logger.warning(f"Failed to write table props: {e}")
 
 
 def _write_table_cell_mar(table, cell_margin: dict | None) -> None:
@@ -100,12 +190,15 @@ def _update_table_content(table, table_model: TableModel):
     total_cols = len(table.columns) if hasattr(table, 'columns') else 0
     # V2.3：写出单元格边距（供表格样式修复）
     _write_table_cell_mar(table, getattr(table_model, 'cell_margin', None))
+    # v2.18：表格级样式（表线/表宽/对齐/表头重复/垂直对齐）
+    _write_table_props(table, table_model, include_borders=getattr(table_model, 'border', None) is not None)
     for cell_model in table_model.cells:
         try:
             cell = table.cell(cell_model.row, cell_model.col)
-            # V2.3：写出表头底色（供表格样式修复）
-            if cell_model.fill:
-                _write_cell_shd(cell, cell_model.fill)
+            # V2.3：写出表头底色（供表格样式修复；fill 为 None 时清除已有底色）
+            _write_cell_shd(cell, cell_model.fill)
+            # v2.18：单元格垂直对齐
+            _write_cell_valign(cell, getattr(cell_model, 'valign', None))
             # 更新单元格中的段落内容
             if cell_model.paragraphs:
                 for p_idx, para_model in enumerate(cell_model.paragraphs):
@@ -166,25 +259,9 @@ def _add_table(doc: Document, table_model: TableModel):
                 body.remove(tbl_elem)
                 target_elem.addnext(tbl_elem)
 
-        # 设置表格边框（虚线 dashed——公文表格规范常用虚线表线，直接格式覆盖样式）
-        # 无论 'Table Grid' 样式是否存在都显式写入 tblBorders，保证虚线生效
-        from docx.oxml.ns import qn
-        tbl = table._tbl
-        tblPr = tbl.tblPr if tbl.tblPr is not None else tbl._add_tblPr()
-        # 移除可能已存在的 tblBorders（避免残留实线定义）
-        old_borders = tblPr.find(qn('w:tblBorders'))
-        if old_borders is not None:
-            tblPr.remove(old_borders)
-        borders = tblPr.makeelement(qn('w:tblBorders'), {})
-        for edge in ('top', 'left', 'bottom', 'right', 'insideH', 'insideV'):
-            border = borders.makeelement(qn(f'w:{edge}'), {
-                qn('w:val'): 'dashed',   # 虚线表线
-                qn('w:sz'): '4',
-                qn('w:space'): '0',
-                qn('w:color'): '000000',
-            })
-            borders.append(border)
-        tblPr.append(borders)
+        # v2.18：表线 —— 公文表格用 0.5 磅黑色实线（旧版误用虚线 dashed；民筹办定稿表格
+        # 全部为 single/4/000000，GB/T 9704 亦要求单色印制）。模型带 border 时以模型为准。
+        _write_table_props(table, table_model)
 
         # V2.3：写出单元格边距（供表格样式修复）
         _write_table_cell_mar(table, getattr(table_model, 'cell_margin', None))
@@ -194,9 +271,10 @@ def _add_table(doc: Document, table_model: TableModel):
         for cell_model in table_model.cells:
             try:
                 cell = table.cell(cell_model.row, cell_model.col)
-                # V2.3：写出表头底色
-                if getattr(cell_model, 'fill', None):
-                    _write_cell_shd(cell, cell_model.fill)
+                # V2.3：写出表头底色（fill 为 None 时清除）
+                _write_cell_shd(cell, cell_model.fill)
+                _write_cell_valign(cell, getattr(cell_model, 'valign', None)
+                                   or getattr(table_model, 'valign', None))
                 # 清除默认段落
                 for para in cell.paragraphs:
                     for run in list(para.runs):

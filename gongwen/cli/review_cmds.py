@@ -228,7 +228,7 @@ def cmd_fix_common(args):
     # [3/7] 段落类型检测与格式修正（P1-12：复用规则引擎 apply_fixes，
     # 与 optimize 走同一套 FIX-C041~C044 修复逻辑，不再独立硬编码）
     # P1-1 修复：统一传 None
-    doc_type, type_source = _detect_doc_type(input_path, getattr(args, 'doc_type', None))
+    doc_type, type_source = _detect_doc_type(input_path, getattr(args, 'doc_type', None), model)
     rules = load_rules_merged(doc_type)
     snapshot = _copy.deepcopy(model)
     # P1-5 修复：selected_rule_ids 从当前文种实际存在的 fix_rules 中动态筛选，

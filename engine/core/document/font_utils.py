@@ -235,10 +235,13 @@ def apply_paragraph_style_font(paragraph, font_name: str, font_size_pt: float,
         run.font.bold = bold
 
 
-def detect_font_from_run(run) -> dict[str, str | None]:
+def detect_font_from_run(run, *, rpr=None, text=None) -> dict[str, str | None]:
     """
     从 run 的 XML 中读取所有字体属性。
     用于解析已有文档中的实际字体设置。
+
+    v2.20：可传入已定位的 `rpr`（w:rPr）与 `text`，避免调用方重复调用
+    `run.font.name`（走 xpath）和 `run.text`（重建文本）；不传时行为不变。
 
     Returns:
         dict with keys: ascii, hAnsi, eastAsia, cs, font_name
@@ -251,24 +254,22 @@ def detect_font_from_run(run) -> dict[str, str | None]:
         "font_name": None,
     }
 
-    # 从 python-docx API 读取
-    if run.font.name:
-        result["font_name"] = run.font.name
-
-    # 从底层 XML 读取
-    rPr = run._element.find(qn('w:rPr'))
-    if rPr is not None:
-        rFonts = rPr.find(qn('w:rFonts'))
+    if rpr is None:
+        rpr = run._element.find(qn('w:rPr'))
+    if rpr is not None:
+        rFonts = rpr.find(qn('w:rFonts'))
         if rFonts is not None:
             result["ascii"] = rFonts.get(qn('w:ascii'))
             result["hAnsi"] = rFonts.get(qn('w:hAnsi'))
             result["eastAsia"] = rFonts.get(qn('w:eastAsia'))
             result["cs"] = rFonts.get(qn('w:cs'))
+            # python-docx 的 font.name 即 w:rFonts/@w:ascii，这里直接复用，省一次 xpath
+            result["font_name"] = result["ascii"]
 
     return result
 
 
-def get_effective_font(run) -> str | None:
+def get_effective_font(run, *, rpr=None, text=None) -> str | None:
     """
     获取 run 的有效字体。
     优先级：eastAsia > font.name，但自动检测 CJK 文字与 Latin 字体不匹配的异常情况。
@@ -277,19 +278,22 @@ def get_effective_font(run) -> str | None:
     回退到 BODY_FONT（仿宋_GB2312）以避免后续字体/行距不一致。
     这是解析文档时应该使用的函数，因为 Word 用 eastAsia 渲染中文。
     """
-    font_info = detect_font_from_run(run)
+    font_info = detect_font_from_run(run, rpr=rpr, text=text)
+    if text is None:
+        text = run.text
+    _is_cjk = bool(text) and _contains_cjk(text)
 
     # eastAsia 是实际渲染中文的字体
     eaf = font_info["eastAsia"]
     if eaf:
-        if eaf in _LATIN_FONTS and run.text and _contains_cjk(run.text):
+        if eaf in _LATIN_FONTS and _is_cjk:
             # CJK 文本被设了 Latin eastAsia → 回退到 BODY_FONT
             return BODY_FONT
         return eaf
 
     # 回退到 font.name，同样做 CJK+Latin 异常检测
     fn = font_info["font_name"]
-    if fn and fn in _LATIN_FONTS and run.text and _contains_cjk(run.text):
+    if fn and fn in _LATIN_FONTS and _is_cjk:
         return BODY_FONT
     return fn
 

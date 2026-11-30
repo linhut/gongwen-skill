@@ -103,7 +103,7 @@ def _detect_heading_level(text: str) -> int | None:
 
 
 def _set_exact_line_spacing(para, pt: float) -> None:
-    """固定行距（GB/T 9704 统一 33 磅）。"""
+    """固定行距（默认取规则 body.line_spacing，GB/T 9704 每面 22 行 ≈ 30 磅）。"""
     pf = para.paragraph_format
     pf.line_spacing = Pt(max(6, min(200, pt)))
     pf.line_spacing_rule = WD_LINE_SPACING.EXACTLY
@@ -176,9 +176,15 @@ def _apply_section(doc: Document, page_setup) -> None:
 #  段落排版（按角色 / 标题层级套用 GB/T 9704 默认）
 # ---------------------------------------------------------------------------
 
+def _default_line(rules: dict | None) -> float:
+    """行距回退值：取规则 body.line_spacing（v2.18 统一 30 磅；朗读件同）。"""
+    return _to_pt(((rules or {}).get("body") or {}).get("line_spacing", 30), 30)
+
+
 def _role_style(rules: dict, para) -> dict:
     """根据段落角色/标题层级返回默认排版字典。"""
     cfg = rules or {}
+    _DEFAULT_LINE = _default_line(cfg)
     if getattr(para, "is_heading", False) and para.heading_level == 0:
         c = cfg.get("doc_title", {})
         return {
@@ -187,7 +193,7 @@ def _role_style(rules: dict, para) -> dict:
             "bold": bool(c.get("bold", False)),
             "align": c.get("align", "center"),
             "indent_em": 0,
-            "line": _to_pt(c.get("line_spacing", 33), 33),
+            "line": _to_pt(c.get("line_spacing", _DEFAULT_LINE), _DEFAULT_LINE),
         }
     if getattr(para, "is_heading", False) and para.heading_level == 1:
         c = cfg.get("heading_1", {})
@@ -197,7 +203,7 @@ def _role_style(rules: dict, para) -> dict:
             "bold": bool(c.get("bold", False)),
             "align": "left",
             "indent_em": 2,
-            "line": _to_pt(c.get("line_spacing", 33), 33),
+            "line": _to_pt(c.get("line_spacing", _DEFAULT_LINE), _DEFAULT_LINE),
         }
     if getattr(para, "is_heading", False) and para.heading_level == 2:
         c = cfg.get("heading_2", {})
@@ -207,7 +213,7 @@ def _role_style(rules: dict, para) -> dict:
             "bold": bool(c.get("bold", False)),
             "align": "left",
             "indent_em": 2,
-            "line": _to_pt(c.get("line_spacing", 33), 33),
+            "line": _to_pt(c.get("line_spacing", _DEFAULT_LINE), _DEFAULT_LINE),
         }
     if getattr(para, "is_heading", False) and para.heading_level == 3:
         c = cfg.get("heading_3", {})
@@ -217,7 +223,7 @@ def _role_style(rules: dict, para) -> dict:
             "bold": bool(c.get("bold", True)),
             "align": "left",
             "indent_em": 2,
-            "line": _to_pt(c.get("line_spacing", 33), 33),
+            "line": _to_pt(c.get("line_spacing", _DEFAULT_LINE), _DEFAULT_LINE),
         }
 
     role = para.role
@@ -229,7 +235,7 @@ def _role_style(rules: dict, para) -> dict:
             "bold": False,
             "align": c.get("align", "left"),
             "indent_em": 0,
-            "line": _to_pt(c.get("line_spacing", 33), 33),
+            "line": _to_pt(c.get("line_spacing", _DEFAULT_LINE), _DEFAULT_LINE),
         }
     if role == "salutation":
         c = cfg.get("salutation", {})
@@ -239,7 +245,7 @@ def _role_style(rules: dict, para) -> dict:
             "bold": False,
             "align": c.get("align", "left"),
             "indent_em": 0,
-            "line": _to_pt(c.get("line_spacing", 33), 33),
+            "line": _to_pt(c.get("line_spacing", _DEFAULT_LINE), _DEFAULT_LINE),
         }
     if role == "signature":
         c = cfg.get("signature", {})
@@ -249,7 +255,7 @@ def _role_style(rules: dict, para) -> dict:
             "bold": bool(c.get("bold", False)),
             "align": c.get("align", "center"),
             "indent_em": 0,
-            "line": _to_pt(c.get("line_spacing", 33), 33),
+            "line": _to_pt(c.get("line_spacing", _DEFAULT_LINE), _DEFAULT_LINE),
         }
     if role == "date":
         c = cfg.get("date", {})
@@ -267,7 +273,7 @@ def _role_style(rules: dict, para) -> dict:
             "align": c.get("align", "right"),
             "indent_em": 0,
             "right_indent_em": _ri_em,
-            "line": _to_pt(c.get("line_spacing", 33), 33),
+            "line": _to_pt(c.get("line_spacing", _DEFAULT_LINE), _DEFAULT_LINE),
         }
     if role == "attachment":
         c = cfg.get("body", {})
@@ -277,7 +283,7 @@ def _role_style(rules: dict, para) -> dict:
             "bold": False,
             "align": c.get("align", "justify"),
             "indent_em": 2,
-            "line": _to_pt(c.get("line_spacing", 33), 33),
+            "line": _to_pt(c.get("line_spacing", _DEFAULT_LINE), _DEFAULT_LINE),
         }
 
     # 默认正文
@@ -288,13 +294,14 @@ def _role_style(rules: dict, para) -> dict:
         "bold": False,
         "align": c.get("align", "justify"),
         "indent_em": 2,
-        "line": _to_pt(c.get("line_spacing", 33), 33),
+        "line": _to_pt(c.get("line_spacing", _DEFAULT_LINE), _DEFAULT_LINE),
     }
 
 
 def _add_paragraph(doc: Document, para, rules: dict):
     """把模型段落写入 docx（返回 python-docx Paragraph 对象）。"""
     style = _role_style(rules, para)
+    _DEFAULT_LINE = _default_line(rules)
 
     # 未用 # 标记的编号标题内容检测（一、/（一）/1./（1））：
     # 即便 markdown 未写 ##，也套用黑体/楷体等标题格式，与 check 的启发式一致
@@ -304,22 +311,22 @@ def _add_paragraph(doc: Document, para, rules: dict):
             _c = (rules or {}).get("heading_1", {})
             style = {"font": _c.get("font", "黑体"), "size": _to_pt(_c.get("size", 16)),
                      "bold": False, "align": "left", "indent_em": 2,
-                     "line": _to_pt(_c.get("line_spacing", 33), 33)}
+                     "line": _to_pt(_c.get("line_spacing", _DEFAULT_LINE), _DEFAULT_LINE)}
         elif _detected == 2:
             _c = (rules or {}).get("heading_2", {})
             style = {"font": _c.get("font", "楷体_GB2312"), "size": _to_pt(_c.get("size", 16)),
                      "bold": False, "align": "left", "indent_em": 2,
-                     "line": _to_pt(_c.get("line_spacing", 33), 33)}
+                     "line": _to_pt(_c.get("line_spacing", _DEFAULT_LINE), _DEFAULT_LINE)}
         elif _detected == 3:
             _c = (rules or {}).get("heading_3", {})
             style = {"font": _c.get("font", "仿宋_GB2312"), "size": _to_pt(_c.get("size", 16)),
                      "bold": True, "align": "left", "indent_em": 2,
-                     "line": _to_pt(_c.get("line_spacing", 33), 33)}
+                     "line": _to_pt(_c.get("line_spacing", _DEFAULT_LINE), _DEFAULT_LINE)}
         elif _detected == 4:
             _c = (rules or {}).get("heading_4", {})
             style = {"font": _c.get("font", "仿宋_GB2312"), "size": _to_pt(_c.get("size", 16)),
                      "bold": False, "align": "left", "indent_em": 2,
-                     "line": _to_pt(_c.get("line_spacing", 33), 33)}
+                     "line": _to_pt(_c.get("line_spacing", _DEFAULT_LINE), _DEFAULT_LINE)}
 
     p = doc.add_paragraph()
     pf = p.paragraph_format
@@ -465,12 +472,33 @@ def _add_table(doc: Document, tbl, anchor_elem, rules=None) -> None:
         anchor_elem.addnext(table._tbl)
 
     # V2.3：从规则读取表格样式（表头底色、单元格边距、数字智能对齐）
+    # v2.18：表头/表体字体字号、表线、表头重复、垂直居中、表宽均取自规则 table 配置段
+    #       （民筹办定稿实测：实线 0.5pt 黑、表头黑体四号不加粗、表体仿宋四号、无底色），
+    #       旧版写死的"12pt 加粗表头"不再保留。
     tcfg = (rules or {}).get("table", {}) or {}
     _hdr_cfg = tcfg.get("header", {}) or {}
+    _bdy_cfg = tcfg.get("body", {}) or {}
     _fill = _hdr_cfg.get("fill")
+    if str(_fill or "").strip().lower() in ("", "none"):
+        _fill = None
     _margin = tcfg.get("cell_margin")
     if _margin:
         _set_table_cell_margins(table, _margin)
+    try:
+        from engine.core.document._generator_helpers import (
+            _write_table_borders, _write_table_header_repeat, _write_table_width,
+            _write_cell_valign,
+        )
+        _write_table_borders(table, tcfg.get("border"))
+        _write_table_header_repeat(table, tcfg.get("header_repeat"))
+        _write_table_width(table, tcfg.get("width_pct"), "center")
+    except Exception:
+        pass
+    _h_font = _hdr_cfg.get("font", "黑体")
+    _h_size = _to_pt(_hdr_cfg.get("size", 14))
+    _h_bold = bool(_hdr_cfg.get("bold", False))
+    _b_font = _bdy_cfg.get("font", "仿宋_GB2312")
+    _b_size = _to_pt(_bdy_cfg.get("size", 14))
 
     cells_by = {}
     for c in tbl.cells:
@@ -485,27 +513,36 @@ def _add_table(doc: Document, tbl, anchor_elem, rules=None) -> None:
             cell.text = ""
             para = cell.paragraphs[0]
             is_header = row == 0
-            if is_header and _fill:
-                _set_cell_shading(cell, _fill)
+            if _fill:
+                _set_cell_shading(cell, _fill if is_header else None)
+            try:
+                _write_cell_valign(cell, tcfg.get("valign"))
+            except Exception:
+                pass
             run = para.add_run(text)
             if is_header:
-                set_run_font(run, "黑体")
-                run.font.size = Pt(12)
-                run.font.bold = True
-                para.alignment = _align("center")
+                set_run_font(run, _h_font)
+                run.font.size = Pt(_h_size)
+                if _h_bold:
+                    run.font.bold = True
+                para.alignment = _align(_hdr_cfg.get("align", "center"))
             else:
-                set_run_font(run, "仿宋_GB2312")
-                run.font.size = Pt(12)
+                set_run_font(run, _b_font)
+                run.font.size = Pt(_b_size)
                 # V2.3：数字列右对齐（与 optimize _smart_align_cell 一致）
                 if _NUM_CELL_RE.match((text or "").strip()):
                     para.alignment = _align("right")
                 else:
-                    para.alignment = _align("left")
+                    para.alignment = _align(_bdy_cfg.get("align", "left"))
 
 
 def _add_ai_declaration(doc: Document) -> None:
-    """文档末尾追加 AI 声明段（楷体 9pt 居中，pStyle 标记为 Annotation）。"""
-    ai_text = "（内容由GongWen-skill-AI生成，仅供参考）"
+    """文档末尾追加 AI 声明段（楷体 9pt 居中，pStyle 标记为 Annotation）。
+
+    v2.18：文本取自 identity.AI_DECLARATION_TEXT（单一来源，含工具名 GongWen-skill-AI）。
+    """
+    from engine.core.document.identity import AI_DECLARATION_TEXT
+    ai_text = AI_DECLARATION_TEXT
     para = doc.add_paragraph()
     para.alignment = WD_ALIGN_PARAGRAPH.CENTER
     p_elem = para._element
@@ -582,9 +619,11 @@ def render_model_to_docx(model, output_path, rules: dict | None = None,
     else:
         out = output_path
 
-    # 统一文档作者（用户要求：生成文档的作者写为 Jose AI）
+    # 统一文档作者（用户要求：生成文档的作者写为 Jose AI；取 identity 单一来源）
+    from engine.core.document.identity import AUTHOR
     try:
-        doc.core_properties.author = "Jose AI"
+        doc.core_properties.author = AUTHOR
+        doc.core_properties.last_modified_by = AUTHOR
     except Exception as e:
         _logger.debug("设置文档作者失败: %s", e)
     doc.save(out)
