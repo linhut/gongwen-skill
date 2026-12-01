@@ -166,9 +166,22 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+      # 字体不进 pip/npm 包（11MB），但内网用户没外网也装不上字体，
+      # 所以把三套标准字体单独打成 gongwen-fonts.zip 附在 Release 上：
+      # 下载解压后 `python -m gongwen font import --from <解压目录>` 即可。
+      - name: Pack standard fonts
+        run: |
+          set -e
+          if [ -d assets/fonts ]; then
+            (cd assets/fonts && zip -9 -r "$GITHUB_WORKSPACE/gongwen-fonts.zip" . -i '*.ttf' -i '*.TTF')
+            ls -lh "$GITHUB_WORKSPACE/gongwen-fonts.zip"
+          else
+            echo "assets/fonts missing; skip font pack"
+          fi
       - name: Create Release (编号 = tag)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
           name: gongwen-skill ${{ github.ref_name }}
           generate_release_notes: true
+          files: gongwen-fonts.zip

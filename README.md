@@ -185,9 +185,13 @@ python -m gongwen pagenum 红头公文.docx --alignment right
 python -m gongwen check-update
 
 # 安装公文标准字体（方正小标宋简体/仿宋_GB2312/楷体_GB2312）
-python -m gongwen font install          # 安装字体到系统
+python -m gongwen font install          # 安装字体到系统（已装的跳过）
 python -m gongwen font check            # 检查字体安装状态
 python -m gongwen font list             # 列出字体清单
+python -m gongwen font import --from 字体目录   # 内网/无外网：从本地目录导入字体
+
+# 生成时把字体子集嵌进 docx（收文方没装仿宋也能原样显示）
+python -m gongwen md2docx 通知.md -o 通知.docx --embed-fonts
 
 # 从标准文档学习排版样式，生成自定义模板（后续用 optimize -t 模板名 套用）
 python -m gongwen style-learn 标准公文.docx -n 模板名
@@ -243,12 +247,33 @@ pip uninstall gongwen-skill      # 或卸掉副本，只留源码
 
 **安装方式**：
 - **git clone 用户**：字体文件在 `assets/fonts/` 中，直接安装
-- **pip install 用户**：字体不打包到 PyPI（体积过大），`font install` 会自动从 [GitHub 仓库](https://github.com/linhut/document-ai-assistant/tree/master/TTF) 下载到 `~/.gongwen-skill/fonts/` 缓存后安装
+- **pip / npm 用户**：字体不打包进 pip/npm 包（11 MB），`font install` 会自动从 [GitHub 仓库](https://github.com/linhut/document-ai-assistant/tree/master/TTF) 下载到 `~/.gongwen-skill/fonts/` 缓存后安装
+- **内网 / 无外网用户**：把字体文件拷到任意目录，`font import --from <目录>` 导入缓存，之后 `install` 与 `--embed-fonts` 都能取到；也可直接从 [Releases](https://github.com/linhut/gongwen-skill/releases) 下载 `gongwen-fonts.zip` 解压后导入
 
 ```bash
-python -m gongwen font install    # 一键安装 3 个标准字体
-python -m gongwen font check      # 检查安装状态
+python -m gongwen font install                        # 安装 3 个标准字体（已装的自动跳过）
+python -m gongwen font check                           # 检查安装状态
+python -m gongwen font import --from D:\内网共享\字体   # 从本地目录/文件导入
 ```
+
+> **v2.23 修复**：旧版 `font install` 把注册表值写成**相对文件名**，注册表有条目、文件也在，但 Word 的字体列表里根本看不到 → 公文照旧回退宋体。现在改为写绝对路径，并在 `install` 时自检修复历史上写坏的条目（会提示"已改为绝对路径"，重启 Word 生效）。
+
+**字体嵌入（`--embed-fonts`，v2.23 新增）**
+
+字体装了只是本机能看。文件发给别人、对方没装仿宋_GB2312 时，Word 会静默回退宋体，字号行距还在、字形字宽全变，版式就散了。`--embed-fonts` 把文档里**实际用到的字符**子集化后嵌进 docx（ECMA-376 ODTTF 标准做法，Word 原生识别）：
+
+```bash
+python -m gongwen md2docx 通知.md -o 通知.docx --embed-fonts
+python -m gongwen optimize 原稿.docx --apply --embed-fonts
+python -m gongwen draft 草稿.md --embed-fonts        # 成品阶段嵌入
+python -m gongwen template notice --embed-fonts
+```
+
+- 需要 `fonttools`：`pip install "gongwen-skill[embed]"`；未安装时会提示并跳过，不影响出文档
+- 只嵌"文档真的用到"的字符，实测一篇 42 字的通知三套字体合计增加约 50 KB（全量嵌入要 11 MB）
+- 字体的 `fsType` 声明"禁止嵌入"时自动跳过并说明原因，不越权硬嵌
+- 宋体/黑体/Times New Roman 等系统常见字体不嵌（对方一定已有），只提示不报错
+- 嵌入与不嵌入两个版本都保留同一个文件路径，**默认关闭**——按需开启，避免无谓增大体积
 
 ## ✍️ 内容优化（路径 B）核心能力
 
@@ -808,6 +833,34 @@ v2.21 起表格解析、段落格式、文本聚合均改为 OOXML 直读：
 3. 或使用国内镜像仓库克隆/更新（见下方「镜像仓库」）
 
 > 诊断 + 自动兜底：本工具不写入 hosts、不修改系统配置；但 `font install` 下载字体、`check-update` 查询 PyPI 遇到 DNS 污染导致的失败时，会**自动用安全 DNS（DoH）真实 IP + TLS SNI 直连重试**（零操作，证书校验不降级）。DoH 查询经第三方公共 DNS 服务，仅在诊断/兜底失败时发起少量查询，隐私敏感者可设置 GONGWEN_DOH 指向自有端点。
+
+## 🔙 回退与应急开关
+
+新版本引入的改动如果在本单位环境里出问题，**先开开关、再考虑降版本**——不用改代码，也不用重装。
+
+| 环境变量 | 作用 | 典型场景 |
+|:---|:---|:---|
+| `GONGWEN_EMBED_FONTS=off` | 全局关闭字体嵌入（即使命令里传了 `--embed-fonts`） | 嵌入的文档打不开、体积异常增大、字体版权有争议 |
+| `GONGWEN_PPR_LEGACY=1` | 段落属性恢复 v2.22 的写入顺序（不按 schema 排序） | 某套旧模板依赖原来的 XML 顺序 |
+| `GONGWEN_FONT_REG_LEGACY=1` | `font install` 恢复旧的相对路径注册表写法 | 极少数系统只认相对路径 |
+
+```powershell
+$env:GONGWEN_EMBED_FONTS = "off"     # PowerShell
+set GONGWEN_EMBED_FONTS=off          # cmd
+export GONGWEN_EMBED_FONTS=off       # bash
+```
+
+**版本回退**（开关解决不了时）：
+
+```bash
+pip install "gongwen-skill==2.22.2"     # Python CLI
+npm i -g gongwen-skill@2.22.2           # DSH 插件
+git checkout v2.22.2 && pip install -e . # 源码
+```
+
+**回退后必须验证**：`python -m gongwen --version` 版本正确 → `python -m gongwen doctor` 无新增 FAIL → 生成三份样例（`md2docx` / `optimize --layout` / `template`）→ Word 双击能打开、导出 PDF 后字体名是 `FangSong_GB2312`/`KaiTi_GB2312`（不出现 `MingLiU-ExtB`）。
+
+完整的触发条件、分级步骤、验证清单与"对症下药"矩阵见 **[ROLLBACK.md](ROLLBACK.md)**。
 
 ## 📄 许可证与出处
 

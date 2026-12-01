@@ -73,3 +73,6 @@ build/
 *.egg-info/
 
 pytest.ini
+
+# 插件副本产物（scripts/make_plugin_dist.mjs 输出）
+.dist/

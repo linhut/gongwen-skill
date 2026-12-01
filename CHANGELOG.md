@@ -4,6 +4,33 @@
   Licensed under the MIT License. See the LICENSE file for details.
 -->
 
+## v2.23.0 (2026-12-01)
+
+> 主题：**把字体问题从"装上就行"做到"发出去也不散"**——新增按 ECMA-376 ODTTF 把字体子集嵌进 docx 的能力，补齐内网字体导入通道；过程中查出一个**致命的存量 bug**（带偶数页页脚的文档 Word 打不开）和两处老问题（注册表写相对路径导致 Word 看不到字体、`<w:pPr>` 子元素不合 schema 顺序）。
+
+### Added
+- **`--embed-fonts`：把字体子集嵌进 docx**（`md2docx` / `optimize` / `draft` / `template` 四个生成入口）。按 `word/fontTable.xml` 的 `<w:embedRegular>` + `fonts/fontN.odttf` + `settings.xml` 的 `embedTrueTypeFonts` 标准结构嵌入，只收录**文档实际用到的字符**——实测一篇 42 字通知，仿宋 + 楷体合计增加约 50 KB（全量嵌入需 11 MB）。收文方没装 `仿宋_GB2312`/`楷体_GB2312`/`方正小标宋简体` 也能原样显示，解决"我这正常、他那版式散了"。默认关闭，按需开启；`fonttools` 缺失时提示并跳过，不影响出文档。
+- **`font import --from <目录|文件…>`**：从本地目录或字体文件导入字体到用户缓存（`<APP_DATA_DIR>/fonts`），校验 sfnt 文件头并读出中文家族名。**内网无外网时的正路**——不必再依赖从 GitHub 下载；导入后 `font install` 与 `--embed-fonts` 都能取到。字体搜索顺序：`GONGWEN_FONTS_DIR` 环境变量 → 项目 `assets/fonts/` → 用户缓存目录。
+- **CI Release 附带 `gongwen-fonts.zip`**：字体不进 pip/npm 包（11 MB 体积），但内网用户没有外网也装不上，故在 Release 附一份字体压缩包，下载解压后 `font import --from <解压目录>` 即可。
+- **`pip install "gongwen-skill[embed]"`** 可选依赖（`fonttools>=4.40`）；另补 `[dev]`（pytest + pycodestyle），与 CI 门禁对齐。
+- **`scripts/make_plugin_dist.mjs`**（`npm run dist`）：把 DSH 插件副本的构建固化下来——读 `package.json` 的 `files` 白名单 → `git archive` → 单独补 `assets/`（`.gitattributes` 里 `assets/ export-ignore`，不补就只有 2 MB、缺字体）→ 逐项校验关键文件与字体/规则数量 → 可选打 zip。此前靠手工 `cp -r`，漏一次就是"发布出去才发现字体没了"。
+
+### Fixed
+- **`font install` 写注册表写成相对文件名，Word 看不见字体**：值写成 `仿宋_GB2312.ttf` 时，注册表有条目、文件也在用户字体目录，但 Word 的 `FontNames` 里根本没有该字体（实测改为绝对路径后立刻出现）→ 公文照旧回退宋体。现统一写绝对路径，并在 `install` 时**自检修复历史条目**（打印"旧版写成相对路径，已改为绝对路径"）。
+- **【致命】偶数页页脚没在 `[Content_Types].xml` 注册，带页码的成品 Word 直接打不开**：`_inject_even_page_footer_direct` 会写入 `word/footer2.xml`，但没有登记对应的 `<Override PartName="/word/footer2.xml" ... footer+xml>`，OPC 包因此非法——Word 报「文件可能已经损坏」拒绝打开。**单右双左（奇偶页）正是 GB/T 9704 的默认页码排版**，所以 `md2docx`、`draft`、`optimize --layout` 的产物都会命中。实测（隔离实验）：同一文档只补这一条 Override 即可正常打开；把它删掉立刻复现损坏。已修，并加回归测试锁住"每个 footer 部件都必须在 Content_Types 中声明"。
+- **`<w:pPr>` 子元素按 ECMA-376 顺序规范化**：页脚写成 `<w:jc/>` 在 `<w:ind/>` 之前、版记写成 `<w:ind/>` 在 `<w:pBdr/>` 之前、正文写成 `<w:jc/>` 在 `<w:spacing/>` 之后——`w:pPr` 在 schema 里是有序序列。新增 `engine/core/document/_ppr.py`，按序插入并去重，覆盖页脚、页码、版头红线、版记分隔线、正文段落属性共 16 处 `append`。说明：隔离实验显示当前 Word 版本对错序是容忍的（把顺序改回旧写法仍能打开），所以修的是**规范符合性**（WPS/其他 Word 版本可能不容忍），真正导致打不开的是上一条 Content_Types 缺失。
+- **字体嵌入的两个隐蔽坑**（写进代码注释防复踩）：① 子集化必须保留 `name` 表的**中文语言记录**（fontTools 默认只留 `0x0409` 英文，中文家族名丢失后 `w:font w:name` 与字体内部名对不上，Word 宁可用回退字体）；② `w:charset` **必须写 `00`**，写 `86`（GB2312）反而让 Word 认为"本机没有这个 GB2312 字体"而放弃嵌入（表现为中文回退宋体、数字回退 MingLiU-ExtB）。
+
+### Rollback
+- **三个应急开关（环境变量，秒级生效、不换版本）**：`GONGWEN_EMBED_FONTS=off` 全局关闭字体嵌入；`GONGWEN_PPR_LEGACY=1` 段落属性退回 v2.22 的追加顺序；`GONGWEN_FONT_REG_LEGACY=1` 恢复旧的相对路径注册表写法。开关只影响当前进程（DSH 插件需在启动宿主前设置）。
+- **完整回退手册见 [ROLLBACK.md](ROLLBACK.md)**：改动爆炸半径表、P0/P1/P2 触发条件、L0 开关 / L1 版本回退（pip·npm·源码·插件副本）/ L2 撤回发布（Release·npm deprecate·PyPI 不可撤回的处置）、回退后验证清单、定位问题的三条命令、对症下药矩阵。
+- **验证脚本**：`python tests/manual_word_e2e_v223.py` 一条命令跑 11 个场景（md2docx / optimize+layout / template 公文 / 长文档骨架 / draft / 重复嵌入，各含嵌入与不嵌入两组），逐项检查「Word 能打开 + odttf 数量 + PDF 字体名无 MingLiU 回退 + 页数一致」，回退前后都用它做对比基线（`tests/` 按仓库约定不入分发包，pip / npm 用户改用 `ROLLBACK.md` 第 4 节的「人工打开验证」三步，判据等价）。
+
+### Changed
+- **`font install` 已装字体直接跳过**：不再无谓复制文件、不碰注册表，也不再把 3 次网络请求（每次 60 s）浪费在已装字体上。
+- **字体下载超时 60 s → 15 s**（DoH 兜底同样 15 s）：字体是可选增强项，内网无外网时不该让一条命令卡几分钟。
+- `font list` / `font check` 会显示字体文件的**实际来源路径**（项目内置 / 导入缓存），失败提示补上 `font import` 的用法。
+
 ## v2.22.2 (2026-12-01)
 
 > 主题：**修掉一个只在安装后才暴露的死链**——版式预设示例原先放在 `docs/`，而 `docs/` 既不在 npm 的 `files` 白名单、也不在 wheel 里，按文档给出的路径去拿文件的用户一定扑空。

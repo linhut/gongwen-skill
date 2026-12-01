@@ -16,7 +16,7 @@ from gongwen.cli.helpers import (
     parse_config_overrides as _parse_config_overrides,
     load_rules_with_overrides as _load_rules_with_overrides,
 )
-__version__ = "2.22.2"
+__version__ = "2.23.0"
 # 版本号应与 gongwen/__init__.py 保持一致，每次发版同步更新
 """
 中文公文全流程处理专家 —— 基于 GB/T 9704《党政机关公文格式》国家标准。
@@ -137,12 +137,18 @@ def cmd_template(args):
             with_hints=not getattr(args, "no_hints", False),
         )
         print(f"骨架模板已生成: {out} (类型: {doc_type}，{len(skeleton)} 章)")
+        if getattr(args, "embed_fonts", False):
+            from engine.font_embed import embed_for_output
+            embed_for_output(str(out), enabled=True)
         return
 
     from engine.template_builder import create_template_document
     model = create_template_document(doc_type, rules)
     generate_docx(model, out)
     print(f"模板已生成: {out} (类型: {doc_type})")
+    if getattr(args, "embed_fonts", False):
+        from engine.font_embed import embed_for_output
+        embed_for_output(str(out), enabled=True)
 
 
 def cmd_parse(args):
@@ -297,6 +303,7 @@ def cmd_optimize(args):
         "layout": layout_parts or None,
         "fixed": 0, "cleaned": 0, "bolded": 0, "blank_lines": 0,
         "ai_declaration_removed": bool(getattr(args, "remove_ai_declaration", False)),
+        "fonts_embedded": None,
         "verified": None, "verify_issues": None,
         "verify_executed": False, "verify_passed": False,
         "verify_p0": None, "verify_p1": None, "verify_p2": None,
@@ -398,6 +405,12 @@ def cmd_optimize(args):
             inject_page_number(str(out), layout["page_number"])
             if not is_json:
                 print("  页码已注入")
+
+    # 可选：字体子集嵌入（放在版式注入之后——页眉页脚会引入新字符）
+    if getattr(args, "embed_fonts", False) and out.exists():
+        from engine.font_embed import embed_for_output
+        _fe = embed_for_output(str(out), enabled=True, quiet=is_json)
+        result["fonts_embedded"] = sorted((_fe or {}).get("embedded", {})) or None
 
     # === 验证闭环（--verify，路径 A 单命令）===
     if getattr(args, "verify", False) and out.exists():
@@ -921,6 +934,13 @@ def cmd_md2docx(args):
     except Exception as e:
         print(f"  ⚠️ 页码注入失败（{e}），跳过", file=sys.stderr)
 
+    # 可选：字体子集嵌入（收文方没装仿宋/楷体也能原样显示）
+    _font_embed = None
+    if getattr(args, "embed_fonts", False):
+        from engine.font_embed import embed_for_output
+        _font_embed = embed_for_output(str(out), enabled=True,
+                                       quiet=bool(getattr(args, "json", False)))
+
     if getattr(args, "json", False):
         # --json：结构化摘要（Agent 可直接解析）
         print(json.dumps({
@@ -930,6 +950,7 @@ def cmd_md2docx(args):
             "paragraphs": len(model.paragraphs),
             "markdown_changes": changes,
             "source": source_desc if source_desc != "stdin" else "stdin",
+            "fonts_embedded": sorted((_font_embed or {}).get("embedded", {})) or None,
         }, ensure_ascii=False))
     else:
         print(f"公文已生成: {out}")

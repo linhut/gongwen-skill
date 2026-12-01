@@ -1,6 +1,6 @@
 {
   "name": "gongwen-skill",
-  "version": "2.22.2",
+  "version": "2.23.0",
   "description": "公文全流程处理专家 - GB/T 9704 公文内容生成（模板/Markdown转公文）/格式检查修复/内容优化/版式注入",
   "type": "module",
   "main": "dsh/index.js",
@@ -62,7 +62,8 @@
   },
   "scripts": {
     "prepack": "node scripts/clean-cache.js",
-    "bump": "node scripts/bump-version.js"
+    "bump": "node scripts/bump-version.js",
+    "dist": "node scripts/make_plugin_dist.mjs --zip"
   },
   "files": [
     "dsh/",
@@ -79,6 +80,7 @@
     "README.md",
     "LICENSE",
     "CHANGELOG.md",
+    "ROLLBACK.md",
     "AGENTS.md",
     ".claude-plugin/"
   ]

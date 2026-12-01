@@ -185,6 +185,8 @@ def main():
     p.add_argument("--unit", default=None, help="编制单位")
     p.add_argument("--version", default=None, help="版本号（默认 V1.0）")
     p.add_argument("--no-hints", action="store_true", help="章节内不写编写提示行")
+    p.add_argument("--embed-fonts", action="store_true",
+                   help="把正文用到的字体子集嵌入 docx（收文方没装仿宋/楷体也能原样显示）")
     p.set_defaults(func=cmd_template)
 
     p = sub.add_parser("parse", help="解析文档为结构化 JSON")
@@ -214,6 +216,8 @@ def main():
     p.add_argument("--json", action="store_true", help="JSON 结构化输出（Agent 可机器解析）")
     p.add_argument("--remove-ai-declaration", action="store_true",
                    help="P1: 生成文档不追加 AI 声明段（默认追加）")
+    p.add_argument("--embed-fonts", action="store_true",
+                   help="把正文用到的字体子集嵌入 docx（收文方没装仿宋/楷体也能原样显示）")
     p.add_argument("--config-overrides", default="",
                    help="规则覆盖 JSON（DSH 插件注入）")
     p.set_defaults(func=cmd_optimize)
@@ -284,6 +288,8 @@ def main():
     p.add_argument("--attachments", nargs="*", help="附件列表")
     p.add_argument("--no-ai-declaration", action="store_true",
                    help="P1: 生成文档不追加 AI 声明段（默认追加）")
+    p.add_argument("--embed-fonts", action="store_true",
+                   help="把正文用到的字体子集嵌入 docx（收文方没装仿宋/楷体也能原样显示）")
     p.add_argument("--config-overrides", default="",
                    help="规则覆盖 JSON（DSH 插件注入）")
     p.add_argument("--json", action="store_true",
@@ -305,6 +311,8 @@ def main():
                    help="生成后自动 check 验证（默认开启；P0 存在时退出码非 0）")
     p.add_argument("--no-verify", dest="verify", action="store_false",
                    help="跳过生成后验证")
+    p.add_argument("--embed-fonts", action="store_true",
+                   help="把正文用到的字体子集嵌入 docx（收文方没装仿宋/楷体也能原样显示）")
     p.add_argument("--json", action="store_true", help="JSON 结构化输出（Agent 可机器解析）")
     p.add_argument("--config-overrides", default="",
                    help="DSH 配置覆盖 JSON 字符串（页边距/行距/字体）")
@@ -468,10 +476,14 @@ def main():
     p.set_defaults(func=cmd_wizard)
 
     # ---- 字体管理 ----
-    p = sub.add_parser("font", help="公文标准字体管理：安装/检查/列出内置字体")
+    p = sub.add_parser("font", help="公文标准字体管理：安装/检查/列出/导入内置字体")
     p.add_argument("action", nargs="?", default="list",
-                   choices=["list", "check", "install"],
-                   help="list=列出字体清单, check=检查安装状态, install=安装字体")
+                   choices=["list", "check", "install", "import"],
+                   help="list=列出字体清单, check=检查安装状态, "
+                        "install=安装到系统, import=从本地目录/文件导入字体")
+    p.add_argument("--from", dest="from_paths", nargs="+", metavar="PATH",
+                   help="import 的来源：目录或 .ttf/.otf/.ttc 文件，可多个"
+                        "（内网无外网时用，导入后 install 与 --embed-fonts 都能取到）")
     p.set_defaults(func=cmd_font)
 
     # ---- 自我诊断与修复 ----

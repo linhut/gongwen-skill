@@ -134,6 +134,7 @@ def inject_header(output_path: str, header_config: dict) -> None:
         from docx.shared import Pt, RGBColor
         from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING
         from docx.oxml.ns import qn
+        from engine.core.document._ppr import set_pPr_child
         from docx.oxml import OxmlElement
         from engine.core.document.font_utils import set_run_font, TITLE_FONT, BODY_FONT
 
@@ -224,7 +225,7 @@ def inject_header(output_path: str, header_config: dict) -> None:
             tab_el.set(qn('w:leader'), 'none')
             tabs_el.append(tab_el)
             pPr = p_num._element.get_or_add_pPr()
-            pPr.append(tabs_el)
+            set_pPr_child(pPr, tabs_el)
 
             run_num = p_num.add_run(doc_number)
             set_run_font(run_num, BODY_FONT)
@@ -266,11 +267,11 @@ def inject_header(output_path: str, header_config: dict) -> None:
         bottom.set(qn('w:color'), str(header_config.get('border_color') or 'E00000').lstrip('#').upper())
         bottom.set(qn('w:space'), '1')
         pBdr.append(bottom)
-        pPr.append(pBdr)
+        set_pPr_child(pPr, pBdr)
         spacing = OxmlElement('w:spacing')
         spacing.set(qn('w:line'), '60')
         spacing.set(qn('w:lineRule'), 'exact')
-        pPr.append(spacing)
+        set_pPr_child(pPr, spacing)
         _insert_before(p_border, first_p, body)
 
         _atomic_save(doc, output_path)
@@ -299,6 +300,7 @@ def inject_footer(output_path: str, footer_config: dict) -> None:
         from docx.shared import Pt
         from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING
         from docx.oxml.ns import qn
+        from engine.core.document._ppr import set_pPr_child
         from docx.oxml import OxmlElement
         from engine.core.document.font_utils import set_run_font, BODY_FONT
 
@@ -340,7 +342,7 @@ def inject_footer(output_path: str, footer_config: dict) -> None:
             ind.set(qn('w:left'), '0')
             ind.set(qn('w:right'), '0')
             ind.set(qn('w:firstLine'), '0')
-            pPr.append(ind)
+            set_pPr_child(pPr, ind)
             pBdr = OxmlElement('w:pBdr')
             top = OxmlElement('w:top')
             top.set(qn('w:val'), 'single')
@@ -348,13 +350,13 @@ def inject_footer(output_path: str, footer_config: dict) -> None:
             top.set(qn('w:color'), border_color)
             top.set(qn('w:space'), '0')
             pBdr.append(top)
-            pPr.append(pBdr)
+            set_pPr_child(pPr, pBdr)
             spacing = OxmlElement('w:spacing')
             spacing.set(qn('w:before'), '0')
             spacing.set(qn('w:after'), '0')
             spacing.set(qn('w:line'), '200')
             spacing.set(qn('w:lineRule'), 'atLeast')
-            pPr.append(spacing)
+            set_pPr_child(pPr, spacing)
             return p
 
         # 1. 上分隔线（0.35mm 黑色实线），前置 200pt 间距将版记推到末页底部
@@ -363,13 +365,13 @@ def inject_footer(output_path: str, footer_config: dict) -> None:
         ind_top = OxmlElement('w:ind')
         ind_top.set(qn('w:left'), '0')
         ind_top.set(qn('w:right'), '0')
-        pPr_top.append(ind_top)
+        set_pPr_child(pPr_top, ind_top)
         spacing_top = OxmlElement('w:spacing')
         spacing_top.set(qn('w:before'), str(200 * 20))
         spacing_top.set(qn('w:after'), '0')
         spacing_top.set(qn('w:line'), '200')
         spacing_top.set(qn('w:lineRule'), 'atLeast')
-        pPr_top.append(spacing_top)
+        set_pPr_child(pPr_top, spacing_top)
         pBdr_top = OxmlElement('w:pBdr')
         top_line = OxmlElement('w:top')
         top_line.set(qn('w:val'), 'single')
@@ -377,7 +379,7 @@ def inject_footer(output_path: str, footer_config: dict) -> None:
         top_line.set(qn('w:color'), '000000')
         top_line.set(qn('w:space'), '0')
         pBdr_top.append(top_line)
-        pPr_top.append(pBdr_top)
+        set_pPr_child(pPr_top, pBdr_top)
 
         # 2. 抄送行（三号仿宋，左空一字，悬挂缩进）
         if cc:
@@ -392,7 +394,7 @@ def inject_footer(output_path: str, footer_config: dict) -> None:
             ind_cc = OxmlElement('w:ind')
             ind_cc.set(qn('w:left'), '320')
             ind_cc.set(qn('w:hanging'), '320')
-            pPr_cc.append(ind_cc)
+            set_pPr_child(pPr_cc, ind_cc)
             if printer or print_date:
                 _add_border_para('8')
 
@@ -404,18 +406,18 @@ def inject_footer(output_path: str, footer_config: dict) -> None:
             ind_info = OxmlElement('w:ind')
             ind_info.set(qn('w:left'), '320')
             ind_info.set(qn('w:right'), '320')
-            pPr_info.append(ind_info)
+            set_pPr_child(pPr_info, ind_info)
             tabs_el = OxmlElement('w:tabs')
             tab_el = OxmlElement('w:tab')
             tab_el.set(qn('w:val'), 'right')
             tab_el.set(qn('w:pos'), '8500')
             tab_el.set(qn('w:leader'), 'none')
             tabs_el.append(tab_el)
-            pPr_info.append(tabs_el)
+            set_pPr_child(pPr_info, tabs_el)
             spacing = OxmlElement('w:spacing')
             spacing.set(qn('w:line'), '660')
             spacing.set(qn('w:lineRule'), 'exact')
-            pPr_info.append(spacing)
+            set_pPr_child(pPr_info, spacing)
             if printer:
                 run_printer = p_info.add_run(printer)
                 set_run_font(run_printer, BODY_FONT)
@@ -564,8 +566,8 @@ def _inject_even_page_footer_direct(output_path: str, fmt: str, font_name: str, 
     even_ftr_xml = (
         '<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
         '<w:p><w:pPr>'
-        '<w:jc w:val="left"/>'
         '<w:ind w:left="280"/>'
+        '<w:jc w:val="left"/>'
         '</w:pPr></w:p></w:ftr>'
     )
     even_ftr = etree.fromstring(even_ftr_xml.encode())
@@ -640,6 +642,21 @@ def _inject_even_page_footer_direct(output_path: str, fmt: str, font_name: str, 
                 elif item.filename == 'word/footer2.xml':
                     # I19 幂等：跳过旧 footer2.xml，避免 ZIP 出现重复条目
                     continue
+                elif item.filename == '[Content_Types].xml':
+                    # 必须给 /word/footer2.xml 补 Override：只靠 Default Extension="xml"
+                    # 的 application/xml 类型，Word 会判定包结构非法、报"文件可能已经损坏"
+                    # （实测：同一文档仅补这一条 Override 即可正常打开）
+                    ct_root = etree.fromstring(data)
+                    ct_ns = 'http://schemas.openxmlformats.org/package/2006/content-types'
+                    if not any(e.get('PartName') == '/word/footer2.xml' for e in ct_root):
+                        ov = etree.SubElement(ct_root, '{%s}Override' % ct_ns)
+                        ov.set('PartName', '/word/footer2.xml')
+                        ov.set('ContentType',
+                               'application/vnd.openxmlformats-officedocument.'
+                               'wordprocessingml.footer+xml')
+                    zout.writestr(item.filename,
+                                  etree.tostring(ct_root, xml_declaration=True,
+                                                 encoding='UTF-8', standalone=True))
                 else:
                     zout.writestr(item.filename, data)
             zout.writestr('word/footer2.xml',
@@ -685,6 +702,7 @@ def inject_page_number(output_path: str, page_number_config: dict) -> None:
         from docx import Document
         from docx.oxml import OxmlElement
         from docx.oxml.ns import qn
+        from engine.core.document._ppr import set_pPr_child
         from docx.shared import Pt
         from engine.core.document.font_utils import (
             PAGE_NUMBER_FONT,
@@ -736,14 +754,14 @@ def inject_page_number(output_path: str, page_number_config: dict) -> None:
             align_map = {'center': 'center', 'left': 'left', 'right': 'right'}
             jc = OxmlElement('w:jc')
             jc.set(qn('w:val'), align_map.get(align, 'center'))
-            pPr.append(jc)
+            set_pPr_child(pPr, jc)
             if is_odd_even:
                 ind = OxmlElement('w:ind')
                 if align == 'right':
                     ind.set(qn('w:right'), str(int(PAGE_NUMBER_SIZE_PT * 20)))
                 else:
                     ind.set(qn('w:left'), str(int(PAGE_NUMBER_SIZE_PT * 20)))
-                pPr.append(ind)
+                set_pPr_child(pPr, ind)
             try:
                 bm = section.bottom_margin
                 if bm:

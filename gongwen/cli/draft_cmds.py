@@ -94,6 +94,8 @@ def cmd_draft(args: argparse.Namespace) -> int:
             attachments=getattr(args, "attachments", None) or [],
             no_ai_declaration=bool(getattr(args, "no_ai_declaration", False)),
             config_overrides=getattr(args, "config_overrides", ""),
+            # 字体嵌入放到第 2 步（成品）做——初稿会被 optimize 重新生成
+            embed_fonts=False,
         )
         if not is_json:
             print("🔧 draft 步骤 1/2: Markdown → 国标初稿")
@@ -122,6 +124,7 @@ def cmd_draft(args: argparse.Namespace) -> int:
             config_overrides=getattr(args, "config_overrides", ""),
             verify=verify,
             json=is_json,  # json 模式下让 optimize 输出 JSON（draft 捕获后嵌入聚合结果）
+            embed_fonts=bool(getattr(args, "embed_fonts", False)),
         )
         if not is_json:
             print("🔧 draft 步骤 2/2: 格式修复 + 生成成品" + (" + 验证" if verify else ""))

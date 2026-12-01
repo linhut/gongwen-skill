@@ -875,6 +875,17 @@ python -m gongwen fix-common 文件.docx -o 成品.docx
 | `optimize` | `--remove-ai-declaration` | 修复输出的文档不追加 AI 声明段 |
 | `fix-common` | （内置） | 固定不追加 AI 声明段 |
 
+### 字体嵌入控制（v2.23）
+
+| 命令 | 参数 | 效果 |
+|------|------|------|
+| `md2docx` / `optimize` / `draft` / `template` | `--embed-fonts` | 把正文用到的字体子集嵌入 docx（收文方没装仿宋/楷体也能原样显示） |
+| 全局 | 不传该参数（默认） | 只写字体名，依赖对方系统已装（体积最小） |
+
+**何时建议开启**：文档要发给外单位/跨机器/上会展示，且对方大概率没装 `仿宋_GB2312`/`楷体_GB2312`/`方正小标宋简体`。表现为"我这看正常、他那字体变了/版式散了"。
+
+**前置**：`pip install "gongwen-skill[embed]"`（fonttools）。未装则打印提示并跳过嵌入，不阻断出文档。字体源优先 `assets/fonts/`，其次 `font import` 导入的缓存目录，再次 `GONGWEN_FONTS_DIR` 环境变量指向的目录。
+
 ---
 
 ## 附录：全部命令速查（29 个，按用途分组）
@@ -951,7 +962,10 @@ python -m gongwen layout 公文.docx --no-settings --org-name "XX单位" --cc "�
 | `review` | 生成公文审稿流转单（五/三角色） | `python -m gongwen review report -o 审稿单.docx` |
 | `handoff` | 跨会话交接（长任务收尾必写） | `python -m gongwen handoff --write` |
 | `check-update` | 版本自检（PyPI pip 包权威 + GitHub 备用，自动检测安装形态；GitHub 不可达时 DNS 诊断） | `python -m gongwen check-update` |
-| `font` | 公文标准字体管理（安装/检查/列出；下载失败时自动安全 DNS 直连兜底） | `python -m gongwen font install` |
+| `font` | 公文标准字体管理（安装/检查/列出/导入；已装的自动跳过并自检修复陈旧注册表；下载失败时自动安全 DNS 直连兜底） | `python -m gongwen font install` |
+| `font import` | 从本地目录/字体文件导入字体（**内网无外网时的正路**，导入后 install 与 `--embed-fonts` 都能取到） | `python -m gongwen font import --from D:\字体` |
+
+> **字体嵌入（`--embed-fonts`，v2.23）**：`md2docx` / `optimize` / `draft` / `template` 均支持，把文档实际用到的字符子集化后按 ECMA-376 ODTTF 嵌进 docx，收文方没装仿宋/楷体也能原样显示。需 `pip install "gongwen-skill[embed]"`，未装则提示并跳过。默认关闭，发给外单位、跨机器看版式时开启。
 
 ### 🩺 诊断与修复
 

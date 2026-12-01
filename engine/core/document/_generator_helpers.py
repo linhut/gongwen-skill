@@ -13,6 +13,7 @@ from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
+from engine.core.document._ppr import set_pPr_child
 
 try:
     from engine.core.document.models import Paragraph, Run, Table as TableModel
@@ -470,7 +471,7 @@ def _update_pPr(p_element, para_model: Paragraph):
     # 段前分页（--- 附件分页）：model 有 page_break 时写入/移除 w:pageBreakBefore
     if getattr(para_model, 'page_break', False):
         if pPr.find(qn('w:pageBreakBefore')) is None:
-            pPr.append(OxmlElement('w:pageBreakBefore'))
+            set_pPr_child(pPr, OxmlElement('w:pageBreakBefore'))
     else:
         pb = pPr.find(qn('w:pageBreakBefore'))
         if pb is not None:
@@ -487,7 +488,7 @@ def _update_pPr(p_element, para_model: Paragraph):
             "right": "right", "justify": "both",
         }
         jc.set(qn('w:val'), alignment_map.get(fmt.alignment, "left"))
-        pPr.append(jc)
+        set_pPr_child(pPr, jc)
 
     # 缩进：仅当 model 有值时替换，否则保留原文档缩进
     has_indent = (fmt.first_line_indent_pt is not None or
@@ -510,7 +511,7 @@ def _update_pPr(p_element, para_model: Paragraph):
             ind.set(qn('w:left'), str(int(fmt.left_indent_pt * 20)))
         if fmt.right_indent_pt is not None:
             ind.set(qn('w:right'), str(int(fmt.right_indent_pt * 20)))
-        pPr.append(ind)
+        set_pPr_child(pPr, ind)
 
     # 行距：仅当 model 有值时替换，否则保留原文档行距
     has_spacing = (fmt.line_spacing_pt is not None or
@@ -538,7 +539,7 @@ def _update_pPr(p_element, para_model: Paragraph):
             spacing.set(qn('w:before'), str(int(fmt.space_before_pt * 20)))
         if fmt.space_after_pt is not None:
             spacing.set(qn('w:after'), str(int(fmt.space_after_pt * 20)))
-        pPr.append(spacing)
+        set_pPr_child(pPr, spacing)
 
 
 def _add_runs_to_paragraph(para, para_model: Paragraph):

@@ -13,17 +13,18 @@ Extracted from _legacy.py (tier-2 split).
 """
 from __future__ import annotations
 import logging
+import shutil
 from pathlib import Path
 
 _logger = logging.getLogger(__name__)
 
 FONTS_DOWNLOAD_BASE = "https://raw.githubusercontent.com/linhut/document-ai-assistant/master/TTF"
 
-GONGWEN_FONTS = {
-    "方正小标宋简体": "方正小标宋简.TTF",
-    "仿宋_GB2312": "仿宋_GB2312.ttf",
-    "楷体_GB2312": "楷体_GB2312.TTF",
-}
+# 单一真源在 engine.font_embed（生成时嵌入也要用同一份清单）
+from engine.font_embed import BUILTIN_FONT_FILES as GONGWEN_FONTS  # noqa: E402
+
+#: 单次网络尝试的超时（秒）。内网无外网时不能卡 60 秒——3 个字体就是 3 分钟。
+_DL_TIMEOUT = 15
 
 
 def _get_fonts_dir() -> Path:
@@ -34,21 +35,42 @@ def _get_fonts_dir() -> Path:
     return Path(__file__).resolve().parent.parent.parent / "assets" / "fonts"
 
 
+def _get_cache_fonts_dir() -> Path:
+    """用户级字体缓存目录（``font import`` 导入目标，无源码目录时也可用）。"""
+    try:
+        from engine.config import APP_DATA_DIR
+        return Path(APP_DATA_DIR) / "fonts"
+    except Exception:  # noqa: BLE001
+        return Path.home() / ".gongwen-skill" / "fonts"
+
+
+def _local_font_file(ttf_file: str) -> Path | None:
+    """在所有搜索目录里找一个可用字体文件（项目内置 / 缓存 / 环境变量目录）。"""
+    from engine.font_embed import font_search_dirs
+    for root in font_search_dirs():
+        cand = Path(root) / ttf_file
+        if cand.exists() and cand.stat().st_size > 10000:
+            return cand
+    return None
+
+
 def _download_font(ttf_file: str, dest: Path) -> bool:
     """从 GitHub 下载字体文件到 dest，返回是否成功。
 
     常规下载失败（如 DNS 污染）时自动用安全 DNS（DoH）真实 IP + TLS SNI
     直连兜底，用户零操作（证书校验不降级，仍针对真实域名）。
+
+    超时收紧到 15s：字体是"锦上添花"的可选项，内网无外网时不应该让
+    一条命令卡住几分钟（DoH 兜底也只做一次）。
     """
     import urllib.request
-    import urllib.error
     from urllib.parse import quote
     # P0-1 修复：URL 中的中文字符必须百分号编码，否则 ASCII 编码失败
     url = f"{FONTS_DOWNLOAD_BASE}/{quote(ttf_file)}"
     try:
         print(f"  ⬇️  下载 {ttf_file} ...")
         req = urllib.request.Request(url, headers={"User-Agent": "gongwen-skill"})
-        with urllib.request.urlopen(req, timeout=60) as resp:
+        with urllib.request.urlopen(req, timeout=_DL_TIMEOUT) as resp:
             data = resp.read()
     except Exception as e:
         # DNS 污染兜底：常规下载失败时改用安全 DNS 真实 IP 直连
@@ -56,7 +78,7 @@ def _download_font(ttf_file: str, dest: Path) -> bool:
             print(f"  ⚠️  常规下载失败: {str(e)[:120]}")
             print("  🔄 尝试安全 DNS（DoH）真实 IP 直连下载 ...")
             from gongwen.cli import netcheck as gwnet
-            data = gwnet.download_with_doh_fallback(url, timeout=60)
+            data = gwnet.download_with_doh_fallback(url, timeout=_DL_TIMEOUT)
         except Exception as e2:
             print(f"  ❌ 下载失败: {str(e2)[:120]}")
             return False
@@ -71,17 +93,13 @@ def _download_font(ttf_file: str, dest: Path) -> bool:
 
 
 def _ensure_font_file(ttf_file: str, fonts_dir: Path) -> Path | None:
-    """确保字体文件存在：优先用本地 assets/fonts/，不存在则从 GitHub 下载到缓存目录。"""
-    local = fonts_dir / ttf_file
-    if local.exists() and local.stat().st_size > 10000:
+    """确保字体文件存在：项目内/缓存目录优先，都没有才从 GitHub 下载到缓存目录。"""
+    local = _local_font_file(ttf_file)
+    if local is not None:
         return local
-    # 本地缺失，尝试下载到用户缓存目录
-    try:
-        from engine.config import APP_DATA_DIR
-        cache_dir = APP_DATA_DIR / "fonts"
-    except Exception:
-        cache_dir = Path.home() / ".gongwen-skill" / "fonts"
-    cached = cache_dir / ttf_file
+    if ttf_file and (fonts_dir / ttf_file).exists():
+        return fonts_dir / ttf_file
+    cached = _get_cache_fonts_dir() / ttf_file
     if cached.exists() and cached.stat().st_size > 10000:
         return cached
     if _download_font(ttf_file, cached):
@@ -138,6 +156,76 @@ def _is_font_installed(font_name: str) -> bool:
         return False
 
 
+def _font_reg_legacy() -> bool:
+    """应急开关：``GONGWEN_FONT_REG_LEGACY=1`` 时退回旧的相对文件名写法。
+
+    旧写法在绝大多数机器上无效（Word 看不到字体），只在少数环境下
+    （注册表项必须相对字体目录解析的老系统/精简系统）才是唯一可行方式。
+    """
+    return os.environ.get("GONGWEN_FONT_REG_LEGACY", "").strip().lower() in (
+        "1", "true", "yes", "on")
+
+
+def _register_user_font(font_name: str, font_file: Path) -> bool:
+    """把用户字体写进 HKCU 注册表。
+
+    **必须写绝对路径**：写成相对文件名（``仿宋_GB2312.ttf``）虽然注册表里有条目，
+    但 Windows/Word 不会把它加入字体枚举——实测 Word 的 ``FontNames`` 里
+    根本看不到该字体，公文照旧回退宋体（版式全散）。写全路径才生效。
+    ``GONGWEN_FONT_REG_LEGACY=1`` 可退回旧写法（应急）。
+    """
+    import winreg
+    value = font_file.name if _font_reg_legacy() else str(font_file)
+    try:
+        key = winreg.CreateKey(winreg.HKEY_CURRENT_USER,
+                               r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts")
+        try:
+            winreg.SetValueEx(key, f"{font_name} (TrueType)", 0,
+                              winreg.REG_SZ, value)
+        finally:
+            winreg.CloseKey(key)
+        return True
+    except Exception as e:  # noqa: BLE001 - 注册失败不影响文件已复制
+        _logger.warning("注册字体 %s 到注册表失败: %s", font_name, e)
+        return False
+
+
+def _ensure_user_registration(font_name: str, ttf_file: str) -> bool:
+    """修正「注册表里有条目但 Word 看不到」的陈旧注册。返回是否真的修了。
+
+    历史 bug：旧版 install 把注册表值写成相对文件名，文件在用户字体目录里、
+    注册表也有条目，但 Word 的 FontNames 里看不到 → 公文回退宋体。
+    这里只在**用户字体目录里确实有该文件**时才改写，避免指到不存在的路径。
+    """
+    import platform
+    if platform.system() != "Windows" or _font_reg_legacy():
+        return False
+    dest = _get_windows_fonts_dir() / ttf_file
+    if not dest.exists():
+        return False
+    want = str(dest.resolve())
+    try:
+        import winreg
+        try:
+            key = winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                                 r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts")
+        except OSError:
+            return _register_user_font(font_name, dest.resolve())
+        try:
+            try:
+                cur, _typ = winreg.QueryValueEx(key, f"{font_name} (TrueType)")
+            except OSError:
+                cur = None
+        finally:
+            winreg.CloseKey(key)
+    except Exception as e:  # noqa: BLE001
+        _logger.debug("读取字体注册表失败: %s", e)
+        return False
+    if cur is not None and str(cur).lower() == want.lower():
+        return False
+    return _register_user_font(font_name, dest.resolve())
+
+
 def _install_font_file(font_path: Path, font_name: str) -> bool:
     """安装单个字体文件到系统。返回是否成功。"""
     import platform
@@ -155,33 +243,14 @@ def _install_font_file(font_path: Path, font_name: str) -> bool:
         fonts_dir.mkdir(parents=True, exist_ok=True)
         dest = fonts_dir / font_path.name
 
-        # 如果已存在且大小相同，确保注册表项存在后跳过
+        # 如果已存在且大小相同，仅补齐注册表项后跳过
         if dest.exists() and dest.stat().st_size == font_path.stat().st_size:
-            # 确保注册表项存在
-            try:
-                import winreg
-                key = winreg.CreateKey(winreg.HKEY_CURRENT_USER,
-                                       r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts")
-                reg_name = f"{font_name} (TrueType)"
-                winreg.SetValueEx(key, reg_name, 0, winreg.REG_SZ, dest.name)
-                winreg.CloseKey(key)
-            except Exception as e:
-                _logger.debug("注册表指向已存在字体失败（跳过注册，不影响复制）: %s", e)
+            _register_user_font(font_name, dest.resolve())
             print(f"  ⏭️  {font_name}: 已存在（跳过）")
             return True
 
         shutil.copy2(font_path, dest)
-
-        # 注册字体（用户级注册表，不需要管理员权限）
-        try:
-            import winreg
-            key = winreg.CreateKey(winreg.HKEY_CURRENT_USER,
-                                   r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts")
-            reg_name = f"{font_name} (TrueType)"
-            winreg.SetValueEx(key, reg_name, 0, winreg.REG_SZ, dest.name)
-            winreg.CloseKey(key)
-        except Exception as e:
-            _logger.warning(f"注册字体 {font_name} 到注册表失败: {e}")
+        _register_user_font(font_name, dest.resolve())
 
         print(f"  ✅ {font_name}: 已安装 → {dest}")
         return True
@@ -218,23 +287,135 @@ def _install_font_file(font_path: Path, font_name: str) -> bool:
         return True
 
 
+# ---------------------------------------------------------------------------
+#  font import：从本地目录/文件导入字体（内网无外网时的正路）
+# ---------------------------------------------------------------------------
+
+#: sfnt 头部的合法魔数（TrueType / OpenType-CFF / TrueType 集合）
+_SFNT_MAGIC = {b"\x00\x01\x00\x00", b"OTTO", b"true", b"ttcf"}
+
+
+def _probe_font_file(path: Path) -> tuple[bool, str]:
+    """判断文件是不是真字体，返回 (ok, 家族名或原因)。"""
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(4)
+    except OSError as e:
+        return False, f"读取失败：{e}"
+    if head not in _SFNT_MAGIC:
+        return False, "不是有效的 TrueType/OpenType 字体（文件头不匹配）"
+    try:
+        from fontTools.ttLib import TTFont
+        f = TTFont(str(path), fontNumber=0, lazy=True)
+        try:
+            fam = ""
+            for rec in f["name"].names:
+                if rec.nameID == 1 and rec.platformID == 3:
+                    try:
+                        val = rec.toUnicode().strip()
+                    except Exception:  # noqa: BLE001
+                        continue
+                    # 优先中文名（公文文档里引用的就是中文名）
+                    if rec.langID == 0x0804:
+                        fam = val
+                        break
+                    fam = fam or val
+        finally:
+            f.close()
+        return True, fam or path.stem
+    except Exception:  # noqa: BLE001 - 没 fontTools 也能导入，只是报不出名字
+        return True, path.stem
+
+
+def _collect_import_files(sources: list[str]) -> list[Path]:
+    """把用户给的目录/文件展开成字体文件列表。"""
+    files: list[Path] = []
+    for raw in sources:
+        p = Path(raw).expanduser()
+        if p.is_dir():
+            for f in sorted(p.rglob("*")):
+                if f.is_file() and f.suffix.lower() in (".ttf", ".otf", ".ttc"):
+                    files.append(f)
+        elif p.is_file():
+            files.append(p)
+        else:
+            print(f"  ⚠️ 路径不存在，已跳过：{raw}")
+    return files
+
+
+def _cmd_font_import(args) -> int:
+    """把本机/内网共享目录里的字体导入到用户字体缓存目录。"""
+    sources = getattr(args, "from_paths", None) or []
+    if not sources:
+        print("❌ 请指定来源：python -m gongwen font import --from <目录或字体文件> [...]")
+        print("   例：python -m gongwen font import --from D:\\\\内网共享\\\\字体")
+        print("       python -m gongwen font import --from ./仿宋_GB2312.ttf")
+        return 1
+
+    files = _collect_import_files(sources)
+    if not files:
+        print("❌ 未在指定路径下找到 .ttf/.otf/.ttc 字体文件")
+        return 1
+
+    cache_dir = _get_cache_fonts_dir()
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    print(f"📥 导入字体 → {cache_dir}")
+    print(f"{'─' * 60}")
+
+    ok = skipped = failed = 0
+    for src in files:
+        if src.stat().st_size < 10000:
+            print(f"  ❌ {src.name}: 文件过小（{src.stat().st_size} 字节），疑似损坏")
+            failed += 1
+            continue
+        valid, info = _probe_font_file(src)
+        if not valid:
+            print(f"  ❌ {src.name}: {info}")
+            failed += 1
+            continue
+        dest = cache_dir / src.name
+        if dest.exists() and dest.stat().st_size == src.stat().st_size:
+            print(f"  ⏭  {info}: 已导入（跳过）")
+            skipped += 1
+            continue
+        try:
+            shutil.copy2(src, dest)
+        except OSError as e:
+            print(f"  ❌ {src.name}: 复制失败（{e}）")
+            failed += 1
+            continue
+        print(f"  ✅ {info}  ← {src.name} ({src.stat().st_size / 1024:.0f}KB)")
+        ok += 1
+
+    print(f"{'─' * 60}")
+    print(f"导入完成：新增 {ok} / 已存在 {skipped} / 失败 {failed}")
+    if ok:
+        print("提示：现在可用 `python -m gongwen md2docx ... --embed-fonts` 把字体嵌进文档")
+        print("     需要本机 Word 直接排版时，再执行 `python -m gongwen font install`")
+    return 0 if (ok or skipped) else 1
+
+
 def cmd_font(args):
-    """公文标准字体管理：安装/检查/列出项目内置字体。"""
+    """公文标准字体管理：安装/检查/列出/导入项目内置字体。"""
     action = getattr(args, "action", "list")
     fonts_dir = _get_fonts_dir()
+
+    if action == "import":
+        return _cmd_font_import(args)
 
     if action == "list":
         print("📋 公文标准字体清单：")
         print(f"{'─' * 60}")
         for font_name, ttf_file in GONGWEN_FONTS.items():
-            ttf_path = fonts_dir / ttf_file
-            has_file = "📦 内置" if ttf_path.exists() else "🌐 可下载"
+            local = _local_font_file(ttf_file)
+            has_file = f"📦 本地 {local.parent.name}" if local else "🌐 可下载"
             installed = _is_font_installed(font_name)
             status = "✅ 已安装" if installed else "❌ 未安装"
             print(f"  {font_name:<16} {has_file}  {status}")
         print(f"{'─' * 60}")
         print("提示：运行 `python -m gongwen font install` 安装缺失字体")
-        print("     字体来源：项目内置 assets/fonts/ 或 GitHub 自动下载")
+        print("     字体来源：assets/fonts/ 或 font import 导入的缓存目录，缺失时从 GitHub 下载")
+        print("     内网无外网：先 `python -m gongwen font import --from <目录>` 再 install")
         return
 
     if action == "check":
@@ -243,18 +424,18 @@ def cmd_font(args):
         all_ok = True
         for font_name, ttf_file in GONGWEN_FONTS.items():
             installed = _is_font_installed(font_name)
-            ttf_path = fonts_dir / ttf_file
-            has_file = ttf_path.exists()
+            local = _local_font_file(ttf_file)
             if not installed:
                 all_ok = False
             status = "✅" if installed else "❌"
-            source = "（项目内置）" if has_file else "（可从 GitHub 下载）"
+            source = f"（{local}）" if local else "（可从 GitHub 下载）"
             print(f"  {status} {font_name:<16} {source}")
         print(f"{'─' * 60}")
         if all_ok:
             print("✅ 所有公文标准字体已安装")
         else:
             print("❌ 部分字体未安装，运行 `python -m gongwen font install` 安装")
+            print("   内网无外网时先 `font import --from <字体目录>`，再 `font install`")
         return 0 if all_ok else 1
 
     if action == "install":
@@ -262,18 +443,36 @@ def cmd_font(args):
         print(f"{'─' * 60}")
 
         installed_count = 0
+        skipped_count = 0
+        repaired = 0
         for font_name, ttf_file in GONGWEN_FONTS.items():
-            # 优先用项目内置 assets/fonts/，不存在则从 GitHub 下载
+            # 已装就跳过——不下载、不复制、不碰注册表（省时间也免踩权限坑）
+            if _is_font_installed(font_name):
+                if _ensure_user_registration(font_name, ttf_file):
+                    print(f"  🔧 {font_name}: 注册表指向无效（旧版写成相对路径），已改为绝对路径")
+                    repaired += 1
+                else:
+                    print(f"  ⏭  {font_name}: 系统中已安装（跳过）")
+                skipped_count += 1
+                installed_count += 1
+                continue
+            # 项目内置 / 导入缓存优先，都没有才从 GitHub 下载
             ttf_path = _ensure_font_file(ttf_file, fonts_dir)
             if ttf_path is None:
                 print(f"  ❌ {font_name}: 字体文件不可用（本地缺失且下载失败）")
+                print(f"     内网环境请先把字体放到某目录，再 "
+                      f"`font import --from <目录>`")
                 continue
             if _install_font_file(ttf_path, font_name):
                 installed_count += 1
 
         print(f"{'─' * 60}")
-        print(f"✅ 安装完成: {installed_count}/{len(GONGWEN_FONTS)} 个字体")
-        print("⚠️  新安装的字体可能需要重启 Word/WPS 才能生效")
+        print(f"✅ 安装完成: {installed_count}/{len(GONGWEN_FONTS)} 个字体"
+              + (f"（其中 {skipped_count} 个原本已装）" if skipped_count else ""))
+        if repaired:
+            print(f"🔧 修正了 {repaired} 个字体注册（旧版写相对路径，Word 看不到）")
+        if installed_count > skipped_count or repaired:
+            print("⚠️  字体变更需要重启 Word/WPS 才能生效")
         return 0 if installed_count > 0 else 1
 
     print(f"未知的 font action: {action}")

@@ -20,3 +20,6 @@ python-docx>=1.1.0
 pydantic>=2.0.0
 pyyaml>=6.0
 
+# 可选：字体嵌入（--embed-fonts）需要 fonttools，不装则该功能跳过，其余功能不受影响
+# fonttools>=4.40
+
