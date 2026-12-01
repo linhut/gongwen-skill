@@ -1055,7 +1055,7 @@ def _check_content_field(model, rule_id: str, severity: str, name: str,
 
 # 题注：图1 / 图 1-1 / 表1-1（章节式）或 表1（全文顺序式）
 _CAPTION_RE = re.compile(r"^\s*(图|表)\s*(\d+(?:\s*[-－.．]\s*\d+)?)")
-# 文档编号：<代号>-<类型>-<序号> 形式，如 PRJ-DOC-001 / MZYDH-ITS-S-001 / GW-2026-001
+# 文档编号：<代号>-<类型>-<序号> 形式，如 PRJ-DOC-001 / DEMO-ITS-S-001 / GW-2026-001
 # 段内允许数字（2026 这类年份段很常见），但必须以字母开头，避免把纯数字串误判为编号。
 _DOC_NO_RE = re.compile(r"(?<![A-Za-z0-9])[A-Z][A-Z0-9]{1,9}(?:-[A-Z0-9]{1,9}){1,4}-\d{2,4}(?!\d)")
 
@@ -1221,7 +1221,7 @@ def _check_front_matter_field(model: DocumentModel, rule_id: str, severity: str,
     """前置要素检查（front_matter.cover / toc / revision / doc_number）。
 
     技术文档（长篇幅方案类）宜有封面信息区、目录、发布/修订记录；
-    封面"文档编号"须符合 MZYDH-项目-类型-序号 规则。
+    封面"文档编号"须符合 <代号>-<项目>-<类型>-<序号> 规则。
     optional=True：要素缺失不报（多数方案类定稿无封面/目录），仅在文档已采用前置区时检查。
     """
     sub = field_path.split(".", 1)[1] if "." in field_path else ""
@@ -1275,8 +1275,9 @@ def _check_front_matter_field(model: DocumentModel, rule_id: str, severity: str,
         joined = "\n".join(all_texts)
         has_sec = any(("引用文件" in t) or ("规范性引用" in t) or ("编制依据" in t)
                       for t in all_texts[:300])
+        # 标准编号：国标/行标（GB、DB、ISO…）或"中文代字+年份括号"式地方/行业文件号
         has_std = bool(re.search(r"(GB/?T?\s*\d{3,}|GB\s*\d+|DB\s*\d+|ISO/?IEC\s*\d+|"
-                                 r"湘[^\s]{0,4}\s*[〔【(]?\d{4})", joined))
+                                 r"[\u4e00-\u9fff]{1,6}\s*[〔【(]\s*\d{4}\s*[〕】)])", joined))
         if not (has_sec and has_std):
             issues.append(CheckIssue(
                 rule_id=rule_id, check_type="content", severity=severity, name=name,

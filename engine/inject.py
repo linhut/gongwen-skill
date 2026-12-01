@@ -98,7 +98,7 @@ def _fit_char_scale(text: str, size_pt: float, avail_pt: float, spacing_pt: floa
                     requested: int | None) -> int:
     """发文机关标志字符缩放比例（w:w 百分数）。
 
-    依据"民筹办通〔2025〕6号"等带文号定稿实测：长机关名用大字号 + 横向压缩保持一行。
+    依据带文号定稿实测：长机关名用大字号 + 横向压缩保持一行。
     - 未指定 requested：按版心宽度自动计算，刚好放一行（下限 40%，再长就换行）
     - 指定 requested：直接采用
     """
@@ -117,7 +117,7 @@ def inject_header(output_path: str, header_config: dict) -> None:
         org_name       发文机关标志（红色、方正小标宋简体、居中）
         doc_number     发文字号（三号仿宋；无签发人时居中）
         signer         签发人姓名（上行文时与发文字号同行右对齐）
-        size           机关名字号（默认 30；民筹办定稿实测 50）
+        size           机关名字号（默认 30；带文号定稿实测 50）
         color          机关名颜色（默认 E00000；国标标准红为 FF0000）
         char_scale     字符横向缩放百分比（w:w，如 35）；不填则按版心自动压缩保持一行
         letter_spacing_pt  字间距磅值（定稿实测 0.7）
@@ -423,7 +423,10 @@ def inject_footer(output_path: str, footer_config: dict) -> None:
             if printer and print_date:
                 p_info.add_run('\t')
             if print_date:
-                run_date = p_info.add_run(f'{print_date}印发')
+                # print_date 可能只给日期（"2026年1月15日"），也可能已带"印发"/"印"
+                # （预设里直接写整行的情形），此时不再重复追加后缀。
+                suffix = '' if print_date.rstrip().endswith(('印发', '印')) else '印发'
+                run_date = p_info.add_run(f'{print_date}{suffix}')
                 set_run_font(run_date, BODY_FONT)
                 run_date.font.size = Pt(16)
 

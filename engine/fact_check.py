@@ -185,7 +185,7 @@ def _is_valid_entity_name(e_type: str, name: str, context: str = "") -> bool:
         if re.match(pat, name):
             return False
     # 截断残片：以"限公司""表"等结尾但缺少前半部分
-    if re.match(r'^(限公司|表|钟扬关|分别|副部|各部)', name):
+    if re.match(r'^(限公司|表|张某某关|分别|副部|各部)', name):
         return False
     return True
 

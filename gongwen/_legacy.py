@@ -16,7 +16,7 @@ from gongwen.cli.helpers import (
     parse_config_overrides as _parse_config_overrides,
     load_rules_with_overrides as _load_rules_with_overrides,
 )
-__version__ = "2.22.0"
+__version__ = "2.22.1"
 # 版本号应与 gongwen/__init__.py 保持一致，每次发版同步更新
 """
 中文公文全流程处理专家 —— 基于 GB/T 9704《党政机关公文格式》国家标准。
@@ -357,7 +357,7 @@ def cmd_optimize(args):
                       'implementation_plan', 'guideline')
     if doc_type not in _NO_BOLD_TYPES:
         n_bold = bold_first_sentence_of_body(fixed)
-    # 改动9：按 blank_line_rules 配置主动插入必要空行（省筹委会规范：标题前后/落款前/附件后）
+    # 改动9：按 blank_line_rules 配置主动插入必要空行（单位排版规范：标题前后/落款前/附件后）
     try:
         from engine.core.document.modifier import _insert_blank_lines
         from engine.core.rules.manager import load_rules_merged as _lrm
@@ -899,7 +899,7 @@ def cmd_md2docx(args):
     _render_docx(model, str(out), rules=rules,
                  no_ai_declaration=getattr(args, "no_ai_declaration", False))
 
-    # FIX-B002：md2docx 补充页码注入（默认从 rules 读取，回退到省筹委会规范）
+    # FIX-B002：md2docx 补充页码注入（默认从 rules 读取，回退到单位排版规范）
     try:
         # 页码默认样式取自 rules（FIX-C025 修复规则的值），若 rules 未定义则用硬编码回退
         _pn = {

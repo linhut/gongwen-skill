@@ -460,7 +460,7 @@ _PUNCT_SPACE_RE = re.compile(r'([，。；：！？）】])\s{2,}')
 _PUNCT_BEFORE_SPACE_RE = re.compile(r'\s+([，。；：！？])')
 
 
-# 改动8：罗马数字→整数转换（省筹委会规范：附件/法规/技术方案用罗马数字序号）
+# 改动8：罗马数字→整数转换（单位排版规范：附件/法规/技术方案用罗马数字序号）
 _ROMAN_MAP = {'I': 1, 'V': 5, 'X': 10, 'L': 50, 'C': 100, 'D': 500, 'M': 1000}
 
 
@@ -718,7 +718,7 @@ def remove_extra_blank_lines(model: DocumentModel, mode: str = 'delete_single',
 
 
 def _insert_blank_lines(model: DocumentModel, rules: dict | None = None) -> int:
-    """根据 blank_line_rules 配置主动插入必要空行（改动9，省筹委会规范）。
+    """根据 blank_line_rules 配置主动插入必要空行（改动9，单位排版规范）。
 
     与 remove_extra_blank_lines（删除多余空行）互补——此函数在空行清理之后执行，
     按规范补齐缺失的空行：

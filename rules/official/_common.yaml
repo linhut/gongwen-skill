@@ -13,7 +13,7 @@ template_name: "公共基础规则"
 document_type: common
 
 # --- 页面设置 (A4) ---
-# 页边距基于省筹委会排版规范（改动1）：上2.8/下2.8/左2.7/右2.7cm
+# 页边距基于单位排版规范（改动1）：上2.8/下2.8/左2.7/右2.7cm
 # 红头文件红头区占用页面上部，正文区页边距较 GB/T 9704 国标收窄
 page_setup:
   paper_size: A4
@@ -85,7 +85,7 @@ heading_4:
   line_spacing: 30pt
   first_line_indent: 2em
 
-# --- 序号体系（改动5 新增，省筹委会规范）---
+# --- 序号体系（改动5 新增，单位排版规范）---
 # 中文序号体系：法定公文默认；罗马数字/英文序号体系：附件/法规/技术方案
 numbering_systems:
   chinese:
@@ -101,7 +101,7 @@ numbering_systems:
     level_4: "a. b. c.…"
     default: false
 
-# --- 空行规则（改动6 新增，省筹委会规范）---
+# --- 空行规则（改动6 新增，单位排版规范）---
 # 供 modifier._insert_blank_lines 在 optimize 路径A中主动插入必要空行
 blank_line_rules:
   doc_title_before: 1    # 公文大标题前空1行
@@ -171,7 +171,7 @@ meeting_date:
   bold: false
 
 # --- 表格格式 ---
-# v2.18 依据"民筹办通〔2025〕6号"等带文号定稿实测 + GB/T 9704 单色印制通则：
+# v2.18 依据带文号定稿实测 + GB/T 9704 单色印制通则：
 #   - 表线：0.5 磅黑色实线（旧版"虚线"为误用，定稿表格均为 single/4/000000）
 #   - 表头不加底色（旧版浅蓝灰 D9E2F3 不符合单色印制；需要时由单位模板覆盖）
 #   - 表头黑体四号(14pt)不加粗（黑体本身已够重）、表体仿宋_GB2312 四号(14pt)
@@ -206,7 +206,7 @@ table:
 # ============================================================
 check_rules:
   # --- 页面设置检查 (CHK-C001~C003, C011, C018) ---
-  # P0-6 修复：页边距期望值与 page_setup.margins 配置（省筹委会规范 2.8/2.8/2.7/2.7cm）对齐
+  # P0-6 修复：页边距期望值与 page_setup.margins 配置（单位排版规范 2.8/2.8/2.7/2.7cm）对齐
   - id: CHK-C001
     name: "上边距检查"
     severity: P0
@@ -269,7 +269,7 @@ check_rules:
     severity: P1
     field: title.line_spacing
     expected: 35pt
-    message: "公文标题行距应为35磅（二号小标宋标题惯例；民筹办定稿实测）"
+    message: "公文标题行距应为35磅（二号小标宋标题惯例；带文号定稿实测）"
 
   # --- 一级标题检查 (CHK-C009, C014, C022, C032) ---
   - id: CHK-C009
@@ -407,7 +407,7 @@ check_rules:
     severity: P1
     field: body.line_spacing
     expected: 30pt
-    message: "正文行距应为固定值30磅（GB/T 9704 每面22行≈30磅；民筹办定稿实测）"
+    message: "正文行距应为固定值30磅（GB/T 9704 每面22行≈30磅；带文号定稿实测）"
 
   - id: CHK-C012
     name: "正文首行缩进检查"
@@ -583,7 +583,7 @@ check_rules:
     severity: P2
     field: table.header.size
     expected: "14pt"
-    message: "表格表头应使用四号字(14pt)（民筹办定稿实测；列数多时可由单位模板改为小四）"
+    message: "表格表头应使用四号字(14pt)（带文号定稿实测；列数多时可由单位模板改为小四）"
 
   - id: CHK-C053
     name: "表头加粗检查"
@@ -618,14 +618,14 @@ check_rules:
     severity: P2
     field: table.body.size
     expected: "14pt"
-    message: "表格表体应使用四号字(14pt)（民筹办定稿实测；列数多时可由单位模板改为小四）"
+    message: "表格表体应使用四号字(14pt)（带文号定稿实测；列数多时可由单位模板改为小四）"
 
   - id: CHK-C058
     name: "单元格左边距检查"
     severity: P2
     field: table.cell_margin.left
     expected: 108
-    message: "表格单元格左右边距应为108twips（民筹办定稿实测）"
+    message: "表格单元格左右边距应为108twips（带文号定稿实测）"
 
   - id: CHK-C059
     name: "表线线型检查"

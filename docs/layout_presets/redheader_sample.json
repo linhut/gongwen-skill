@@ -1,0 +1,28 @@
+{
+  "_说明": "带文号红头公文版式预设（示例）。用法：python -m gongwen optimize 文件.docx -o 成品.docx --layout docs/layout_presets/redheader_sample.json。复制本文件后按本单位红头实样替换 org_name / doc_number / printer / print_date 与 footer.cc 即可，其余数值为带文号定稿的实测统计值，可直接沿用。",
+  "header": {
+    "org_name": "XX省人民政府办公厅",
+    "doc_number": "X政办发〔2026〕1号",
+    "size": 50,
+    "char_scale": 35,
+    "color": "FF0000",
+    "letter_spacing_pt": 0.7,
+    "line_spacing_pt": 80,
+    "doc_number_line_spacing_pt": 20,
+    "blank_lines": 2,
+    "font": "方正小标宋简体",
+    "border_color": "FF0000"
+  },
+  "footer": {
+    "cc": "各市（州）人民政府，省政府各部门。",
+    "printer": "XX省人民政府办公厅",
+    "print_date": "2026年1月15日"
+  },
+  "page_number": {
+    "enabled": true,
+    "font": "宋体",
+    "size": 14,
+    "alignment": "right",
+    "format": "- {PAGE} -"
+  }
+}

@@ -86,7 +86,7 @@ def _write_cell_valign(cell, valign: str | None) -> None:
     va.set(qn('w:val'), str(valign))
 
 
-# 公文表格默认表线：0.5 磅黑色实线（GB/T 9704 单色印制；民筹办定稿表格实测均为 single/4/000000）
+# 公文表格默认表线：0.5 磅黑色实线（GB/T 9704 单色印制；带文号定稿表格实测均为 single/4/000000）
 DEFAULT_TABLE_BORDER = {'val': 'single', 'sz': 4, 'color': '000000'}
 
 
@@ -259,7 +259,7 @@ def _add_table(doc: Document, table_model: TableModel):
                 body.remove(tbl_elem)
                 target_elem.addnext(tbl_elem)
 
-        # v2.18：表线 —— 公文表格用 0.5 磅黑色实线（旧版误用虚线 dashed；民筹办定稿表格
+        # v2.18：表线 —— 公文表格用 0.5 磅黑色实线（旧版误用虚线 dashed；带文号定稿表格
         # 全部为 single/4/000000，GB/T 9704 亦要求单色印制）。模型带 border 时以模型为准。
         _write_table_props(table, table_model)
 

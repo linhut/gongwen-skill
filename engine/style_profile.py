@@ -389,7 +389,7 @@ def learn_style_profile(docx_path: str | Path) -> StyleProfile:
         _color = str(first_run.get('color') or '').upper()
         if (size >= 36 and align == 'center') or (size >= 24 and _color in ('FF0000', 'E00000', 'C00000')):
             role = 'letterhead'
-        # 发文字号：居中、含〔〕或【】、字小、文本短（如 民筹办函〔2026〕 号）
+        # 发文字号：居中、含〔〕或【】、字小、文本短（如 X政函〔2026〕1号）
         elif ('〔' in texts or '【' in texts) and len(texts) < 30:
             role = 'doc_number'
         elif idx == 0 and align == 'center':
@@ -457,7 +457,7 @@ def learn_style_profile(docx_path: str | Path) -> StyleProfile:
             note_styles.append(_m)
     profile.notes = _dominant(note_styles)
 
-    # ---- 表格样式（v2.18：民筹办定稿实测维度）----
+    # ---- 表格样式（v2.18：带文号定稿实测维度）----
     profile.table = _learn_tables(body)
     # ---- 页码样式（页脚 PAGE 域）----
     profile.page_number = _learn_page_number(docx_path)

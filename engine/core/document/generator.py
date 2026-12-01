@@ -316,7 +316,7 @@ def _apply_page_setup(doc: Document, model: DocumentModel):
     if ps.margin_right_mm is not None and 0 <= ps.margin_right_mm <= 100:
         section.right_margin = Mm(ps.margin_right_mm)
 
-    # 改动10：页眉/页脚距页边界从 page_setup 配置读取（省筹委会规范 footer 2.3cm / header 1.5cm）
+    # 改动10：页眉/页脚距页边界从 page_setup 配置读取（单位排版规范 footer 2.3cm / header 1.5cm）
     # fallback 保持 GB/T 9704 默认值（footer 2.5cm / header 1.5cm）
     footer_dist = getattr(ps, 'footer_distance_cm', None)
     header_dist = getattr(ps, 'header_distance_cm', None)

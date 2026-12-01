@@ -1126,7 +1126,7 @@ Agent: 📋 审稿汇总报告
        ✅ 段落 28：「落款」
           【综合核稿】落款单位应使用全称
           原文：局办公室
-          优化：XX省民族宗教事务委员会办公室
+          优化：XX市XX局办公室
           
        ═══════════════════════════════════════
        共 6 处修改建议。是否全部同意？[Y / n（逐条讨论）]
@@ -2692,8 +2692,9 @@ python -m gongwen check 成品.docx -t <类型> --json
 >   一律按规范 16pt/22pt、行距 30pt，不得套用朗读件字号。
 > - **文种识别**：文件名含「讲话稿 / 发言稿 / 发言 / 讲话 / 致辞 / 演讲稿」→ `speech`，含「主持词 / 主持稿」→ `host_speech`；
 >   Markdown 初稿在 Front Matter 写 `doc_type: speech` 即按朗读件排版（标题 24pt/35pt，正文与各级标题、称呼 18pt，署名日期楷体居中）。
-> - 单位版式：`optimize 文件.docx -t 民筹办通知` / `-t 民筹办函`（由带文号定稿学习生成的 user_rules 模板）；
->   红头版式参数见 `docs/layout_presets/民筹办_版式.json`（`--layout`），`inject_header` 对超长机关名自动横向压缩保持一行。
+> - 单位版式：`optimize 文件.docx -t <你的模板名>`（把带文号定稿的学习结果存进 `~/.gongwen-skill/user_rules/` 后即可按模板名调用）；
+>   红头版式参数见 `docs/layout_presets/redheader_sample.json`（`--layout`），复制后按本单位红头实样替换机关名与文号即可；
+>   `inject_header` 对超长机关名自动横向压缩保持一行。
 
 ---
 
@@ -2947,7 +2948,7 @@ XX处                                                 ← 华文楷体 16pt 居�
 
 ### 二、非公文基座默认值（取自本机定稿实测）
 
-实测依据：全盘 530 份候选去重后按 8 门类抽样 28 份 + 省民宗委"指南/运行手册"系列 76 份。
+实测依据：数百份候选去重后按 8 门类抽样 28 份 + 某单位"指南/运行手册"系列数十份。
 
 | 项目 | 默认值 | 说明 |
 |------|--------|------|
@@ -2960,7 +2961,7 @@ XX处                                                 ← 华文楷体 16pt 居�
 | 封面／目录／修订记录 | **可选项** | 缺失不报；一旦采用前置区（有目录或修订记录），就按完整集检查，避免"半套前置区" |
 | 启发式检查 | 关"多余空行"、关"必须有页码" | 封面用空行控制间距属常规排法 |
 
-需要贴合省民宗委"指南/运行手册"house style（正文 14pt、H1/H2 16pt、固定行距 28pt）时：
+需要贴合某类"指南/运行手册"house style（正文 14pt、H1/H2 16pt、固定行距 28pt）时：
 
 ```bash
 python -m gongwen check 文件.docx -t guideline \
@@ -2990,7 +2991,7 @@ python -m gongwen check 文件.docx -t guideline \
 ```bash
 # 1) 生成骨架（封面 + 修订记录 + 目录域 + 章节骨架 + 页脚页码）
 python -m gongwen template technical_proposal -o 技术方案.docx \
-    --doc-title "XX项目技术方案" --project "XX项目" --doc-no MZYDH-ITS-S-001 \
+    --doc-title "XX项目技术方案" --project "XX项目" --doc-no DEMO-ITS-S-001 \
     --unit 信息技术部 --version V1.0
 
 # 2) 按提示写内容后自检（结构 / 题注 / 前置要素 / 字号行距）
@@ -3056,12 +3057,12 @@ python -m gongwen md2docx 初稿.md -o 技术方案.docx -t technical_proposal
 
 ### 七、已知的实测差异（写文档时会踩）
 
-- 1225 服务方案用的是 Letter 纸（215.9×279.4mm）、章标题 22pt、正文 12pt，
+- 某份服务方案用的是 Letter 纸（215.9×279.4mm）、章标题 22pt、正文 12pt，
   纸张与规范不符——**以规范为准**，除非甲方另有模板。
 - 该方案正文里混用仿宋_GB2312/微软雅黑、个别段落沿用 20pt 行距，属多来源拼接遗留，**不要照抄**。
-- 单位"指南/运行手册"系列（76 份）自成 house style：正文 14pt、H1/H2 16pt、行距 28pt 固定、100% 有页眉与修订记录；
+- 某类"指南/运行手册"系列（数十份）自成 house style：正文 14pt、H1/H2 16pt、行距 28pt 固定、100% 有页眉与修订记录；
   与基座默认值不同，用上面的 `--config-overrides` 一键切换即可。
-- 蹴球馆信息技术指南存在 Times New Roman 与宋体混排、正文整段加粗，属反例，检查项 `CHK-GL003` 专门拦这一类。
+- 某份专业场馆信息技术指南存在 Times New Roman 与宋体混排、正文整段加粗，属反例，检查项 `CHK-GL003` 专门拦这一类。
 
 ---
 

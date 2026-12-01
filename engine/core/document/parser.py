@@ -73,7 +73,7 @@ _H3_PATTERN = re.compile(r'^\d+[.](?!\d)')
 # 四级标题序号模式（"（1）""（2）"等半角/全角括号+阿拉伯数字）
 _H4_PATTERN = re.compile(r'^[（(]\d+[）)]')
 
-# 改动7：罗马数字/英文序号体系（附件/法规/技术方案，省筹委会规范）
+# 改动7：罗马数字/英文序号体系（附件/法规/技术方案，单位排版规范）
 # I. II. III. → 一级；A. B. C. → 二级；1. 2. 3. → 三级（与中文共用）；a. b. c. → 四级
 # 注意：要求序号后紧跟空白，避免误匹配 "I agree" / "A report" 等英文句子
 _H1_WESTERN_PATTERN = re.compile(r'^[IVXLCDM]+\.\s+')
@@ -361,7 +361,7 @@ def _assign_paragraph_roles(paragraphs: list[Paragraph]) -> None:
 
     # ---- v2.18：红头文件版头识别 ----
     # 发文机关标志：文首 8 段内居中，且 run 为红色或字号 ≥ 36pt（如 50pt 压缩字距的长机关名）
-    # 发文字号：形如"民筹办通〔2025〕6号""湘办发【2026】12号"，文首 8 段内
+    # 发文字号：形如"X政发〔2026〕1号""X办函【2026】12号"，文首 8 段内
     # 这两类此前被当作"标题"或"正文"，导致 check 把红头按二号小标宋、文号按正文缩进去报错。
     def _is_letterhead(p: Paragraph) -> bool:
         if (p.format.alignment or '').lower() not in ('center', 'centre'):
@@ -380,7 +380,7 @@ def _assign_paragraph_roles(paragraphs: list[Paragraph]) -> None:
         return False
 
     _lh_end_pos = -1  # 版头区（机关标志/文号）在 non_empty 中的最后位置
-    # v2.19：技术文档封面标注（"文档编号：MZYDH-ITS-S-001""版本号：V1.0"）先标 role，
+    # v2.19：技术文档封面标注（"文档编号：DEMO-ITS-S-001""版本号：V1.0"）先标 role，
     # 避免文首短段落被当成公文大标题去比对二号字与居中
     for pos, (idx, p) in enumerate(non_empty[:10]):
         text = p.text.strip()
@@ -1009,7 +1009,7 @@ def _parse_page_setup(doc: Document) -> PageSetup:
     return PageSetup(
         paper_width_mm=_safe_mm(section.page_width, 210),
         paper_height_mm=_safe_mm(section.page_height, 297),
-        # 改动11：fallback 值与 _common.yaml 页边距同步（省筹委会规范 2.8/2.8/2.7/2.7cm）
+        # 改动11：fallback 值与 _common.yaml 页边距同步（单位排版规范 2.8/2.8/2.7/2.7cm）
         margin_top_mm=_safe_mm(section.top_margin, 28),
         margin_bottom_mm=_safe_mm(section.bottom_margin, 28),
         margin_left_mm=_safe_mm(section.left_margin, 27),
@@ -1233,8 +1233,8 @@ _CC_RE = re.compile(r'^抄送[：:]')
 _PRINT_RE = re.compile(r'^印发机关|^印发日期')
 
 # v2.18：版头/版记/附件页识别
-# 发文字号：民筹办通〔2025〕6号 / 湘办发【2026】12号 / X办函[2025]3号
-# v2.19：技术文档封面的"文档编号：MZYDH-ITS-S-001""版本号：V1.0"标注，
+# 发文字号：X政发〔2026〕1号 / X办函【2026】12号 / X办函[2026]3号
+# v2.19：技术文档封面的"文档编号：DEMO-ITS-S-001""版本号：V1.0"标注，
 # 不属公文发文字号形态，此前被首个短段落规则当成"大标题"（14pt 左对齐被判字号/居中不符）
 _COVER_NO_RE = re.compile(r'^(文档编号|文件编号|文档编码|版本号|密级)\s*[：:]', re.U)
 # 封面底部编制信息（"编制单位：数据处理中心""编制日期：2026年6月1日"）
