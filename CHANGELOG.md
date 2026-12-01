@@ -4,7 +4,7 @@
   Licensed under the MIT License. See the LICENSE file for details.
 -->
 
-## Unreleased
+## v2.22.0 (2026-12-01)
 
 > 主题：**版头/版记进设置页，配一次不再逐篇询问**——新增 `layout` 命令与「文档样式配置」的版头/版记/落款分组，生成后按开关自动注入。
 
