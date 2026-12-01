@@ -585,7 +585,7 @@ dsh --profile web
 | CLI 独立可执行（`python -m gongwen <命令>`） | ✅ |
 | PyPI 上架（`pip install gongwen-skill`） | ✅ |
 | 零外部运行时依赖（仅 python-docx/pydantic/pyyaml） | ✅ |
-| DSH 配置化排版参数（页边距/行距/字体/默认公文类型/版头/版记/落款；配置文件 50 项，设置面板 18 项） | ✅ v2.6.0+ |
+| DSH 配置化排版参数（页边距/行距/字体/默认公文类型/版头/版记/落款；配置文件 52 项，设置面板 18 项） | ✅ v2.6.0+ |
 
 ### DSH 插件配置化（v2.6.0+）
 
@@ -612,7 +612,7 @@ node -e "import('./dsh/index.js').then(async m => { console.log(await m.call({},
 cp etc/dsh-config-defaults.json ~/.gongwen-skill/dsh-config.json
 ```
 
-**配置项说明**（配置文件完整 50 项；设置面板可改其中 18 项，其余按需直接编辑文件）：
+**配置项说明**（配置文件完整 52 项；设置面板可改其中 18 项，其余按需直接编辑文件）：
 
 | 配置路径 | 说明 | 默认值 |
 |:---------|:-----|:-------|
