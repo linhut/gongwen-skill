@@ -62,14 +62,70 @@ window.__ModuleLoader__.load({
 
     // 扁平字段表：path（嵌套数组）、label、placeholder、type（text|checkbox|select）
     // 与 dsh/index.js 的 Config（0.2.x）/ settings schema（0.1.x）保持一一对应
-    var FIELDS = [
-      { path: ["default_doc_type"], label: "默认公文类型", placeholder: "notice", type: "select" },
-
-      { path: ["page_setup", "margins", "top"], label: "上边距", placeholder: "2.8cm", type: "text" },
-      { path: ["page_setup", "margins", "bottom"], label: "下边距", placeholder: "2.8cm", type: "text" },
-      { path: ["page_setup", "margins", "left"], label: "左边距", placeholder: "2.7cm", type: "text" },
-      { path: ["page_setup", "margins", "right"], label: "右边距", placeholder: "2.7cm", type: "text" },
+    //
+    // 分组即页面分区。版头 / 版记 / 落款这些"同一单位每篇都一样"的固定信息在这里填一次，
+    // 生成文档时由桥接层自动套用，Agent 不必再逐篇询问发文机关、文号、抄送等。
+    var GROUPS = [
+      {
+        title: "基础设置",
+        fields: [
+          { path: ["default_doc_type"], label: "默认公文类型", placeholder: "notice", type: "select" },
+        ],
+      },
+      {
+        title: "页面设置",
+        fields: [
+          { path: ["page_setup", "margins", "top"], label: "上边距", placeholder: "2.8cm", type: "text" },
+          { path: ["page_setup", "margins", "bottom"], label: "下边距", placeholder: "2.8cm", type: "text" },
+          { path: ["page_setup", "margins", "left"], label: "左边距", placeholder: "2.7cm", type: "text" },
+          { path: ["page_setup", "margins", "right"], label: "右边距", placeholder: "2.7cm", type: "text" },
+        ],
+      },
+      {
+        title: "版头（红头）",
+        hint: "GB/T 9704：发文机关标志 + 发文字号 + 红色反线。留空则本次不注入版头。",
+        fields: [
+          { path: ["layout", "header", "enabled"], label: "启用版头注入", type: "checkbox" },
+          { path: ["layout", "header", "org_name"], label: "发文机关标志", placeholder: "XX市应急管理局", type: "text" },
+          { path: ["layout", "header", "doc_number"], label: "发文字号", placeholder: "XX〔2026〕1号", type: "text" },
+          { path: ["layout", "header", "signer"], label: "签发人（上行文）", placeholder: "张三", type: "text" },
+        ],
+      },
+      {
+        title: "版记",
+        hint: "抄送机关 + 印发机关 + 印发日期。三项都留空则本次不注入版记。",
+        fields: [
+          { path: ["layout", "footer", "enabled"], label: "启用版记注入", type: "checkbox" },
+          { path: ["layout", "footer", "cc"], label: "抄送机关", placeholder: "各区县应急管理局", type: "text" },
+          { path: ["layout", "footer", "printer"], label: "印发机关", placeholder: "XX市应急管理局办公室", type: "text" },
+          { path: ["layout", "footer", "print_date"], label: "印发日期", placeholder: "2026年12月1日", type: "text" },
+        ],
+      },
+      {
+        title: "落款",
+        hint: "生成新文档（md2docx / draft）时的默认落款单位与成文日期；已存在的文档不会被改写。",
+        fields: [
+          { path: ["layout", "signature", "unit"], label: "落款单位", placeholder: "XX市应急管理局", type: "text" },
+          { path: ["layout", "signature", "date"], label: "成文日期", placeholder: "2026年12月1日", type: "text" },
+        ],
+      },
+      {
+        title: "注入行为",
+        hint: "开启后，生成类命令只要指定了 -o 输出路径，就会按上面的配置自动补版头/版记，不再逐项询问；注入失败只提示、不影响文档产出。",
+        fields: [
+          { path: ["layout", "auto_inject"], label: "生成后自动注入版头/版记", type: "checkbox" },
+        ],
+      },
+      {
+        title: "输出行为",
+        fields: [
+          { path: ["output", "overwrite"], label: "允许覆盖已有文件", type: "checkbox" },
+          { path: ["output", "keep_backup"], label: "覆盖前保留 .bak 备份", type: "checkbox" },
+        ],
+      },
     ];
+
+    var FIELDS = GROUPS.reduce(function (acc, g) { return acc.concat(g.fields); }, []);
 
     // 从嵌套 value 中取路径值
     function getPath(obj, path) {
@@ -457,6 +513,12 @@ window.__ModuleLoader__.load({
         h("legend", {
           style: { fontSize: "13px", fontWeight: 600, padding: "0 8px", color: "var(--dsw-alias-label-primary)" },
         }, props.title),
+        props.hint && h("div", {
+          style: {
+            fontSize: "11px", lineHeight: "1.5", margin: "0 0 6px",
+            color: "var(--dsw-alias-label-tertiary)",
+          },
+        }, props.hint),
         props.children,
       );
     }
@@ -475,9 +537,9 @@ window.__ModuleLoader__.load({
       var unavailable = meta.status !== "ready";
       var disabled = !meta.writable || meta.saving || unavailable;
 
-      function renderGroup(groupLabel, fields) {
-        return h(Section, { title: groupLabel },
-          fields.map(function (f) {
+      function renderGroup(group) {
+        return h(Section, { key: group.title, title: group.title, hint: group.hint },
+          group.fields.map(function (f) {
             return h(FieldRow, {
               key: f.path.join("."),
               field: f,
@@ -516,8 +578,7 @@ window.__ModuleLoader__.load({
           style: { padding: "12px 0", color: "var(--dsw-alias-label-tertiary)" },
         }, "设置服务不可用（当前宿主未提供 configForms / settingsScope），排版参数区只读。"),
 
-        renderGroup("基础设置", FIELDS.slice(0, 1)),
-        renderGroup("页面设置", FIELDS.slice(1, 5)),
+        GROUPS.map(renderGroup),
 
         h("div", { style: { display: "flex", gap: "10px", marginTop: "16px", alignItems: "center" } },
           h("button", {

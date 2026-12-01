@@ -55,5 +55,25 @@
     "font_fallback": "FangSong",
     "size": "18pt",
     "align": "center"
+  },
+  "_layout_doc": "版头/版记/落款：同一单位每篇公文通常一样的固定信息，配一次即可。auto_inject=true 时，生成类命令指定了 -o 就自动套用，Agent 不再逐项询问；也可随时用 `python -m gongwen layout <文件>` 手动套用。",
+  "layout": {
+    "auto_inject": false,
+    "header": {
+      "enabled": true,
+      "org_name": "",
+      "doc_number": "",
+      "signer": ""
+    },
+    "footer": {
+      "enabled": true,
+      "cc": "",
+      "printer": "",
+      "print_date": ""
+    },
+    "signature": {
+      "unit": "",
+      "date": ""
+    }
   }
 }

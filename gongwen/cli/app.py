@@ -29,6 +29,7 @@ from gongwen._legacy import (
     cmd_pagenum,
 )
 from gongwen.cli.content_cmds import cmd_optimize_content
+from gongwen.cli.layout_cmds import cmd_layout
 from gongwen.cli.misc_cmds import (
     cmd_rule_export,
     cmd_rule_list,
@@ -73,7 +74,7 @@ COMMAND_GROUPS = [
     ("🔎 审校", ["full-review", "audit"]),
     ("🔎 检索", ["policy-search"]),
     ("🖼️ 渲染", ["render"]),
-    ("🎨 版式", ["header", "footer", "pagenum", "font", "table-signs"]),
+    ("🎨 版式", ["layout", "header", "footer", "pagenum", "font", "table-signs"]),
     ("⚙️ 运维", ["rule-export", "rule-list", "rule-import", "check-update", "doctor", "repair"]),
 ]
 
@@ -250,6 +251,28 @@ def main():
     p.add_argument("--format", default="- {PAGE} -",
                    help="页码格式，可用 {PAGE} / {NUMPAGES}（默认 '- {PAGE} -'）")
     p.set_defaults(func=cmd_pagenum)
+
+    p = sub.add_parser("layout", help="一次注入版头+版记（可选页码）：默认套用设置页配置，无需逐项询问")
+    p.add_argument("input", help="输入 .docx 路径")
+    p.add_argument("-o", "--output", help="输出 .docx 路径（默认原地修改）")
+    p.add_argument("--no-settings", action="store_true",
+                   help="忽略设置页配置（~/.gongwen-skill/dsh-config.json 的 layout 段），只用命令行参数")
+    p.add_argument("--org-name", default="", help="发文机关标志（覆盖设置值）")
+    p.add_argument("--doc-number", default="", help="发文字号，如 XX〔2026〕1号")
+    p.add_argument("--signer", default="", help="签发人姓名（上行文）")
+    p.add_argument("--cc", default="", help="抄送机关")
+    p.add_argument("--printer", default="", help="印发机关")
+    p.add_argument("--print-date", default="", help="印发日期")
+    p.add_argument("--no-header", action="store_true", help="本次不注入版头")
+    p.add_argument("--no-footer", action="store_true", help="本次不注入版记")
+    p.add_argument("--page-number", action="store_true", help="同时注入页码")
+    p.add_argument("--page-format", default="", help="页码格式（默认 '- {PAGE} -'）")
+    p.add_argument("--page-font", default="", help="页码字体（默认 宋体）")
+    p.add_argument("--page-size", type=int, default=0, help="页码字号（默认 14）")
+    p.add_argument("--page-align", default="", choices=["", "center", "left", "right"],
+                   help="页码对齐（默认单右双左）")
+    p.add_argument("--json", action="store_true", help="输出结构化 JSON 摘要")
+    p.set_defaults(func=cmd_layout)
 
     p = sub.add_parser("md2docx", help="将 Markdown 文本转为格式化的公文 .docx")
     p.add_argument("input", help="输入 .md 路径，或 '-' 从标准输入读取（支持管道）")

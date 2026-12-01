@@ -57,7 +57,7 @@ const SECTION_NAME = "plugin:gongwen-skill";
 const SECTION_ORDER = 100;
 
 // AI 工作指引（模型可见的能力说明；工具 schema 由注册表自动注入）
-const GONGWEN_GUIDANCE = `本机已安装公文全流程处理专家 插件（gongwen-skill）。能力：.docx 公文全流程——列出公文类型（list-types）、解析文档（parse）、格式检查（check）、自动修复（optimize）、内容修订对比版（optimize-content）、模板生成（template）、样式学习（style-learn/style-list）、全面诊断（doctor）、自动修复（repair）、Markdown 转公文（md2docx）、JSON 模型生成（generate）、版头/版记/页码注入（header/footer/pagenum）、首句加粗（bold-first）、一键格式修复（fix-common）、桌签生成（table-signs）、审稿流转单（review）、完整审校（full-review）、文档审计（audit）、规则管理（rule-export/import/list）、版本自检（check-update）、会话交接（handoff）、字体管理（font）。覆盖通知/请示/报告/函/会议纪要等 25 类公文。完全自包含，无需数据库或后端服务。用户提到「公文 / 红头文件 / 版式 / 排版 / 格式检查 / 公文模板 / 样式学习 / 自定义模板 / 党政机关公文」时即指本插件。DSH 插件支持配置化排版参数（页边距/行距/字体等）：在 系统设置 → 文档样式配置 中调整，写入官方 settings 命名空间并同步到 ~/.gongwen-skill/dsh-config.json。`;
+const GONGWEN_GUIDANCE = `本机已安装公文全流程处理专家 插件（gongwen-skill）。能力：.docx 公文全流程——列出公文类型（list-types）、解析文档（parse）、格式检查（check）、自动修复（optimize）、内容修订对比版（optimize-content）、模板生成（template）、样式学习（style-learn/style-list）、全面诊断（doctor）、自动修复（repair）、Markdown 转公文（md2docx）、JSON 模型生成（generate）、版头/版记/页码注入（header/footer/pagenum）、首句加粗（bold-first）、一键格式修复（fix-common）、桌签生成（table-signs）、审稿流转单（review）、完整审校（full-review）、文档审计（audit）、规则管理（rule-export/import/list）、版本自检（check-update）、会话交接（handoff）、字体管理（font）。覆盖通知/请示/报告/函/会议纪要等 27 类文种。完全自包含，无需数据库或后端服务。用户提到「公文 / 红头文件 / 版式 / 排版 / 格式检查 / 公文模板 / 样式学习 / 自定义模板 / 党政机关公文」时即指本插件。DSH 插件支持配置化排版参数（页边距/行距/字体等）：在 系统设置 → 文档样式配置 中调整，写入官方 settings 命名空间并同步到 ~/.gongwen-skill/dsh-config.json。版头（发文机关标志/发文字号/签发人）、版记（抄送机关/印发机关/印发日期）、落款单位与成文日期也在此配置——这些值同一单位每篇公文通常一样，**已配置时不要再向用户逐项询问**：生成文档后直接运行 python -m gongwen layout <文件>（默认套用设置值，无需再传参数），插件在生成类命令指定了 -o 时也会按「注入行为」开关自动补；只有用户明确要求更换时才问。`;
 
 // ── Config：0.2.x 设置文档数据源 ─────────────────────────────────────────────
 // volatile() 在 0.1.x 的 schemastery 上不存在，这里做无操作降级。
@@ -78,6 +78,27 @@ export const Config = Schema
       overwrite: _vol(Schema.boolean().default(false).description("允许覆盖已有输出文件")),
       keep_backup: _vol(Schema.boolean().default(true).description("覆盖前保留 .bak 备份")),
     }).description("输出行为"),
+    // 版头 / 版记 / 落款：同一单位几乎每篇公文都一样，配一次后由桥接层自动套用，
+    // 不必在每次生成前询问（GB/T 9704 版头=机关标志+文号+红线，版记=抄送+印发机关+日期）
+    layout: Schema.object({
+      auto_inject: _vol(Schema.boolean().default(false).description("生成后自动注入版头/版记")),
+      header: Schema.object({
+        enabled: _vol(Schema.boolean().default(true).description("启用版头注入")),
+        org_name: _vol(Schema.string().default("").description("发文机关标志")),
+        doc_number: _vol(Schema.string().default("").description("发文字号")),
+        signer: _vol(Schema.string().default("").description("签发人（上行文）")),
+      }).description("版头"),
+      footer: Schema.object({
+        enabled: _vol(Schema.boolean().default(true).description("启用版记注入")),
+        cc: _vol(Schema.string().default("").description("抄送机关")),
+        printer: _vol(Schema.string().default("").description("印发机关")),
+        print_date: _vol(Schema.string().default("").description("印发日期")),
+      }).description("版记"),
+      signature: Schema.object({
+        unit: _vol(Schema.string().default("").description("落款单位")),
+        date: _vol(Schema.string().default("").description("成文日期")),
+      }).description("落款"),
+    }).description("版头 / 版记 / 落款"),
   })
   : undefined;
 
@@ -133,6 +154,7 @@ const POSITIONAL_ARGS = {
   generate: ["input"],
   header: ["input"],
   footer: ["input"],
+  layout: ["input"],
   pagenum: ["input"],
   md2docx: ["input"],
   "optimize-content": ["input"],
@@ -158,6 +180,15 @@ const CONFIG_OVERRIDE_COMMANDS = new Set([
 const DOC_TYPE_COMMANDS = new Set([
   "check", "optimize", "md2docx", "full-review", "draft",
 ]);
+
+// 生成类命令：产物是 .docx 且可能需要在生成后补版头/版记
+const GENERATION_COMMANDS = new Set(["template", "md2docx", "draft", "generate"]);
+
+// 接受"落款单位 / 成文日期"参数的命令（设置页 layout.signature 作为默认值注入）
+const SIGNATURE_COMMANDS = new Set(["md2docx", "draft"]);
+
+// 不属于规则覆盖项、不能塞进 --config-overrides 的配置段
+const NON_RULE_CONFIG_KEYS = new Set(["default_doc_type", "layout", "output"]);
 
 // 读取 DSH 配置（每次调用时读取，支持热更新）
 function _read_config() {
@@ -347,6 +378,29 @@ function _build_settings_schema() {
         right: Schema.string().default("2.7cm").description("右边距"),
       }).description("页边距"),
     }).description("页面设置"),
+    output: Schema.object({
+      overwrite: Schema.boolean().default(false).description("允许覆盖已有输出文件"),
+      keep_backup: Schema.boolean().default(true).description("覆盖前保留 .bak 备份"),
+    }).description("输出行为"),
+    layout: Schema.object({
+      auto_inject: Schema.boolean().default(false).description("生成后自动注入版头/版记"),
+      header: Schema.object({
+        enabled: Schema.boolean().default(true).description("启用版头注入"),
+        org_name: Schema.string().default("").description("发文机关标志"),
+        doc_number: Schema.string().default("").description("发文字号"),
+        signer: Schema.string().default("").description("签发人（上行文）"),
+      }).description("版头"),
+      footer: Schema.object({
+        enabled: Schema.boolean().default(true).description("启用版记注入"),
+        cc: Schema.string().default("").description("抄送机关"),
+        printer: Schema.string().default("").description("印发机关"),
+        print_date: Schema.string().default("").description("印发日期"),
+      }).description("版记"),
+      signature: Schema.object({
+        unit: Schema.string().default("").description("落款单位"),
+        date: Schema.string().default("").description("成文日期"),
+      }).description("落款"),
+    }).description("版头 / 版记 / 落款"),
   });
 }
 
@@ -569,7 +623,7 @@ async function runCli(command, args = {}, options = {}) {
   if (config && CONFIG_OVERRIDE_COMMANDS.has(command)) {
     configOverrides = {};
     for (const [k, v] of Object.entries(config)) {
-      if (!k.startsWith("_") && k !== "default_doc_type") configOverrides[k] = v;
+      if (!k.startsWith("_") && !NON_RULE_CONFIG_KEYS.has(k)) configOverrides[k] = v;
     }
     if (Object.keys(configOverrides).length === 0) configOverrides = null;
   }
@@ -597,13 +651,21 @@ async function runCli(command, args = {}, options = {}) {
     rest["doc-type"] = config.default_doc_type;
   }
 
+  // 落款单位 / 成文日期：未显式给就用设置页默认值，避免每次生成前追问
+  const layoutCfg = config && typeof config.layout === "object" ? config.layout : null;
+  if (layoutCfg && SIGNATURE_COMMANDS.has(command)) {
+    const sig = layoutCfg.signature || {};
+    if (sig.unit && !rest.signer && !rest["signer"]) rest.signer = sig.unit;
+    if (sig.date && !rest.date && !rest["date"]) rest.date = sig.date;
+  }
+
   const positionalKeys = POSITIONAL_ARGS[command] || [];
   const cliArgs = ["-m", "gongwen", command, ..._to_cli_args(rest, positionalKeys)];
   const py = _detect_python();
   const timeoutMs = Number(process.env.GONGWEN_TIMEOUT_MS) || 300_000;
   const MAX_OUT = 8 * 1024 * 1024;
 
-  return await new Promise((resolvePromise) => {
+  const result = await new Promise((resolvePromise) => {
     let settled = false;
     let timer = null;
     const finish = (value) => {
@@ -684,6 +746,41 @@ async function runCli(command, args = {}, options = {}) {
       }
     });
   });
+
+  return await _maybeAutoInject(command, rest, result, layoutCfg, cwd);
+}
+
+// 生成后自动补版头/版记（设置页「注入行为」总开关）。
+// 只在明确给了 -o/--output 时执行：默认文件名由 CLI 内部按日期拼出，
+// 桥接层不猜测路径（猜错会静默注入到别的文件）。失败只记 warning，不阻断出文。
+async function _maybeAutoInject(command, rest, result, layoutCfg, cwd) {
+  if (!result || !result.success) return result;
+  if (!layoutCfg || layoutCfg.auto_inject !== true) return result;
+  if (!GENERATION_COMMANDS.has(command)) return result;
+
+  const outPath = rest.output || rest.o;
+  if (!outPath) {
+    result.layout_hint = "未自动注入版头/版记：本次未指定 -o；如需自动注入请给出输出路径。";
+    return result;
+  }
+  const headerCfg = layoutCfg.header || {};
+  const footerCfg = layoutCfg.footer || {};
+  const headerOn = headerCfg.enabled !== false && !!headerCfg.org_name;
+  const footerOn = footerCfg.enabled !== false
+    && !!(footerCfg.cc || footerCfg.printer || footerCfg.print_date);
+  if (!headerOn && !footerOn) {
+    result.layout_hint = "未自动注入版头/版记：设置页尚未填写发文机关标志/抄送等信息。";
+    return result;
+  }
+
+  const done = await runCli("layout", { input: outPath }, { cwd });
+  if (done.success) {
+    result.layout = done.data || done.output;
+  } else {
+    result.layout_warning = `版头/版记注入失败（文档已生成，可稍后手动 layout）：${
+      done.error || done.stderr || done.output || "未知错误"}`;
+  }
+  return result;
 }
 
 // Agent 预设安装：把插件包内 presets/ 同步到 ~/.dsh/.agent-presets/gongwen-skill/
@@ -879,13 +976,13 @@ function registerGongwenTool(ctx) {
   ctx.tools.register(defineTool({
     name: "gongwen",
     description:
-      "运行公文全流程处理专家（gongwen-skill）CLI 命令：check（格式检查）、optimize（自动修复）、optimize-content（内容修订对比版）、md2docx（Markdown 转公文）、template（模板生成）、style-learn（样式学习）、list-types（列出公文类型）、doctor（全面诊断）、handoff（会话交接）等。",
+      "运行公文全流程处理专家（gongwen-skill）CLI 命令：check（格式检查）、optimize（自动修复）、optimize-content（内容修订对比版）、md2docx（Markdown 转公文）、template（模板生成）、layout（套用设置页配置注入版头/版记）、header/footer/pagenum（单独注入）、style-learn（样式学习）、list-types（列出公文类型）、doctor（全面诊断）、handoff（会话交接）等。",
     parameters: {
       command: {
         type: "string",
         required: true,
         description:
-          "要执行的 gongwen 命令名，如 check、optimize、optimize-content、md2docx、template、style-learn、list-types、doctor、handoff。",
+          "要执行的 gongwen 命令名，如 check、optimize、optimize-content、md2docx、template、layout、style-learn、list-types、doctor、handoff。",
       },
       input: { type: "string", description: "输入文件路径（多数命令的位置参数）" },
       output: { type: "string", description: "输出文件路径（-o / --output）" },

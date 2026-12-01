@@ -43,8 +43,9 @@ Licensed under the MIT License. See the LICENSE file for details.
 | 📝 草稿转公文 | `md2docx` | Markdown 文本直接转为格式化 `.docx`（支持 Front Matter） |
 | 🚀 一站式生成 | `draft` | Markdown 草稿 → 国标成品 + 自动验证（路径 C 四步合一） |
 | 📄 模型生成 | `generate` | 从 JSON 模型生成 `.docx` |
-| 🔴 版头 | `header` | 注入发文机关标志 + 发文字号 + 签发人 + 红色反线 |
-| 📑 版记 | `footer` | 注入抄送机关 + 印发机关 + 印发日期 + 分隔线 |
+| 🧾 **版式套用** | **`layout`** | 一次注入版头+版记（可选页码），**默认套用设置页配置**——机关标志/文号/签发人/抄送/印发信息只填一次，不再逐篇询问；`--no-header`/`--no-footer` 可临时跳过，`--json` 输出注入摘要 |
+| 🔴 版头 | `header` | 单独注入发文机关标志 + 发文字号 + 签发人 + 红色反线 |
+| 📑 版记 | `footer` | 单独注入抄送机关 + 印发机关 + 印发日期 + 分隔线 |
 | 🔢 页码 | `pagenum` | 注入 Word PAGE 域动态页码（宋体 4 号，默认单右双左适配双面打印） |
 | 🖊️ 首句加粗 | `bold-first` | 正文段落首句自动加粗（公文规范） |
 | 🧰 一键修复 | `fix-common` | 路径 D 一键修复常见格式：段落类型修正 + 编号拆分 + 首句加粗 + 加粗范围修复 |
@@ -584,7 +585,7 @@ dsh --profile web
 | CLI 独立可执行（`python -m gongwen <命令>`） | ✅ |
 | PyPI 上架（`pip install gongwen-skill`） | ✅ |
 | 零外部运行时依赖（仅 python-docx/pydantic/pyyaml） | ✅ |
-| DSH 配置化排版参数（页边距/行距/字体/默认公文类型，39 字段） | ✅ v2.6.0+ |
+| DSH 配置化排版参数（页边距/行距/字体/默认公文类型/版头/版记/落款；配置文件 50 项，设置面板 18 项） | ✅ v2.6.0+ |
 
 ### DSH 插件配置化（v2.6.0+）
 
@@ -592,7 +593,9 @@ DSH 插件支持通过配置文件管理排版参数，Agent 调用时自动注�
 
 **两种配置入口（同一数据，双向同步）**：
 
-1. **DSH Web 设置面板（推荐）**：系统设置 → **文档样式配置**（设置侧边栏平级菜单，与通用设置/模型/插件并列），页面含默认公文类型下拉（27 种）与完整排版参数（页边距/字体/行距等 39 字段）；保存后写入 DSH 官方 settings 文档，并由插件 Host 的 `scope.watch` 自动同步到 `~/.gongwen-skill/dsh-config.json`。样式模板的**学习与管理走 CLI**（`style-learn` / `style-list` / `template`，见「样式学习」章节），不占用设置面板，保持插件薄层
+1. **DSH Web 设置面板（推荐）**：系统设置 → **文档样式配置**（设置侧边栏平级菜单，与通用设置/模型/插件并列），页面分 7 组共 **18 项**——基础设置（默认公文类型，27 种下拉）、页面设置（四边页边距）、**版头**（发文机关标志/发文字号/签发人）、**版记**（抄送机关/印发机关/印发日期）、**落款**（落款单位/成文日期）、**注入行为**（生成后自动注入开关）、输出行为（覆盖与备份）。保存后写入 DSH 官方 settings 文档，并由插件 Host 的 `scope.watch` 自动同步到 `~/.gongwen-skill/dsh-config.json`。正文/标题的字体行距等细粒度参数仍以配置文件为准，样式模板的**学习与管理走 CLI**（`style-learn` / `style-list` / `template`），不占用设置面板，保持插件薄层
+
+   > **版头/版记为什么要放进设置页**：发文机关标志、发文字号、签发人、抄送、印发机关、印发日期，同一单位几乎每篇公文都一样。在这里填一次后，生成类命令只要指定了 `-o`，插件就按「注入行为」开关自动补上，Agent 不会再逐篇追问这些信息（`layout` 命令也会默认套用设置值）。
 2. **CLI / 配置文件**：直接编辑 `~/.gongwen-skill/dsh-config.json`，或通过插件 `config` 命令管理
 
 > **兼容性**：插件首次在带 settings provider 的 DSH 部署中加载时，会把已存在的 `~/.gongwen-skill/dsh-config.json` 一次性迁移进官方 settings 命名空间（仅当设置面板尚无用户覆盖时），之后以设置面板 / settings 文档为权威源，双向同步。
@@ -609,7 +612,7 @@ node -e "import('./dsh/index.js').then(async m => { console.log(await m.call({},
 cp etc/dsh-config-defaults.json ~/.gongwen-skill/dsh-config.json
 ```
 
-**配置项说明**（完整 39 字段，与设置面板一一对应）：
+**配置项说明**（配置文件完整 50 项；设置面板可改其中 18 项，其余按需直接编辑文件）：
 
 | 配置路径 | 说明 | 默认值 |
 |:---------|:-----|:-------|
@@ -634,6 +637,13 @@ cp etc/dsh-config-defaults.json ~/.gongwen-skill/dsh-config.json
 | `heading_3.size` / `heading_3.bold` / `heading_3.line_spacing` / `heading_3.first_line_indent` | 三级标题字号 / 加粗 / 行距 / 首行缩进 | `16pt` / `true` / `33pt` / `2em` |
 | `signature.font` / `signature.font_fallback` | 署名字体 / 回退字体 | `仿宋_GB2312` / `FangSong` |
 | `signature.size` / `signature.align` | 署名字号 / 对齐 | `18pt` / `center` |
+| `layout.auto_inject` | **生成后自动注入版头/版记**（生成类命令指定了 `-o` 才生效） | `false` |
+| `layout.header.enabled` | 启用版头注入 | `true` |
+| `layout.header.org_name` / `doc_number` / `signer` | 发文机关标志 / 发文字号 / 签发人 | 空 |
+| `layout.footer.enabled` | 启用版记注入 | `true` |
+| `layout.footer.cc` / `printer` / `print_date` | 抄送机关 / 印发机关 / 印发日期 | 空 |
+| `layout.signature.unit` / `date` | 落款单位 / 成文日期（生成新文档时的默认值） | 空 |
+| `output.overwrite` / `keep_backup` | 允许覆盖 / 覆盖前保留 .bak | `false` / `true` |
 
 **修改配置**（DSH 插件调用）：
 

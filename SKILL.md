@@ -1,6 +1,6 @@
 ---
 name: gongwen-skill
-description: 公文全流程处理专家。支持 .docx 公文按 GB/T 9704 国家标准做内容生成（template 模板生成、md2docx Markdown 转公文、draft 草稿成文、generate 模型生成）与内容优化（check 格式检查、optimize 自动修复、optimize-content 行内内容修订，红色标注+删除线+修改说明、style-learn 样式学习），以及版头/版记/页码注入。覆盖通知/请示/报告/函/会议纪要等 25 类公文。完全自包含，克隆即用，无需数据库或后端服务。
+description: 公文全流程处理专家。支持 .docx 公文按 GB/T 9704 国家标准做内容生成（template 模板生成、md2docx Markdown 转公文、draft 草稿成文、generate 模型生成）与内容优化（check 格式检查、optimize 自动修复、optimize-content 行内内容修订，红色标注+删除线+修改说明、style-learn 样式学习），以及版头/版记/页码注入（layout 一次套用设置页配置，不必逐次询问单位信息）。覆盖通知/请示/报告/函/会议纪要等 27 类文种。完全自包含，克隆即用，无需数据库或后端服务。
 whenToUse: 当用户需要处理中文公文（.docx格式）时，包括内容生成（模板生成、Markdown转公文、草稿成文）、格式检查、自动修复、内容润色、样式学习（从标准文档学习排版样式生成自定义模板）、版头版记注入等场景。适用于通知/请示/报告/函/会议纪要/新闻稿/讲话稿等25种公文类型。
 user-invocable: true
 metadata:
@@ -814,6 +814,9 @@ python -m gongwen check 成品.docx -t <类型> --json    # 第3步：验证
 # 注入版头版记页码
 python -m gongwen optimize 文件.docx -o 成品.docx --layout 版式.json
 
+# 一次套用设置页里的版头/版记（单位信息配过一次就不再询问）
+python -m gongwen layout 文件.docx -o 成品.docx
+
 # 单独补版式要素
 python -m gongwen header 文件.docx --org-name 单位全称 --doc-number "发文编号"
 python -m gongwen footer 文件.docx --cc 抄送单位 --printer 印发单位 --print-date 印发日期
@@ -918,9 +921,27 @@ python -m gongwen fix-common 文件.docx -o 成品.docx
 
 | 命令 | 用途 | 最小用法 |
 |------|------|---------|
-| `header` | 注入版头：机关标志+发文字号+签发人+红色反线 | `python -m gongwen header 公文.docx --org-name "XX单位"` |
-| `footer` | 注入版记：抄送+印发机关+印发日期+分隔线 | `python -m gongwen footer 公文.docx --cc "各单位"` |
+| `layout` | **一次注入版头+版记（可选页码），默认套用设置页配置** | `python -m gongwen layout 公文.docx` |
+| `header` | 单独注入版头：机关标志+发文字号+签发人+红色反线 | `python -m gongwen header 公文.docx --org-name "XX单位"` |
+| `footer` | 单独注入版记：抄送+印发机关+印发日期+分隔线 | `python -m gongwen footer 公文.docx --cc "各单位"` |
 | `pagenum` | 注入 Word PAGE 域动态页码 | `python -m gongwen pagenum 公文.docx --alignment right` |
+
+**`layout` 是首选**：它从 `~/.gongwen-skill/dsh-config.json` 的 `layout` 段读版头/版记，
+单位信息配过一次后不必再传参数、也不必询问用户。
+
+```bash
+# 套用设置页配置（推荐；配置为空时只警告，不报错）
+python -m gongwen layout 公文.docx -o 成品.docx
+
+# 一次性覆盖设置值；--no-header/--no-footer 临时跳过；--page-number 同时补页码
+python -m gongwen layout 公文.docx -o 成品.docx --org-name "YY单位" --no-footer
+python -m gongwen layout 公文.docx -o 成品.docx --page-number --page-align center --json
+
+# 完全不用设置文件（纯命令行）
+python -m gongwen layout 公文.docx --no-settings --org-name "XX单位" --cc "各处室"
+```
+
+注入结果会打印 `已注入：版头、版记 → 路径`；失败项进 stderr 且退出码仍为 0（版式不阻断出文）。
 
 ### 🧰 特殊工具
 

@@ -806,6 +806,10 @@ def _check_paragraph_type_field(
                 ))
         elif sub_field == "font":
             for run in para.runs:
+                # 空白 run（版记"印发机关⇥印发日期"之间的制表符等）不承载字体，
+                # 此前被判 font_name is None → 工具自己注入的版记过不了自己的 C028
+                if not (run.text or "").strip():
+                    continue
                 if run.format.font_name is None or run.format.font_name != expected:
                     issues.append(CheckIssue(
                         rule_id=rule_id, check_type="format", severity=severity,
