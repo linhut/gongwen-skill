@@ -10,7 +10,7 @@ document_type: letter
 # 取值依据 GB/T 9704-2012 函的版式，并吸收带文号函件定稿的做法：
 #   - 机关名字号按机关名长度自适应（char_scale 不填则自动横向压缩保持一行）
 #   - 机关名行距 80pt、发文字号行距 20pt（定稿实测；常规文种不填则取正文行距）
-# 单位专用版式建议复制为 JSON 文件后按需修改，参见 docs/layout_presets/ 目录。
+# 单位专用版式建议复制 etc/redheader_sample.json 后按需修改。
 layout_preset:
   header:
     size: 30

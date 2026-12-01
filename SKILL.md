@@ -2693,7 +2693,7 @@ python -m gongwen check 成品.docx -t <类型> --json
 > - **文种识别**：文件名含「讲话稿 / 发言稿 / 发言 / 讲话 / 致辞 / 演讲稿」→ `speech`，含「主持词 / 主持稿」→ `host_speech`；
 >   Markdown 初稿在 Front Matter 写 `doc_type: speech` 即按朗读件排版（标题 24pt/35pt，正文与各级标题、称呼 18pt，署名日期楷体居中）。
 > - 单位版式：`optimize 文件.docx -t <你的模板名>`（把带文号定稿的学习结果存进 `~/.gongwen-skill/user_rules/` 后即可按模板名调用）；
->   红头版式参数见 `docs/layout_presets/redheader_sample.json`（`--layout`），复制后按本单位红头实样替换机关名与文号即可；
+>   红头版式参数见 `etc/redheader_sample.json`（安装目录或仓库根下；`--layout` 传入），复制后按本单位红头实样替换机关名与文号即可；
 >   `inject_header` 对超长机关名自动横向压缩保持一行。
 
 ---

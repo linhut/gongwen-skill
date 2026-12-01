@@ -4,12 +4,23 @@
   Licensed under the MIT License. See the LICENSE file for details.
 -->
 
+## v2.22.2 (2026-12-01)
+
+> 主题：**修掉一个只在安装后才暴露的死链**——版式预设示例原先放在 `docs/`，而 `docs/` 既不在 npm 的 `files` 白名单、也不在 wheel 里，按文档给出的路径去拿文件的用户一定扑空。
+
+### Fixed
+- **版式预设示例迁到 `etc/redheader_sample.json`**：`etc/` 同时被 `package.json` 的 `files` 与 pyproject 的 `etc = ["*.json"]` 覆盖，**pip 装、npm 装、git clone 三种形态都能拿到同一份文件**。`SKILL.md` 的「单位版式」说明与 `rules/official/letter.yaml` 的注释同步改指 `etc/`；`CHANGELOG` 里 v2.18.0 的对应条目也改为当前路径，避免历史描述继续指向死链。
+- **回归测试跟随迁移**：示例预设的脱敏断言改为校验 `etc/` 下的文件，顺带把「真实机关代字/届次活动名不得出现」固化为防回归项——防止以后有人再往示例里填真实信息。
+
+### Changed
+- 无 API、无 CLI 参数、无规则数值变更；升级后行为与 v2.22.1 完全一致。
+
 ## v2.22.1 (2026-12-01)
 
 > 主题：**公开仓库脱敏**——把研究阶段带进仓库的真实机关名、文号、本地路径与内部编号统统换成占位示例；顺带修掉版记日期重复追加"印发"的缺陷。
 
 ### Security
-- **版式预设改为脱敏示例**：原单位专用预设更名为 `docs/layout_presets/redheader_sample.json`，机关名、发文字号、抄送范围、印发机关、印发日期全部换成 `XX省人民政府办公厅` / `X政办发〔2026〕1号` 一类占位；版式参数（字号、字间距、行距、字符缩放）作为可复用的实测统计值保留。文件内附用法说明：复制后只改机关名与文号即可。
+- **版式预设改为脱敏示例**：原单位专用预设更名为 `etc/redheader_sample.json`（放在 `etc/` 而非 `docs/`，这样 pip 包与 npm 包用户都能拿到——`docs/` 不在分发包内，原先的引用对已安装用户是死链），机关名、发文字号、抄送范围、印发机关、印发日期全部换成 `XX省人民政府办公厅` / `X政办发〔2026〕1号` 一类占位；版式参数（字号、字间距、行距、字符缩放）作为可复用的实测统计值保留。文件内附用法说明：复制后只改机关名与文号即可。
 - **规则库来源注释泛化**：`rules/official/` 下 `_common.yaml` / `_longdoc.yaml` / `guideline.yaml` / `implementation_plan.yaml` / `technical_proposal.yaml` / `letter.yaml` / `news.yaml` 中的真实文号、真实机关全称、`F:\…` 本地绝对路径、真实会议名称与人物姓名，统一改为「带文号定稿实测」「某单位…系列数十份」这类不含可识别信息的表述；规则数值与检查逻辑一律不变。
 - **代码注释同步泛化**：`engine/` 与 `gongwen/` 下十余处注释里的真实文号、单位代字、内部文档编号一并替换为通用占位。
 - **骨架模板元数据**：`assets/templates/` 三个 .docx 内的文档编号同步改为 `DEMO-ITS-S-001`（其余样式与正文骨架不变，zip 结构校验通过）。
@@ -216,7 +227,7 @@
   溯源信息与 `layout_preset`（可直接作 `--layout` 版式参数）。修复 `<w:b w:val="0"/>` 被误学为加粗。
 - **版头注入参数化（`inject_header`）**：`size` / `color` / `char_scale` / `letter_spacing_pt` / `line_spacing_pt` /
   `doc_number_line_spacing_pt` / `blank_lines` / `font` / `border_color`；超长机关名未指定 `char_scale` 时按版心自动横向压缩保持一行。
-  新增 `docs/layout_presets/redheader_sample.json` 版式预设；`rules/official/letter.yaml` 增加 `layout_preset` 说明段。
+  新增版式预设文件（现位于 `etc/redheader_sample.json`）；`rules/official/letter.yaml` 增加 `layout_preset` 说明段。
 - **朗读件大字号贯通（用户要求：领导发言稿字体大一点，其他文种按常规）**：
   - 文件名类型识别新增「发言稿 / 发言 / 讲话 / 致辞 / 演讲稿 → speech」「主持稿 → host_speech」（此前"XX在XX会议上的发言"会落到默认 notice 的 16pt）；
   - `host_speech.yaml` 补一级/二级议程标题 18pt（避免继承 16pt 与正文不一）；speech / host_speech 称呼段 18pt；
