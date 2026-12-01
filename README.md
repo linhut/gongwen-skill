@@ -11,6 +11,11 @@ Licensed under the MIT License. See the LICENSE file for details.
 </p>
 
 > 中文公文**生成与优化一体化**专家——基于 **GB/T 9704《党政机关公文格式》** 国家标准，既可**生成公文**（模板生成、Markdown 转公文、草稿一键成文），也可**优化公文**（格式检查与修复、内容润色 Word 原生修订+批注/差异对比版、样式学习、事实核验、风格增强），并支持版头/版记/页码注入等完整版式能力。原生支持 **DeepSeek Harness (DSH)** 技能系统，打包为可被 AI Agent 直接调用的 Skill，完全自包含，克隆即用。
+>
+> **支持 27 种文种**：
+> - **15 种法定公文**：决议、决定、命令（令）、公报、公告、通告、意见、通知、通报、报告、请示、批复、议案、函、纪要
+> - **9 种常用事务文书**：会议纪要、指示、制度、总结、讲话稿、主持词、新闻稿/简报、工作方案、座签
+> - **3 种非公文长文档**：技术方案、实施方案、导则（按 A4 / 宋体长文档规范处理，不套用 GB/T 9704）
 
 [![CI](https://img.shields.io/badge/CI-Passing-brightgreen)](https://github.com/linhut/gongwen-skill/actions)
 [![PyPI](https://img.shields.io/pypi/v/gongwen-skill)](https://pypi.org/project/gongwen-skill/)
