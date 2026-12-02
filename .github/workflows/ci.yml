@@ -92,7 +92,9 @@ jobs:
       - name: Install pyright (版本固定保证基线可复现)
         run: pip install 'pyright==1.1.414'
       - name: Run pyright
-        run: python -m pyright --outputjson > pyright-report.json
+        # pyright 发现任何错误都会以退出码 1 结束——这是正常现象（存量 88 个由基线兜着），
+        # 不能让它中断后续基线对比；若 pyright 崩溃未产出合法 JSON，下一步解析会失败兜底
+        run: python -m pyright --outputjson > pyright-report.json || true
       - name: Baseline check (只拦新增错误)
         run: python scripts/pyright_baseline_check.py pyright-report.json
 
