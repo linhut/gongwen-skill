@@ -4,6 +4,31 @@
   Licensed under the MIT License. See the LICENSE file for details.
 -->
 
+## v2.25.0 (2026-12-02)
+
+### Added（审计 P2 后半 + SKILL.md 渐进加载改造）
+- **pyright 类型检查基线**：pyrightconfig.json（basic 模式）+ `pyright-baseline.json`
+  （按文件错误数）+ `scripts/pyright_baseline_check.py`；CI 新增 Type Check job
+  （pyright 固定 1.1.414）并纳入 publish 门禁——**只拦新增错误，不追究存量**；
+  整改存量后本地 `--update` 收紧基线（数字只许变小）。
+- **SKILL.md 渐进加载**：主文件 3180 行 → **954 行**（粗估 token 5.2 万 → 1.6 万），
+  5 大块拆到 `references/` 按需读取：质量评审框架 / 路径 B 手册 / 路径 C 手册 /
+  非公文类长文档 / 附录。主文件各拆分点带「执行前必须先读取」指针桩。
+- `repair` 新增 references 同步（单文件/子目录两种 DSH 形态）；
+  `doctor` 新增 references 同步检查项（自检 27 → 28 项）；
+  `make_plugin_dist.mjs` 校验项 + npm 白名单补 `references/`。
+
+### Refactored（P2-B：巨型函数拆分，纯代码移动，301 例测试为行为锁）
+- `cmd_md2docx` 504 行 → **129 行**编排器 + 12 个阶段子函数
+  （读入 / FrontMatter / 排版参数 / 主送机关 / 正文段 / 标题兜底 / 领句加粗 /
+  落款插入点 / 内联落款 / 尾块组装 / 插入 / 页码）；
+- `_assign_paragraph_roles` 308 行 → **34 行**编排器 + 9 个阶段子函数 + 2 个判定谓词；
+- 副产品：pyright 错误 107 → **88**（拆出的函数参数显式化，类型可推断），基线同步收紧。
+
+### Fixed
+- 拆分中行为锁抓出 1 处回归（`margins` 赋值顺序），已在合并前修复；
+  剩余 >150 行函数 6 个（content_cmds / app.main / optimizer 等）留待下一版本按同法消化。
+
 ## v2.24.0 (2026-12-02)
 
 ### Added（审计 P1 整改）
