@@ -64,10 +64,12 @@ jobs:
           pip install -r requirements.txt
           pip install 'fonttools>=4.40'
       - name: pip-audit (Python 依赖漏洞扫描)
+        # 注意：pip-audit 的 -o 输出文件在"无漏洞"时不落盘，后续 cat 会误判失败——
+        # 改用管道 tee（pipefail 保证发现漏洞时整个步骤仍以非零退出）。
         run: |
+          set -o pipefail
           pip install -q pip-audit
-          pip-audit --progress-spinner off -f markdown -o pip-audit-report.md
-          cat pip-audit-report.md
+          pip-audit --progress-spinner off -f markdown | tee pip-audit-report.md
       - name: npm audit (JS 侧哨兵，当前零运行时依赖)
         run: |
           npm install --package-lock-only --ignore-scripts --no-audit
