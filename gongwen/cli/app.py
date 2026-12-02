@@ -506,6 +506,9 @@ def main():
     _warn_shadowed_checkout()
 
     try:
+        # 诊断收集器按命令清场（审计 P1-C：静默失败 → --json warnings 字段）
+        from engine.diagnostics import reset as _diag_reset
+        _diag_reset()
         # P3-22 修复：捕获子命令返回值（如 check-update 的退出码），非零则用于进程退出码
         ret = args.func(args)
         if isinstance(ret, int) and ret != 0:

@@ -663,18 +663,22 @@ def embed_for_output(
     """
     if not enabled:
         return None
+    from engine.diagnostics import add as _warn
     if not embed_enabled_by_env():
         if not quiet:
             print("  ⏭  字体嵌入已被 GONGWEN_EMBED_FONTS=off 关闭（应急开关）")
+        _warn("font_embed_disabled", "字体嵌入已被 GONGWEN_EMBED_FONTS=off 关闭")
         return None
     if not os.path.exists(docx_path):
         return None
     try:
         import fontTools  # noqa: F401
-    except Exception:  # noqa: BLE001
+    except ImportError:  # 明确的可选依赖缺失（审计 P1-B 收窄）
         if not quiet:
             print("  ⚠️ 未安装 fonttools，跳过字体嵌入"
                   "（pip install 'gongwen-skill[embed]'）")
+        _warn("font_embed_no_dependency", "未安装 fonttools，跳过字体嵌入",
+              hint="pip install 'gongwen-skill[embed]'")
         return None
     try:
         mapping = resolve_font_map()
@@ -682,11 +686,15 @@ def embed_for_output(
             if not quiet:
                 print("  ⚠️ 未找到可用字体文件，跳过字体嵌入"
                       "（运行 python -m gongwen font import --from <目录>）")
+            _warn("font_embed_no_fonts", "未找到可用字体文件，跳过字体嵌入",
+                  hint="python -m gongwen font import --from <目录>")
             return None
         res = embed_fonts_in_docx(docx_path, mapping, "")
-    except Exception as e:  # noqa: BLE001 - 嵌入失败不毁掉成品
+    except Exception as e:  # noqa: BLE001 - 嵌入失败不毁掉成品（保底，已记入 diagnostics）
         if not quiet:
             print("  ⚠️ 字体嵌入失败（%s），已保留未嵌入版本" % str(e)[:120])
+        _warn("font_embed_failed", "字体嵌入失败，已保留未嵌入版本",
+              error=str(e)[:120])
         return None
     if not quiet:
         emb = res.get("embedded") or {}
@@ -696,4 +704,7 @@ def embed_for_output(
                 "%s(%.0fKB)" % (k, v / 1024) for k, v in emb.items()))
         if skp:
             print("  ⏭  未嵌入: " + "；".join("%s（%s）" % (k, v) for k, v in skp.items()))
+    # skipped 无论 quiet 与否都进 diagnostics——--json 消费方必须能看到部分降级
+    for _fname, _why in (res.get("skipped") or {}).items():
+        _warn("font_embed_skipped", "字体未嵌入：%s" % _fname, reason=str(_why)[:80])
     return res

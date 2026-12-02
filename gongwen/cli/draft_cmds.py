@@ -50,7 +50,7 @@ def _resolve_fm_doc_type(input_src: str, explicit: str | None) -> str:
         return ""
     try:
         lines = p.read_text(encoding="utf-8-sig").split("\n")
-    except Exception:
+    except (OSError, UnicodeDecodeError):  # 审计 P1-B 收窄：读文件/解码失败即无 front matter
         return ""
     if lines and lines[0].strip() == "---":
         for line in lines[1:]:
@@ -138,8 +138,12 @@ def cmd_draft(args: argparse.Namespace) -> int:
             try:
                 import json as _json
                 _opt_json = _json.loads(_opt_out)
-            except Exception as e:
+            except ValueError as e:
+                # 审计 P1-B 收窄：json.loads 只抛 ValueError 家族（JSONDecodeError）
                 _logger.warning("draft: 解析 optimize --json 输出失败（子结果降级为空）: %s", e)
+                from engine.diagnostics import add as _diag_add
+                _diag_add("draft_optimize_parse_failed",
+                          "optimize 子结果 JSON 解析失败，已降级为空", error=str(e)[:100])
         else:
             _opt_out = ""
             _opt_json = None
@@ -158,6 +162,11 @@ def cmd_draft(args: argparse.Namespace) -> int:
                 "verified": bool(verify and rc2 == 0),
                 "optimize": _opt_json,
             }
+            # 审计 P1-C：聚合子命令（optimize）的 diagnostics——draft 入口已在 app.main 清场，
+            # 此处快照包含 optimize 阶段产生的事件（含嵌入 optimize payload 里的重复信息，
+            # 上层按 code 去重即可）
+            from engine.diagnostics import json_or_none as _diag_json
+            result["warnings"] = _diag_json()
             print(json.dumps(result, ensure_ascii=False, indent=2))
         else:
             print(f"✅ draft 完成: {out}")

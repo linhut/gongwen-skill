@@ -49,6 +49,37 @@ jobs:
       - name: Check Python style
         run: pycodestyle --max-line-length=120 --exclude=__pycache__,.git,dist,build .
 
+  audit:
+    name: Dependency Audit
+    runs-on: ubuntu-latest
+    # 审计 P1：依赖漏洞哨兵。
+    # 策略：不进 publish 的 needs——已知暂时无法升级的传递依赖漏洞不应卡住发布，
+    # 但本 job 失败即 CI 全红，必须处置（升级依赖 / pip-audit --ignore-vuln 并写明理由）。
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.13' }
+      - name: Install runtime dependencies
+        run: |
+          pip install -r requirements.txt
+          pip install 'fonttools>=4.40'
+      - name: pip-audit (Python 依赖漏洞扫描)
+        run: |
+          pip install -q pip-audit
+          pip-audit --progress-spinner off -f markdown -o pip-audit-report.md
+          cat pip-audit-report.md
+      - name: npm audit (JS 侧哨兵，当前零运行时依赖)
+        run: |
+          npm install --package-lock-only --ignore-scripts --no-audit
+          npm audit --omit=dev
+      - name: Upload audit report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pip-audit-report
+          path: pip-audit-report.md
+          if-no-files-found: ignore
+
   doctor:
     name: Self-Diagnosis
     needs: [lint]

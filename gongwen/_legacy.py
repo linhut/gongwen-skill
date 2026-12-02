@@ -16,7 +16,7 @@ from gongwen.cli.helpers import (
     parse_config_overrides as _parse_config_overrides,
     load_rules_with_overrides as _load_rules_with_overrides,
 )
-__version__ = "2.23.1"
+__version__ = "2.24.0"
 # 版本号应与 gongwen/__init__.py 保持一致，每次发版同步更新
 """
 中文公文全流程处理专家 —— 基于 GB/T 9704《党政机关公文格式》国家标准。
@@ -240,8 +240,12 @@ def _warn_unknown_doc_type(doc_type):
     from engine.core.rules.loader import list_available_types
     known = list_available_types()
     if doc_type not in known:
+        # 警告必须走 stderr：stdout 是 --json 数据通道，混入文本会破坏解析契约
         print(f"  ⚠️ 警告: 未知公文类型「{doc_type}」，已回退使用通用规则"
-              f"（python -m gongwen list-types 查看 {len(known)} 类）")
+              f"（python -m gongwen list-types 查看 {len(known)} 类）", file=sys.stderr)
+        from engine.diagnostics import add as _diag_add
+        _diag_add("doc_type_fallback", "未知公文类型，已回退通用规则",
+                  doc_type=doc_type[:40])
         return doc_type
     return None
 
@@ -288,8 +292,11 @@ def cmd_optimize(args):
         try:
             lc = json.loads(Path(args.layout).read_text(encoding="utf-8"))
             layout_parts = [k for k in ("header", "footer", "page_number") if k in lc]
-        except Exception as e:
+        except (OSError, ValueError) as e:  # 读文件失败 / JSON 非法（审计 P1-B 收窄）
             print(f"  ⚠️ 版式配置读取失败（{e}），跳过版式注入", file=sys.stderr)
+            from engine.diagnostics import add as _diag_add
+            _diag_add("layout_config_read_failed", "版式配置读取失败，跳过版式注入",
+                      file=str(args.layout), error=str(e)[:100])
 
     result = {
         "command": "optimize",
@@ -369,8 +376,10 @@ def cmd_optimize(args):
         from engine.core.document.modifier import _insert_blank_lines
         from engine.core.rules.manager import load_rules_merged as _lrm
         n_blank = _insert_blank_lines(fixed, _lrm(doc_type))
-    except Exception:
+    except Exception as e:  # noqa: BLE001 - 装饰性增强失败不阻断出文（已记入 diagnostics）
         n_blank = 0
+        from engine.diagnostics import add as _diag_add
+        _diag_add("blank_lines_failed", "补空行步骤失败，已跳过", error=str(e)[:100])
     generate_docx(fixed, str(out), no_ai_declaration=getattr(args, "remove_ai_declaration", False))
 
     result["fixed"] = len(issues)
@@ -437,6 +446,9 @@ def cmd_optimize(args):
             if not is_json:
                 print(f"  ⚠️ 验证失败（{e}）", file=sys.stderr)
 
+    # 审计 P1-C：静默降级事件随 JSON 输出，Agent 调用方才能感知
+    from engine.diagnostics import json_or_none as _diag_json
+    result["warnings"] = _diag_json()
     if is_json:
         print(json.dumps(result, ensure_ascii=False, indent=2))
 
@@ -487,6 +499,7 @@ def cmd_md2docx(args):
 
     # 解析参数
     doc_type = args.doc_type or "notice"
+    _warn_unknown_doc_type(doc_type)  # 审计 P1-C：未知文种回退不再只走 stderr/静默
 
     # 加载规则（含 DSH 配置覆盖）
     rules = _load_rules_with_overrides(doc_type, getattr(args, "config_overrides", ""))
@@ -931,8 +944,11 @@ def cmd_md2docx(args):
                 break
         from engine.inject import inject_page_number
         inject_page_number(str(out), {"enabled": True, **_pn})
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 页码是增强项，失败不阻断出文（已记入 diagnostics）
         print(f"  ⚠️ 页码注入失败（{e}），跳过", file=sys.stderr)
+        from engine.diagnostics import add as _diag_add
+        _diag_add("page_number_inject_failed", "页码注入失败，已跳过",
+                  error=str(e)[:120])
 
     # 可选：字体子集嵌入（收文方没装仿宋/楷体也能原样显示）
     _font_embed = None
@@ -943,6 +959,10 @@ def cmd_md2docx(args):
 
     if getattr(args, "json", False):
         # --json：结构化摘要（Agent 可直接解析）
+        # 审计 P1-C：静默降级事件随主 payload 输出（无事件时为 null）。
+        # 必须合并进同一 JSON 文档——draft 会 json.loads 整个 stdout，
+        # 输出两段 JSON 会直接破坏该契约。
+        from engine.diagnostics import json_or_none as _diag_json
         print(json.dumps({
             "command": "md2docx",
             "output": str(out),
@@ -951,6 +971,7 @@ def cmd_md2docx(args):
             "markdown_changes": changes,
             "source": source_desc if source_desc != "stdin" else "stdin",
             "fonts_embedded": sorted((_font_embed or {}).get("embedded", {})) or None,
+            "warnings": _diag_json(),
         }, ensure_ascii=False))
     else:
         print(f"公文已生成: {out}")

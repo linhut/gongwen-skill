@@ -305,6 +305,15 @@ python -m gongwen wizard --answers 答案.json --dry-run  # 只打印将执行�
   - 不写 `apply` 时 A/B/D **仅预览不执行**（安全默认）；`apply: true` 跳过确认直接执行
   - 非交互执行机制：`subprocess` 调用 `sys.executable -m gongwen <子命令>`，输出流式透传，Agent 可直接解析子命令原始输出
 - **`--dry-run`**：只打印将执行的命令；A/B 会同时打印「预览」与「执行」两条命令，便于 Agent 预演与调试
+- **`--json` 契约（v2.24）**：md2docx / optimize / draft 的 `--json` 输出统一为**单一 JSON 文档**
+  （stdout 不允许混入任何非 JSON 文本，警告一律走 stderr），并新增 `warnings` 字段
+  （无降级时为 `null`）：每项含稳定 `code`、人话 `message`、可选 `detail`。
+  Agent 调用方**必须检查该字段**——"降级但退出码为 0"的静默失败（如字体嵌入被应急开关关闭、
+  未知文种回退通用规则）会在这里留痕，`code` 可用于程序化分支。已知 code：
+  `doc_type_fallback` / `page_number_inject_failed` / `layout_config_read_failed` /
+  `blank_lines_failed` / `font_embed_disabled` / `font_embed_no_dependency` /
+  `font_embed_no_fonts` / `font_embed_failed` / `font_embed_skipped` /
+  `draft_optimize_parse_failed`
 
 ---
 

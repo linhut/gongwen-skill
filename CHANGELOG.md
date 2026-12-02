@@ -4,6 +4,37 @@
   Licensed under the MIT License. See the LICENSE file for details.
 -->
 
+## v2.24.0 (2026-12-02)
+
+### Added（审计 P1 整改）
+- **CI 依赖漏洞审计 job**：pip-audit 扫描 Python 依赖（含可选 fonttools）+ npm audit 哨兵，
+  报告上传 artifact；策略上不阻塞 publish（已知暂无法升级的传递依赖漏洞不卡发布），
+  但失败即 CI 全红，必须处置。
+- **诊断收集器 `engine/diagnostics.py`**：静默降级统一留痕（code 稳定可分支 / message 人话 /
+  detail 附加上下文），`main()` 入口按命令清场，线程安全。
+- **`--json` 输出统一带 `warnings` 字段**（无事件为 `null`）：md2docx / optimize / draft 三条
+  主路径覆盖，Agent/脚本调用方终于能感知"降级但成功"的静默分支——footer2 致命 bug
+  长期潜伏的根因（静默失败不可观察）从此有解。
+- 已埋点的静默分支：未知文种回退（`doc_type_fallback`）、页码注入失败（`page_number_inject_failed`）、
+  版式配置读取失败（`layout_config_read_failed`）、补空行失败（`blank_lines_failed`）、
+  字体嵌入关闭/依赖缺失/无字体/失败/部分跳过（`font_embed_*` 五种）、
+  draft 子结果解析失败（`draft_optimize_parse_failed`）。
+
+### Fixed
+- `_warn_unknown_doc_type` 警告从 stdout 改走 stderr——此前会污染 `--json` 数据流，
+  check/optimize 在未知文种下输出非 JSON 前缀直接破坏解析契约（存量 bug，本轮实测抓出）。
+- `cmd_md2docx` 补调 `_warn_unknown_doc_type`（此前未知文种完全静默回退）。
+
+### Changed（审计 P1-B：核心写路径异常收窄第一批）
+- `cmd_optimize` 版式配置读取 `except Exception` → `(OSError, ValueError)`；
+- `cmd_md2docx`/`cmd_optimize` 中确需兜底的分支标注 noqa 并说明已记入 diagnostics；
+- `embed_for_output` 的 fontTools 缺失检测收窄为 `ImportError`；
+- `draft` frontmatter 读取收窄为 `(OSError, UnicodeDecodeError)`、JSON 解析收窄为 `ValueError`。
+
+### Docs / Tests
+- 公共测试集 +4 例（诊断生命周期 / 开关留痕 / --json 契约 / 未知文种留痕），CI 同步执行；
+- 全量 301 passed；pycodestyle 0 违规。
+
 ## v2.23.1 (2026-12-02)
 
 > 主题：**全面审计（v2.23.0 基线）后的 P0 整改**——堵住字体供应链口子、恢复 CI 真实测试门禁、清理死代码与构建残留。附带公共最小测试集入库（`tests/public/`，13 例纯逻辑），npm / pip / 插件包体积零增量。
