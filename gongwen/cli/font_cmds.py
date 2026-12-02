@@ -13,7 +13,9 @@ Extracted from _legacy.py (tier-2 split).
 """
 from __future__ import annotations
 import logging
+import os
 import shutil
+import sys
 from pathlib import Path
 
 _logger = logging.getLogger(__name__)
@@ -120,14 +122,14 @@ def _ensure_font_file(ttf_file: str, fonts_dir: Path) -> Path | None:
 
 def _get_windows_fonts_dir() -> Path:
     """Windows 用户字体目录。"""
-    import os
     return Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Microsoft" / "Windows" / "Fonts"
 
 
 def _is_font_installed(font_name: str) -> bool:
     """检查字体是否已安装（Windows 注册表检查，其他平台检查字体目录）。"""
-    import platform
-    if platform.system() == "Windows":
+    # sys.platform 而非 platform.system()：pyright 能对前者做静态 narrowing，
+    # 非 Windows 平台下整个 winreg 分支不可达（Linux typeshed 的 winreg stub 为空）
+    if sys.platform == "win32":
         try:
             import winreg
             for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
@@ -185,6 +187,8 @@ def _register_user_font(font_name: str, font_file: Path) -> bool:
     根本看不到该字体，公文照旧回退宋体（版式全散）。写全路径才生效。
     ``GONGWEN_FONT_REG_LEGACY=1`` 可退回旧写法（应急）。
     """
+    if sys.platform != "win32":
+        return False
     import winreg
     value = font_file.name if _font_reg_legacy() else str(font_file)
     try:
@@ -208,8 +212,7 @@ def _ensure_user_registration(font_name: str, ttf_file: str) -> bool:
     注册表也有条目，但 Word 的 FontNames 里看不到 → 公文回退宋体。
     这里只在**用户字体目录里确实有该文件**时才改写，避免指到不存在的路径。
     """
-    import platform
-    if platform.system() != "Windows" or _font_reg_legacy():
+    if sys.platform != "win32" or _font_reg_legacy():
         return False
     dest = _get_windows_fonts_dir() / ttf_file
     if not dest.exists():

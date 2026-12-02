@@ -20,7 +20,6 @@
  "gongwen/_legacy.py": 3,
  "gongwen/cli/content_cmds.py": 1,
  "gongwen/cli/doctor_cmds.py": 9,
- "gongwen/cli/font_cmds.py": 1,
  "gongwen/cli/netcheck.py": 3,
  "gongwen/cli/policy_cmds.py": 2,
  "gongwen/cli/update_cmds.py": 1,
