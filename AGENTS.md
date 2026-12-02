@@ -33,7 +33,7 @@ AIGC:
 git clone https://github.com/linhut/gongwen-skill.git
 cd gongwen-skill
 pip install -r requirements.txt        # 需要 Python 3.10+
-python -m gongwen list-types           # 验证安装（应列出 25 种公文类型）
+python -m gongwen list-types           # 验证安装（应列出 27 种公文类型）
 ```
 
 也可直接安装 PyPI 包：`pip install gongwen-skill`。
@@ -56,7 +56,7 @@ python -m gongwen list-types           # 验证安装（应列出 25 种公文�
 
 | 命令 | 说明 |
 |:-----|:-----|
-| `list-types` | 列出 25 种支持的公文类型 |
+| `list-types` | 列出 27 种支持的公文类型 |
 | `template` | 按类型生成 GB/T 9704 标准空白模板 |
 | `parse` | `.docx` → 结构化 DocumentModel（JSON） |
 | `check` | 按国标检查格式，分级 P0/P1/P2（只读） |

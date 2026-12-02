@@ -4,6 +4,14 @@
   Licensed under the MIT License. See the LICENSE file for details.
 -->
 
+## Unreleased
+
+### Fixed
+- **文种数口径统一为 27**：SKILL.md frontmatter `whenToUse`（25种→27种）、
+  `metadata.doc_types`（25→27），AGENTS.md 两处「25 种」——与附录一
+  「27 种文种」表及 `list-types` 实际输出对齐；仓库收录描述中的
+  "24 official document types" 亦源于该旧口径。
+
 ## v2.26.0 (2026-12-02)
 
 ### Added（审计 P3：O9 外呼超时统一封装，M-6 闭环）
