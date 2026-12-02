@@ -247,7 +247,7 @@ pip uninstall gongwen-skill      # 或卸掉副本，只留源码
 
 **安装方式**：
 - **git clone 用户**：字体文件在 `assets/fonts/` 中，直接安装
-- **pip / npm 用户**：字体不打包进 pip/npm 包（11 MB），`font install` 会自动从 [GitHub 仓库](https://github.com/linhut/document-ai-assistant/tree/master/TTF) 下载到 `~/.gongwen-skill/fonts/` 缓存后安装
+- **pip / npm 用户**：字体不打包进 pip/npm 包（11 MB），`font install` 会自动从本项目 [Release 附件](https://github.com/linhut/gongwen-skill/releases)（`gongwen-fonts.zip`，主源 latest / 备源固定 tag）下载到 `~/.gongwen-skill/fonts/` 缓存并经 SHA256 供应链校验后安装
 - **内网 / 无外网用户**：把字体文件拷到任意目录，`font import --from <目录>` 导入缓存，之后 `install` 与 `--embed-fonts` 都能取到；也可直接从 [Releases](https://github.com/linhut/gongwen-skill/releases) 下载 `gongwen-fonts.zip` 解压后导入
 
 ```bash

@@ -523,7 +523,8 @@ BUILTIN_FONT_FILES = {
 # 内置标准字体的 SHA256 已知值（audit H-2 / SEC 供应链校验）。
 # 用途：font download / font import 拿到同名字体时与本地 assets/fonts 的字节比对，
 # 不匹配即拒绝落盘，防上游仓库被替换或传输损坏。哈希来自 v2.23.1 发布时
-# assets/fonts 实测值，且已与下载源（document-ai-assistant 仓库 TTF/）逐字节核对一致。
+# assets/fonts 实测值，且已与下载源逐字节核对一致（下载源自 v2.27 起收敛到
+# 本项目 GitHub Release 附件 gongwen-fonts.zip，包内三字体与下表哈希一致）。
 # 更新方法：替换 assets/fonts 里的字体后重跑 `python - <<PY` sha256sum 三行更新此表。
 BUILTIN_FONT_SHA256 = {
     "仿宋_GB2312.ttf": "fef7cf991b458cabd184b73378918d9d15429010e1d6c804f08d394395c3c3b4",

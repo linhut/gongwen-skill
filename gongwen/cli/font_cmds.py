@@ -20,7 +20,22 @@ from pathlib import Path
 
 _logger = logging.getLogger(__name__)
 
-FONTS_DOWNLOAD_BASE = "https://raw.githubusercontent.com/linhut/document-ai-assistant/master/TTF"
+# 审计 H-2 中期项：字体下载源收敛到本项目 GitHub Release 附件（gongwen-fonts.zip），
+# 不再依赖外部仓库 document-ai-assistant 的 master 分支——少一处可变供应链。
+# 主源 = releases/latest（始终指向最新 Release）；备源 = 固定 tag（不可变锚点）。
+# 完整性由 verify_font_sha256（BUILTIN_FONT_SHA256，v2.23.1 起）逐字节保证：
+# latest 随发布更新不构成供应链风险，哈希不匹配的文件一律拒绝落盘。
+FONT_RELEASE_ASSET = "gongwen-fonts.zip"
+FONT_RELEASE_LATEST_URL = (
+    "https://github.com/linhut/gongwen-skill/releases/latest/download/"
+    + FONT_RELEASE_ASSET)
+#: 固定 tag 锚点：latest 不可达时的兜底（v2.23.1 起每版都附带字体包）
+FONT_RELEASE_TAG = "v2.26.0"
+FONT_RELEASE_PINNED_URL = (
+    "https://github.com/linhut/gongwen-skill/releases/download/"
+    f"{FONT_RELEASE_TAG}/{FONT_RELEASE_ASSET}")
+#: 兼容旧名（v2.23.x 时代为逐文件 URL 基址，现为 zip 附件直链，仅保留给外部引用）
+FONTS_DOWNLOAD_BASE = FONT_RELEASE_LATEST_URL
 
 # 单一真源在 engine.font_embed（生成时嵌入也要用同一份清单）
 from engine.font_embed import BUILTIN_FONT_FILES as GONGWEN_FONTS  # noqa: E402
@@ -58,33 +73,67 @@ def _local_font_file(ttf_file: str) -> Path | None:
     return None
 
 
-def _download_font(ttf_file: str, dest: Path) -> bool:
-    """从 GitHub 下载字体文件到 dest，返回是否成功。
-
-    常规下载失败（如 DNS 污染）时自动用安全 DNS（DoH）真实 IP + TLS SNI
-    直连兜底，用户零操作（证书校验不降级，仍针对真实域名）。
-
-    超时收紧到 15s：字体是"锦上添花"的可选项，内网无外网时不应该让
-    一条命令卡住几分钟（DoH 兜底也只做一次）。
-    """
-    import urllib.request
-    from urllib.parse import quote
-    # P0-1 修复：URL 中的中文字符必须百分号编码，否则 ASCII 编码失败
-    url = f"{FONTS_DOWNLOAD_BASE}/{quote(ttf_file)}"
+def _read_font_from_zip(zip_path: Path, ttf_file: str) -> bytes | None:
+    """从已缓存的字体包里读出单个字体文件。损坏/缺失返回 None。"""
+    import zipfile
     try:
-        print(f"  ⬇️  下载 {ttf_file} ...")
-        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-        with urllib.request.urlopen(req, timeout=_DL_TIMEOUT) as resp:
-            data = resp.read()
-    except Exception as e:
-        # DNS 污染兜底：常规下载失败时改用安全 DNS 真实 IP 直连
+        with zipfile.ZipFile(zip_path) as zf:
+            names = zf.namelist()
+            if ttf_file not in names:
+                return None
+            return zf.read(ttf_file)
+    except Exception:  # noqa: BLE001 - zip 损坏/不完整按未命中处理
+        return None
+
+
+def _download_release_zip(zip_path: Path) -> bool:
+    """下载字体包到缓存目录。主源 latest → 备源固定 tag，常规失败再走 DoH 兜底。"""
+    import urllib.request
+    for url in (FONT_RELEASE_LATEST_URL, FONT_RELEASE_PINNED_URL):
         try:
-            print(f"  ⚠️  常规下载失败: {str(e)[:120]}")
-            print("  🔄 尝试安全 DNS（DoH）真实 IP 直连下载 ...")
-            from engine.net import download_with_doh_fallback
-            data = download_with_doh_fallback(url, timeout=_DL_TIMEOUT)
-        except Exception as e2:
-            print(f"  ❌ 下载失败: {str(e2)[:120]}")
+            print(f"  ⬇️  下载字体包 {FONT_RELEASE_ASSET}（来源：本项目 Release 附件）...")
+            req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(req, timeout=_DL_TIMEOUT) as resp:
+                data = resp.read()
+        except Exception as e:
+            # DNS 污染兜底：常规下载失败时改用安全 DNS 真实 IP 直连
+            try:
+                print(f"  ⚠️  常规下载失败: {str(e)[:120]}")
+                print("  🔄 尝试安全 DNS（DoH）真实 IP 直连下载 ...")
+                from engine.net import download_with_doh_fallback
+                data = download_with_doh_fallback(url, timeout=_DL_TIMEOUT)
+            except Exception as e2:
+                print(f"  ❌ {url.rsplit('/', 2)[-2]} 源下载失败: {str(e2)[:120]}")
+                continue
+        # 完整性粗校验：三字体包约 7MB，明显过小说明截断/被替换
+        if len(data) < 5_000_000:
+            print(f"  ❌ 字体包过小 ({len(data)} bytes)，可能不完整")
+            continue
+        tmp = zip_path.parent / (zip_path.name + ".downloading")
+        tmp.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_bytes(data)
+        tmp.replace(zip_path)
+        return True
+    return False
+
+
+def _download_font(ttf_file: str, dest: Path) -> bool:
+    """从本项目 Release 附件提取单个字体到 dest，返回是否成功。
+
+    流程：缓存字体包（有则复用，无则 latest→固定 tag 两级下载）→ 解包取字体
+    → 大小校验 → SHA256 供应链校验（BUILTIN_FONT_SHA256）→ 原子落盘。
+    超时 15s：字体是"锦上添花"的可选项，内网无外网时不该让一条命令卡几分钟。
+    """
+    zip_path = _get_cache_fonts_dir() / FONT_RELEASE_ASSET
+    data = _read_font_from_zip(zip_path, ttf_file)
+    if data is None:
+        # 缓存包缺失或损坏（含损坏情况先删掉再重下）
+        zip_path.unlink(missing_ok=True)
+        if not _download_release_zip(zip_path):
+            return False
+        data = _read_font_from_zip(zip_path, ttf_file)
+        if data is None:
+            print(f"  ❌ 字体包内未找到 {ttf_file}（包内容可能与内置清单不符）")
             return False
     # SEC-V168-03 修复：完整性校验——字体文件应 >1MB
     if len(data) < 1_000_000:
@@ -99,11 +148,11 @@ def _download_font(ttf_file: str, dest: Path) -> bool:
     if not ok_hash:
         tmp.unlink(missing_ok=True)
         print(f"  ❌ 供应链校验失败：{ttf_file} {msg}")
-        print("     上游文件可能被替换或损坏；请改用 font import 从可信来源导入")
+        print("     字体包可能被替换或损坏；请改用 font import 从可信来源导入")
         return False
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp.replace(dest)
-    print(f"  📦 已下载: {dest} ({len(data) / 1024:.0f}KB)")
+    print(f"  📦 已提取: {dest} ({len(data) / 1024:.0f}KB)")
     return True
 
 

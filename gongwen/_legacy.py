@@ -1141,8 +1141,10 @@ _STYLE_DEVIATION_HINTS = {
 # ---------------------------------------------------------------------------
 
 # 公文标准字体清单：字体名 → TTF 文件名
-# GitHub 字体下载源（document-ai-assistant 仓库 TTF/ 目录）
-FONTS_DOWNLOAD_BASE = "https://raw.githubusercontent.com/linhut/document-ai-assistant/master/TTF"
+# 字体下载源（v2.27 起收敛到本项目 GitHub Release 附件 gongwen-fonts.zip，
+# 真源在 gongwen.cli.font_cmds：FONT_RELEASE_LATEST_URL / FONT_RELEASE_PINNED_URL。
+# 此处保留旧常量名仅为兼容外部引用）
+FONTS_DOWNLOAD_BASE = "https://github.com/linhut/gongwen-skill/releases/latest/download/gongwen-fonts.zip"
 
 
 def main():

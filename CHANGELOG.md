@@ -7,6 +7,13 @@
 ## Unreleased
 
 ### Fixed
+- **字体下载源收敛到本项目 Release 附件（审计 H-2 中期项）**：`font install` 的
+  下载源从外部仓库 document-ai-assistant 的 master 分支改为本项目 GitHub
+  Release 附件 `gongwen-fonts.zip`——主源 `releases/latest/download`（随最新版
+  更新）+ 备源固定 tag（v2.26.0，不可变锚点），两级直连失败仍保留 DoH 兜底；
+  包内字体落盘前照旧经 `BUILTIN_FONT_SHA256` 逐字节供应链校验（已实测
+  v2.26.0 包内三字体与哈希表一致），少一处可变供应链。缓存包复用：已下载
+  且含目标字体时不再重复下载，损坏自动删包重下。
 - **文种数口径统一为 27**：SKILL.md frontmatter `whenToUse`（25种→27种）、
   `metadata.doc_types`（25→27），AGENTS.md 两处「25 种」——与附录一
   「27 种文种」表及 `list-types` 实际输出对齐；仓库收录描述中的
