@@ -86,8 +86,19 @@ def _download_font(ttf_file: str, dest: Path) -> bool:
     if len(data) < 1_000_000:
         print(f"  ❌ 下载文件过小 ({len(data)} bytes)，可能不完整")
         return False
+    # 审计 H-2：供应链校验——内置字体与已知 SHA256 比对，不匹配拒绝落盘
+    from engine.font_embed import verify_font_sha256
+    tmp = dest.parent / (dest.name + ".downloading")
+    tmp.parent.mkdir(parents=True, exist_ok=True)
+    tmp.write_bytes(data)
+    ok_hash, msg = verify_font_sha256(str(tmp))
+    if not ok_hash:
+        tmp.unlink(missing_ok=True)
+        print(f"  ❌ 供应链校验失败：{ttf_file} {msg}")
+        print("     上游文件可能被替换或损坏；请改用 font import 从可信来源导入")
+        return False
     dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_bytes(data)
+    tmp.replace(dest)
     print(f"  📦 已下载: {dest} ({len(data) / 1024:.0f}KB)")
     return True
 
@@ -373,6 +384,14 @@ def _cmd_font_import(args) -> int:
             print(f"  ❌ {src.name}: {info}")
             failed += 1
             continue
+        # 审计 H-2：同名字体与内置已知哈希比对，防内网共享目录里的同名仿冒文件
+        from engine.font_embed import verify_font_sha256
+        ok_hash, hash_msg = verify_font_sha256(str(src))
+        if not ok_hash:
+            print(f"  ❌ {src.name}: 供应链校验失败（{hash_msg}）")
+            print("     该文件与官方内置字体字节不一致，可能是仿冒或损坏版本，已拒绝导入")
+            failed += 1
+            continue
         dest = cache_dir / src.name
         if dest.exists() and dest.stat().st_size == src.stat().st_size:
             print(f"  ⏭  {info}: 已导入（跳过）")
@@ -384,7 +403,9 @@ def _cmd_font_import(args) -> int:
             print(f"  ❌ {src.name}: 复制失败（{e}）")
             failed += 1
             continue
-        print(f"  ✅ {info}  ← {src.name} ({src.stat().st_size / 1024:.0f}KB)")
+        print(f"  ✅ {info}  ← {src.name} ({src.stat().st_size / 1024:.0f}KB)"
+              if not src.name.startswith(("仿宋_GB2312", "楷体_GB2312", "方正小标宋简"))
+              else f"  ✅ {info}（SHA256 已校验）  ← {src.name} ({src.stat().st_size / 1024:.0f}KB)")
         ok += 1
 
     print(f"{'─' * 60}")

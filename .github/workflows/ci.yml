@@ -28,12 +28,14 @@ jobs:
         run: |
           pip install -r requirements.txt
           pip install pytest pytest-cov
-      - name: Run tests with coverage
-        if: hashFiles('tests/**') != ''
-        run: pytest tests/ -v --tb=short --cov=gongwen --cov=engine --cov-report=term-missing --cov-fail-under=20
-      - name: Skip notice (tests not synced)
-        if: hashFiles('tests/**') == ''
-        run: echo "tests/ not present (local-only per release policy); skipping test job"
+      - name: Run public test suite
+        if: hashFiles('tests/public/**') != ''
+        # 公共最小集（纯逻辑回归）。完整 284 例套件按仓库约定本地运行；
+        # 覆盖率对"最小集"无意义，故不设 --cov-fail-under。
+        run: pytest tests/public/ -v --tb=short
+      - name: Skip notice (public tests absent)
+        if: hashFiles('tests/public/**') == ''
+        run: echo "tests/public/ not present; skipping test job"
 
   lint:
     name: Lint
@@ -175,6 +177,8 @@ jobs:
           if [ -d assets/fonts ]; then
             (cd assets/fonts && zip -9 -r "$GITHUB_WORKSPACE/gongwen-fonts.zip" . -i '*.ttf' -i '*.TTF')
             ls -lh "$GITHUB_WORKSPACE/gongwen-fonts.zip"
+            # 审计 H-2：附哈希清单，内网用户可离线校验字体包完整性
+            (cd assets/fonts && sha256sum *.ttf *.TTF > "$GITHUB_WORKSPACE/SHA256SUMS")
           else
             echo "assets/fonts missing; skip font pack"
           fi
@@ -184,4 +188,6 @@ jobs:
           tag_name: ${{ github.ref_name }}
           name: gongwen-skill ${{ github.ref_name }}
           generate_release_notes: true
-          files: gongwen-fonts.zip
+          files: |
+            gongwen-fonts.zip
+            SHA256SUMS

@@ -17,8 +17,13 @@ htmlcov/
 # 运行时可写数据（用户/自定义规则、日志）
 .gongwen-skill/
 
-# 测试用例（仅本地保留，不推送远程仓库）
-tests/
+# 测试用例：默认仅本地保留（完整套件 284 例，含 Word 端到端），
+# 但 tests/public/ 是随仓库分发的最小公共集（纯逻辑、无敏感信息），
+# 用于恢复 CI 真实测试门禁（audit O1）。npm/pip/插件包白名单均不含 tests/，
+# 入库不影响任何分发包体积。
+tests/*
+!tests/public/
+!tests/public/**
 
 # 本地设计文档/方案/分析报告/发布流程说明（仅本地保留，不推送远程仓库）
 docs/design/
@@ -76,3 +81,6 @@ pytest.ini
 
 # 插件副本产物（scripts/make_plugin_dist.mjs 输出）
 .dist/
+
+# 本地审计报告（含禁词表等内部信息，仅本地保留）
+审计报告_*.html

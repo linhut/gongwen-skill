@@ -132,6 +132,16 @@ function dirSize(p) {
   return total;
 }
 const sizeMB = (dirSize(outDir) / 1024 / 1024).toFixed(1);
+// 产物不得混入构建残留（audit H-3：build/lib 陈旧副本曾污染统计、有误分发风险）
+for (const junk of ['build', 'dist', 'gongwen_skill.egg-info', 'node_modules', '.pytest_cache']) {
+  if (fs.existsSync(path.join(outDir, junk))) {
+    problems.push(`产物目录混入构建残留：${junk}/（git archive 白名单不应包含它）`);
+  }
+}
+// 死代码哨兵：审计确认 ooxml_workflow.py 无调用方且带休眠 Zip Slip（extractall），不得回归
+if (fs.existsSync(path.join(outDir, 'engine', 'core', 'document', 'ooxml_workflow.py'))) {
+  problems.push('死代码回归：engine/core/document/ooxml_workflow.py（v2.23.1 已删除，勿恢复）');
+}
 if (problems.length) {
   console.error('❌ 插件副本校验未通过：');
   for (const p of problems) console.error(`   - ${p}`);

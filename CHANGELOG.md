@@ -4,6 +4,26 @@
   Licensed under the MIT License. See the LICENSE file for details.
 -->
 
+## v2.23.1 (2026-12-02)
+
+> 主题：**全面审计（v2.23.0 基线）后的 P0 整改**——堵住字体供应链口子、恢复 CI 真实测试门禁、清理死代码与构建残留。附带公共最小测试集入库（`tests/public/`，13 例纯逻辑），npm / pip / 插件包体积零增量。
+
+### Security
+- **字体下载与导入增加 SHA256 供应链校验（审计 H-2）**：`font install` 下载字体后与内置已知哈希（`BUILTIN_FONT_SHA256`，来自 assets/fonts 实测，且与下载源仓库逐字节核对一致）比对，不匹配拒绝落盘；`font import` 导入**内置同名字体**时同样强校验，仿冒/损坏文件直接拒绝并给出指引（自定义字体不受影响）。下载先写 `.downloading` 临时文件、校验通过才原子改名，失败不留残留。CI Release 同步附带 `SHA256SUMS`，内网用户可离线校验字体包。实测：2.1MB 仿冒仿宋在下载与导入两条路径均被正确拒绝。
+
+### Added
+- **公共最小测试集 `tests/public/test_core_public.py`（13 例）随仓库分发**（审计 H-1）：覆盖版本一致性、ODTTF 混淆自反、`w:charset="00"` 防回归、pPr 顺序与去重、文件命名规范、规则库 YAML 完整性、示例预设脱敏守卫、**内置字体与哈希表逐字节比对**（CI 供应链自检）。全部纯逻辑（无 Word/pywin32/网络），约 3 秒跑完。完整 284 例套件仍按仓库约定仅本地运行。**体积影响：npm 包 +0 / wheel +0 / 插件 zip +0（三者白名单均不含 tests/），仅 git 仓库 +8KB**。
+
+### Removed
+- **删除死代码 `engine/core/document/ooxml_workflow.py`（审计 M-3）**：全仓无调用方，且 `extractall` 不防 Zip Slip 路径逃逸（类 CWE-22），属"休眠炸弹"——任何人将来按 docstring 示例接入外来 docx 即触发。删除后 `make_plugin_dist.mjs` 增加"死代码哨兵"（产物含此文件即构建失败）与"构建残留哨兵"（产物混入 `build/`、`*.egg-info`、`node_modules/` 即失败，审计 H-3）。
+- **本地构建残留清理**：删除 `build/lib`（v2.9.0 陈旧副本，1.3MB / 524 个函数，曾污染静态分析）；两个历史 tgz 移入本地回收目录。
+
+### Fixed
+- **CI Test job 从"空转"恢复为真实执行（审计 H-1）**：此前 `tests/` 不入 git，5 个 Python 版本矩阵全部打印 skip 后"成功"——v2.23.0 的 10 个全绿 job 里 284 个测试一个都没跑。现 `tests/public/` 入库（`.gitignore` 改为 `tests/*` + 白名单放行），Test job 真实执行 13 例 × 5 个 Python 版本（3.10–3.14）；`--cov-fail-under=20` 一并移除（对最小集无意义，避免假门禁）。
+
+### Docs
+- **SKILL.md 评估（伴随整改）**：3169 行 / 171 KB / 粗估 5.2 万 token，其中路径 B+C 占 61%；核实**真实命令数为 32 个**（附录与 AGENTS.md 均写 29，缺 `layout` / `render` / `policy-search`），已修正附录标题并补全三命令行；AGENTS.md 计数同步。结构评估与瘦身建议（拆分 references / 渐进加载）记入本地审计报告《审计报告_gongwen-skill_2026-12-01.html》。
+
 ## v2.23.0 (2026-12-01)
 
 > 主题：**把字体问题从"装上就行"做到"发出去也不散"**——新增按 ECMA-376 ODTTF 把字体子集嵌进 docx 的能力，补齐内网字体导入通道；过程中查出一个**致命的存量 bug**（带偶数页页脚的文档 Word 打不开）和两处老问题（注册表写相对路径导致 Word 看不到字体、`<w:pPr>` 子元素不合 schema 顺序）。
@@ -409,7 +429,7 @@
   - `dsh/client.js`：配置面板迁移至官方 `settings.plugin.item` keyed slot（命名空间 `gongwen-skill`），经 `ctx.settingsScope` 读写官方 settings 文档（revision 设栅）；样式改用 `--dsw-alias-*` 语义 token，去除硬编码颜色
   - `package.json`：`dsh.client.inject` 收敛为官方 `@deepseek-ai/dsh-client-ui-settings-plugins`（提供 `settings.plugin.item` slot 声明）；新增 peerDependencies（`@deepseek-ai/cordis`/`@deepseek-ai/dsh-tools`/`@deepseek-ai/schemastery`/`@deepseek-ai/dsh-client-ui-settings-plugins`）
   - README DSH 章节同步（兼容性自查表新增官方 API 对照行、架构边界补充模型工具与设置卡片说明、配置化章节说明双向同步）
-- **讲话稿（speech）规则按筹委会最终版定稿更新**：页边距改国标默认（上3.7/下3.5/左2.8/右2.6cm）；正文改为仿宋_GB2312 18pt 不加粗、行距 30pt；一级标题黑体 18pt、二级标题楷体_GB2312 18pt；署名/日期改楷体_GB2312 18pt 居中、行距 35pt
+- **讲话稿（speech）规则按用户单位最终版定稿更新**：页边距改国标默认（上3.7/下3.5/左2.8/右2.6cm）；正文改为仿宋_GB2312 18pt 不加粗、行距 30pt；一级标题黑体 18pt、二级标题楷体_GB2312 18pt；署名/日期改楷体_GB2312 18pt 居中、行距 35pt
 - **主持词（host_speech）新增独立样式**：页边距沿用普通公文（2.8/2.8/2.7/2.7cm）；标题 24pt/35pt；主持人信息/日期楷体_GB2312 18pt 居中、行距 30pt；正文 18pt 不加粗、行距 30pt，议程引导句可局部加粗
 - **README/SKILL 同步**：类型数 24→25、讲话稿/主持词分别列出样式说明与差异
 

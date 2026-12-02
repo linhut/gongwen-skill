@@ -888,7 +888,7 @@ python -m gongwen fix-common 文件.docx -o 成品.docx
 
 ---
 
-## 附录：全部命令速查（29 个，按用途分组）
+## 附录：全部命令速查（32 个，按用途分组）
 
 > Agent 遇到用户需求时，先在此表定位对应命令；命令用法不明确时运行 `python -m gongwen <命令> --help` 查看完整参数。
 
@@ -959,6 +959,8 @@ python -m gongwen layout 公文.docx --no-settings --org-name "XX单位" --cc "�
 | 命令 | 用途 | 最小用法 |
 |------|------|---------|
 | `table-signs` | 从名单批量生成会议桌签 | `python -m gongwen table-signs 名单.txt -o 桌签.docx` |
+| `render` | .docx 渲染为图片（jpeg/png，需本机 LibreOffice/Word） | `python -m gongwen render 公文.docx --format png` |
+| `policy-search` | 政策关键词搜索（返回结构化结果，供起草引用） | `python -m gongwen policy-search 乡村振兴 --max 5` |
 | `review` | 生成公文审稿流转单（五/三角色） | `python -m gongwen review report -o 审稿单.docx` |
 | `handoff` | 跨会话交接（长任务收尾必写） | `python -m gongwen handoff --write` |
 | `check-update` | 版本自检（PyPI pip 包权威 + GitHub 备用，自动检测安装形态；GitHub 不可达时 DNS 诊断） | `python -m gongwen check-update` |

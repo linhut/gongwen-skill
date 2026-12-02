@@ -63,6 +63,8 @@ def _quiet_fonttools():
 __all__ = [
     "FS_TYPE_NO_EMBED",
     "BUILTIN_FONT_FILES",
+    "BUILTIN_FONT_SHA256",
+    "verify_font_sha256",
     "probe_fs_type",
     "collect_used_fonts",
     "embed_fonts_in_docx",
@@ -517,6 +519,43 @@ BUILTIN_FONT_FILES = {
     "仿宋_GB2312": "仿宋_GB2312.ttf",
     "楷体_GB2312": "楷体_GB2312.TTF",
 }
+
+# 内置标准字体的 SHA256 已知值（audit H-2 / SEC 供应链校验）。
+# 用途：font download / font import 拿到同名字体时与本地 assets/fonts 的字节比对，
+# 不匹配即拒绝落盘，防上游仓库被替换或传输损坏。哈希来自 v2.23.1 发布时
+# assets/fonts 实测值，且已与下载源（document-ai-assistant 仓库 TTF/）逐字节核对一致。
+# 更新方法：替换 assets/fonts 里的字体后重跑 `python - <<PY` sha256sum 三行更新此表。
+BUILTIN_FONT_SHA256 = {
+    "仿宋_GB2312.ttf": "fef7cf991b458cabd184b73378918d9d15429010e1d6c804f08d394395c3c3b4",
+    "方正小标宋简.TTF": "f6154b97ee71bad19efa7f78edc152cf515c1f943220fc6e98360005d53d1c62",
+    "楷体_GB2312.TTF": "99092cbb0df301625f46509e85854db8685556551742097ab3fbbc2e2ca0778b",
+}
+
+
+def verify_font_sha256(path: str) -> "tuple[bool, str]":
+    """校验字体文件是否与内置已知哈希一致。
+
+    Returns:
+        (是否通过, 说明)。文件不在已知表内时返回 (True, "非内置字体，跳过哈希校验")
+        ——自定义字体走 font import 时不应被误拒，供应链防线只针对内置三件套。
+    """
+    import hashlib
+    import os
+
+    name = os.path.basename(path)
+    if name.endswith(".downloading"):     # 下载中临时文件，剥掉后缀再比对
+        name = name[: -len(".downloading")]
+    expected = BUILTIN_FONT_SHA256.get(name)
+    if expected is None:
+        return True, "非内置字体，跳过哈希校验"
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    actual = h.hexdigest()
+    if actual == expected:
+        return True, "SHA256 一致"
+    return False, f"SHA256 不匹配（期望 {expected[:16]}…，实际 {actual[:16]}…）"
 
 
 def font_search_dirs() -> List[str]:
