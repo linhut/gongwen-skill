@@ -123,6 +123,16 @@ const ruleCount = fs.existsSync(path.join(outDir, 'rules', 'official'))
   : 0;
 if (ruleCount < 20) problems.push(`rules/official 只有 ${ruleCount} 个 yaml（应 ≥20）`);
 
+// 版本哨兵：产物必须与主仓版本一致。防线：Windows 下 outDir 里偶发句柄锁会让
+// rmSync(force) 静默半删、解包覆盖不全，残留旧版文件（v2.24.0 本轮实测踩中）。
+try {
+  const distVer = JSON.parse(fs.readFileSync(path.join(outDir, 'package.json'), 'utf8')).version;
+  const repoVer = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
+  if (distVer !== repoVer) problems.push(`产物版本不一致：dist=${distVer} 但主仓=${repoVer}（outDir 清理不彻底，重跑一次构建）`);
+} catch {
+  problems.push('outDir/package.json 不可读——产物不完整');
+}
+
 function dirSize(p) {
   let total = 0;
   for (const e of fs.readdirSync(p, { withFileTypes: true })) {
