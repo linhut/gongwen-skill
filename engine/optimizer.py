@@ -188,7 +188,7 @@ def _post_apply_bold_rules(paragraphs: list[Paragraph]) -> None:
         if not para.runs:
             continue
 
-        outline_indices = []
+        outline_indices: list[int] = []  # P3-D：显式注解（空列表被推断为 list[Unknown] 连带索引误报）
         for ri, run in enumerate(para.runs):
             if run.text and _OUTLINE_RE.match(run.text.strip()):
                 outline_indices.append(ri)

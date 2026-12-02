@@ -697,14 +697,19 @@ def embed_for_output(
               error=str(e)[:120])
         return None
     if not quiet:
-        emb = res.get("embedded") or {}
-        skp = res.get("skipped") or {}
+        emb = res.get("embedded")
+        if not isinstance(emb, dict):
+            emb = {}
+        skp = res.get("skipped")
+        if not isinstance(skp, dict):
+            skp = {}
         if emb:
             print("  🔤 字体已嵌入: " + "、".join(
                 "%s(%.0fKB)" % (k, v / 1024) for k, v in emb.items()))
         if skp:
             print("  ⏭  未嵌入: " + "；".join("%s（%s）" % (k, v) for k, v in skp.items()))
     # skipped 无论 quiet 与否都进 diagnostics——--json 消费方必须能看到部分降级
-    for _fname, _why in (res.get("skipped") or {}).items():
+    _skipped_raw = res.get("skipped")
+    for _fname, _why in (_skipped_raw if isinstance(_skipped_raw, dict) else {}).items():
         _warn("font_embed_skipped", "字体未嵌入：%s" % _fname, reason=str(_why)[:80])
     return res

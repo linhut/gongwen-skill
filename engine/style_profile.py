@@ -635,7 +635,7 @@ def build_user_rule_yaml(profile: StyleProfile, template_name: str) -> str:
             out['space_after'] = f"{src['space_after_pt']}pt"
         return out
 
-    doc = {
+    doc: Dict[str, Any] = {
         'template_name': template_name,
         'document_type': 'custom',
         'comment': '由 gongwen-skill style-learn 从标准文档自动学习生成',
@@ -729,7 +729,7 @@ def build_user_rule_yaml(profile: StyleProfile, template_name: str) -> str:
         layout['page_number'] = {
             'enabled': True, 'font': pn.get('font', '宋体'), 'size': pn.get('size_pt', 14),
             'format': pn.get('format', '- {PAGE} -'),
-            'alignment': {'right': 'right', 'center': 'center', 'left': 'left'}.get(pn.get('jc'), 'right'),
+            'alignment': {'right': 'right', 'center': 'center', 'left': 'left'}.get(pn.get('jc') or '', 'right'),
         }
     if layout:
         doc['layout_preset'] = layout

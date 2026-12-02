@@ -111,7 +111,7 @@ def _check_runtime_source() -> dict:
     from importlib import import_module
 
     mod = import_module("gongwen")
-    pkg_dir = Path(mod.__file__).resolve().parent
+    pkg_dir = Path(mod.__file__ or ".").resolve().parent
     version = getattr(mod, "__version__", "?")
     local = (_PROJECT_ROOT / "gongwen").resolve()
 
@@ -415,6 +415,8 @@ def _check_skill_frontmatter() -> dict:
         }
 
     problems = []
+    # parse_ok 为真时 fm 必为 dict（yaml.safe_load 校验或 kv 回退），断言供静态 narrowing
+    assert isinstance(fm, dict)
 
     # 1. name：存在、kebab-case
     name = fm.get("name")
@@ -895,7 +897,7 @@ def _check_dsh_host_version() -> dict:
         }
     detail = "；".join(f"{name}={ver}" for name, ver in found)
     low = [f"{name}={ver}" for name, ver in found
-           if (k := _parse_version_tuple(ver)) is None or k < min_key]
+           if (k := _parse_version_tuple(ver)) is None or k < min_key]  # pyright: ignore[reportOperatorIssue] - 版本元组动态长度（int/float 尾段），逐元素比较语义正确
     if low:
         return {
             "name": "DSH 宿主版本",

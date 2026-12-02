@@ -420,7 +420,7 @@ def cmd_optimize(args):
     if getattr(args, "embed_fonts", False) and out.exists():
         from engine.font_embed import embed_for_output
         _fe = embed_for_output(str(out), enabled=True, quiet=is_json)
-        result["fonts_embedded"] = sorted((_fe or {}).get("embedded", {})) or None
+        result["fonts_embedded"] = sorted(_emb) if isinstance((_emb := (_fe or {}).get("embedded", {})), dict) else None
 
     # === 验证闭环（--verify，路径 A 单命令）===
     if getattr(args, "verify", False) and out.exists():
@@ -698,7 +698,7 @@ def _md2docx_inline_signature(model, insert_pos, typo, signer, doc_date):
     """
     from engine.core.document.models import Paragraph, ParagraphFormat, Run, RunFormat
     _inline_sig_idxs: list = []
-    _inline_date_idx = None
+    _inline_date_idx: int | None = None  # P3-D：显式注解供静态 narrowing
     _body_end = insert_pos if insert_pos is not None else len(model.paragraphs)
     _nonempty_idxs = [i for i in range(_body_end)
                       if (model.paragraphs[i].text or "").strip()]
@@ -1034,7 +1034,7 @@ def cmd_md2docx(args):
             "paragraphs": len(model.paragraphs),
             "markdown_changes": changes,
             "source": source_desc if source_desc != "stdin" else "stdin",
-            "fonts_embedded": sorted((_font_embed or {}).get("embedded", {})) or None,
+            "fonts_embedded": sorted(_emb2) if isinstance((_emb2 := (_font_embed or {}).get("embedded", {})), dict) else None,
             "warnings": _diag_json(),
         }, ensure_ascii=False))
     else:

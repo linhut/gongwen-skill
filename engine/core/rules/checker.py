@@ -98,7 +98,7 @@ def check_document(model: DocumentModel, rules: dict[str, Any]) -> list[CheckIss
         elif field_path.startswith("body."):
             issues.extend(_check_body(model, rule_id, severity, name, field_path, expected, message,
                                       em_base=em_base,
-                                      skip_subheadings=bool(_body_cfg.get("exclude_subheadings")),
+                                      skip_subheadings=bool((_body_cfg or {}).get("exclude_subheadings")),
                                       cache=_check_cache))
         elif field_path.startswith("page_setup."):
             issues.extend(_check_page_setup(model, rule_id, severity, name, field_path, expected, message))
@@ -262,7 +262,7 @@ def _check_title(model, rule_id, severity, name, field_path, expected, message) 
                 issues.append(CheckIssue(
                     rule_id=rule_id, check_type="format", severity=severity,
                     name=name, location=f"paragraph:{title_para.index}",
-                    original_text=run.format.font_name, suggested_fix=str(expected),
+                    original_text=run.format.font_name or "", suggested_fix=str(expected),
                     reason=message,
                 ))
                 break
@@ -327,11 +327,15 @@ def _parse_expected_values(expected, sub_field: str, em_base: float = EM_TO_PT) 
             continue
         try:
             if "em" in exp_str:
-                out.append(parse_indent(exp_str, em_base))
+                _v = parse_indent(exp_str, em_base)
+                if _v is not None:
+                    out.append(_v)
             elif sub_field == "line_spacing" and (
                     "倍" in exp_str or "行" in exp_str
                     or "单倍" in exp_str or "最小值" in exp_str):
-                out.append(parse_line_spacing(exp_str)[0])
+                _v = parse_line_spacing(exp_str)[0]
+                if _v is not None:
+                    out.append(_v)
             else:
                 out.append(float(exp_str.replace("pt", "").strip()))
         except (ValueError, TypeError) as e:
@@ -406,7 +410,7 @@ def _check_heading_level(model, rule_id, severity, name, field_path, expected, m
                     issues.append(CheckIssue(
                         rule_id=rule_id, check_type="format", severity=severity,
                         name=name, location=f"paragraph:{title_para.index}",
-                        original_text=run.format.font_name, suggested_fix=_fmt_expected(expected),
+                        original_text=run.format.font_name or "", suggested_fix=_fmt_expected(expected),
                         reason=message,
                     ))
                     break
@@ -584,7 +588,7 @@ def _check_body(model, rule_id, severity, name, field_path, expected, message,
                     issues.append(CheckIssue(
                         rule_id=rule_id, check_type="format", severity=severity,
                         name=name, location=f"paragraph:{para.index}",
-                        original_text=run.format.font_name, suggested_fix=_fmt_expected(expected),
+                        original_text=run.format.font_name or "", suggested_fix=_fmt_expected(expected),
                         reason=message,
                     ))
                     break
@@ -814,7 +818,7 @@ def _check_paragraph_type_field(
                     issues.append(CheckIssue(
                         rule_id=rule_id, check_type="format", severity=severity,
                         name=name, location=f"paragraph:{para.index}",
-                        original_text=run.format.font_name, suggested_fix=str(expected),
+                        original_text=run.format.font_name or "", suggested_fix=str(expected),
                         reason=message,
                     ))
                     break
@@ -925,7 +929,8 @@ def _check_ending(model, rule_id: str, severity: str, name: str,
         if not body_paras:
             return issues
 
-        doc_type = _infer_doc_type_from_rule(rule_id)
+        # P3-D 修复：doc_type 可能为 None（无法推断文种），归一为 "" 使 dict.get 走默认值
+        doc_type = _infer_doc_type_from_rule(rule_id) or ""
         # 按文种配置尾段数（默认 5；批复/函较短，收窄范围避免误判）
         tail_size = _ENDING_TAIL_SIZE.get(doc_type, 5)
         tail_texts = body_paras[-tail_size:]
@@ -1405,7 +1410,7 @@ def _check_page_number(model, rule_id, severity, name, field_path, expected, mes
                         issues.append(CheckIssue(
                             rule_id=rule_id, check_type="format", severity=severity,
                             name=name, location=f"footer:{hf.section_index}:paragraph:{para.index}",
-                            original_text=run.format.font_name, suggested_fix=str(expected),
+                            original_text=run.format.font_name or "", suggested_fix=str(expected),
                             reason=message,
                         ))
                         break
@@ -1658,7 +1663,7 @@ def _check_table_style(model, rule_id, severity, name, field_path, expected, mes
 
         elif sub == "width_pct":
             got = getattr(table, "width_pct", None)
-            exp = float(expected)
+            exp = float(expected)  # pyright: ignore[reportArgumentType] - 规则配置约定 width_pct 为标量
             if got is None or abs(got - exp) > 1.0:
                 issues.append(CheckIssue(rule_id, "format", severity, name, loc,
                                          str(got), str(expected), message))
@@ -1688,7 +1693,7 @@ def _check_table_style(model, rule_id, severity, name, field_path, expected, mes
             margin = getattr(table, "cell_margin", None) or {}
             edge = sub.split(".")[-1]
             got = margin.get(edge)
-            exp = int(expected)
+            exp = int(expected)  # pyright: ignore[reportArgumentType] - 规则配置约定 cell_margin.* 为标量
             if got is None or got != exp:
                 issues.append(CheckIssue(rule_id, "format", severity, name, loc,
                                          str(got), str(expected), message))

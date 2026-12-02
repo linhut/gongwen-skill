@@ -30,8 +30,8 @@ if str(_ENGINE_DIR) not in sys.path:
 # Windows 控制台中文输出保护（借鉴 docx-skill 强制 UTF-8 策略）
 # 同时覆盖 stdout/stderr/stdin，确保中文路径、管道输入均无编码问题
 try:
-    sys.stdout.reconfigure(encoding="utf-8")
-    sys.stderr.reconfigure(encoding="utf-8")
-    sys.stdin.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8")  # pyright: ignore[reportAttributeAccessIssue] - 实际为 TextIOWrapper，typeshed 的 TextIO 栈未声明
+    sys.stderr.reconfigure(encoding="utf-8")  # pyright: ignore[reportAttributeAccessIssue]
+    sys.stdin.reconfigure(encoding="utf-8")  # pyright: ignore[reportAttributeAccessIssue]
 except Exception as e:
     _logger.warning(f"控制台编码设置失败: {e}")
