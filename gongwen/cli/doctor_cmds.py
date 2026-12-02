@@ -897,7 +897,8 @@ def _check_dsh_host_version() -> dict:
         }
     detail = "；".join(f"{name}={ver}" for name, ver in found)
     low = [f"{name}={ver}" for name, ver in found
-           if (k := _parse_version_tuple(ver)) is None or k < min_key]  # pyright: ignore[reportOperatorIssue] - 版本元组动态长度（int/float 尾段），逐元素比较语义正确
+           # 版本元组动态长度（int/float 尾段），逐元素比较语义正确
+           if (k := _parse_version_tuple(ver)) is None or k < min_key]  # pyright: ignore[reportOperatorIssue]
     if low:
         return {
             "name": "DSH 宿主版本",

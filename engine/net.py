@@ -151,7 +151,8 @@ class _DoHHTTPSConnection(http.client.HTTPSConnection):
     def connect(self):
         """连接 DoH 解析出的真实 IP，TLS 握手仍使用真实域名（SNI）。"""
         sock = socket.create_connection((self._doh_ip, self.port), self.timeout)
-        self.sock = self._context.wrap_socket(  # pyright: ignore[reportAttributeAccessIssue] - http.client 私有属性，原 netcheck 同款实现
+        # _context 为 http.client 私有属性，typeshed 未声明（原 netcheck 同款实现）
+        self.sock = self._context.wrap_socket(  # pyright: ignore[reportAttributeAccessIssue]
             sock, server_hostname=self.host)
 
 

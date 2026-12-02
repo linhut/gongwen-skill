@@ -1027,6 +1027,8 @@ def cmd_md2docx(args):
         # 必须合并进同一 JSON 文档——draft 会 json.loads 整个 stdout，
         # 输出两段 JSON 会直接破坏该契约。
         from engine.diagnostics import json_or_none as _diag_json
+        # P3-D：res 字典值 object → isinstance 收窄后再 sorted
+        _emb2 = (_font_embed or {}).get("embedded", {})
         print(json.dumps({
             "command": "md2docx",
             "output": str(out),
@@ -1034,7 +1036,7 @@ def cmd_md2docx(args):
             "paragraphs": len(model.paragraphs),
             "markdown_changes": changes,
             "source": source_desc if source_desc != "stdin" else "stdin",
-            "fonts_embedded": sorted(_emb2) if isinstance((_emb2 := (_font_embed or {}).get("embedded", {})), dict) else None,
+            "fonts_embedded": sorted(_emb2) if isinstance(_emb2, dict) else None,
             "warnings": _diag_json(),
         }, ensure_ascii=False))
     else:
