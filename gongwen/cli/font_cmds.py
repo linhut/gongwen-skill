@@ -24,9 +24,11 @@ FONTS_DOWNLOAD_BASE = "https://raw.githubusercontent.com/linhut/document-ai-assi
 
 # 单一真源在 engine.font_embed（生成时嵌入也要用同一份清单）
 from engine.font_embed import BUILTIN_FONT_FILES as GONGWEN_FONTS  # noqa: E402
+from engine.net import USER_AGENT, TIMEOUT_ENHANCED  # noqa: E402
 
 #: 单次网络尝试的超时（秒）。内网无外网时不能卡 60 秒——3 个字体就是 3 分钟。
-_DL_TIMEOUT = 15
+#: v2.26 起对齐 engine.net 分级表（TIMEOUT_ENHANCED = 15，含义不变）。
+_DL_TIMEOUT = TIMEOUT_ENHANCED
 
 
 def _get_fonts_dir() -> Path:
@@ -71,7 +73,7 @@ def _download_font(ttf_file: str, dest: Path) -> bool:
     url = f"{FONTS_DOWNLOAD_BASE}/{quote(ttf_file)}"
     try:
         print(f"  ⬇️  下载 {ttf_file} ...")
-        req = urllib.request.Request(url, headers={"User-Agent": "gongwen-skill"})
+        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
         with urllib.request.urlopen(req, timeout=_DL_TIMEOUT) as resp:
             data = resp.read()
     except Exception as e:
@@ -79,8 +81,8 @@ def _download_font(ttf_file: str, dest: Path) -> bool:
         try:
             print(f"  ⚠️  常规下载失败: {str(e)[:120]}")
             print("  🔄 尝试安全 DNS（DoH）真实 IP 直连下载 ...")
-            from gongwen.cli import netcheck as gwnet
-            data = gwnet.download_with_doh_fallback(url, timeout=_DL_TIMEOUT)
+            from engine.net import download_with_doh_fallback
+            data = download_with_doh_fallback(url, timeout=_DL_TIMEOUT)
         except Exception as e2:
             print(f"  ❌ 下载失败: {str(e2)[:120]}")
             return False

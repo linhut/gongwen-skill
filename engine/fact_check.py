@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from engine.utils.logger import logger
+from engine.net import BROWSER_USER_AGENT, TIMEOUT_CORE, TIMEOUT_ENHANCED, TIMEOUT_LLM
 
 
 # ---------------------------------------------------------------------------
@@ -303,7 +304,7 @@ def extract_entities_llm(paragraphs: list[str]) -> Optional[List[Entity]]:
                      **({"Authorization": f"Bearer {api_key}"} if api_key else {})},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with urllib.request.urlopen(req, timeout=TIMEOUT_LLM) as resp:
             data = _json.loads(resp.read().decode("utf-8"))
         raw = data["choices"][0]["message"]["content"]
         # 提取 JSON 数组（LLM 可能附带 ```json 围栏）
@@ -373,7 +374,7 @@ _PRIVATE_IP_PREFIXES = (
 )
 
 
-def _safe_fetch_url(url: str, timeout: int = 10) -> Optional[str]:
+def _safe_fetch_url(url: str, timeout: int = TIMEOUT_CORE) -> Optional[str]:
     """安全抓取 URL 文本内容（SSRF 防护 + 重定向限制）。
 
     Returns:
@@ -423,7 +424,7 @@ def _safe_fetch_url(url: str, timeout: int = 10) -> Optional[str]:
 
     opener = urllib.request.build_opener(_LimitedRedirect)
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        req = urllib.request.Request(url, headers={"User-Agent": BROWSER_USER_AGENT})
         with opener.open(req, timeout=timeout) as resp:
             return resp.read().decode("utf-8", errors="ignore")
     except Exception as e:
@@ -437,7 +438,7 @@ def _extract_text_from_background(path: str) -> str:
     if p.startswith(('http://', 'https://')):
         # URL：尽力抓取正文（网络不可用时返回空；SEC-2 防 SSRF、SEC-3 限重定向）
         try:
-            html = _safe_fetch_url(path, timeout=10)
+            html = _safe_fetch_url(path, timeout=TIMEOUT_CORE)
             if html is None:
                 return ""
             # 简单去 HTML 标签
@@ -536,7 +537,7 @@ def _web_verify(entity_name: str, entity_type: str) -> Optional[str]:
         try:
             url = url_template.format(q=query)
             # SEC-2/SEC-3 修复：改用安全抓取（SSRF 防护 + 重定向限制）
-            html = _safe_fetch_url(url, timeout=8)
+            html = _safe_fetch_url(url, timeout=TIMEOUT_ENHANCED)
             if html is None:
                 continue
             if entity_name in html:

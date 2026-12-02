@@ -21,6 +21,7 @@ import re
 from typing import List, Optional
 
 from engine.utils.logger import logger
+from engine.net import TIMEOUT_LLM
 
 
 def get_llm_config() -> tuple[str, str, str]:
@@ -128,7 +129,8 @@ def _call_llm_for_suggestions(prompt: str) -> Optional[str]:
                      **({"Authorization": f"Bearer {api_key}"} if api_key else {})},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=60) as resp:
+        # 审计 M-6：原 60s 在内网无外网时卡满一分钟才降级，收紧到分级表 TIMEOUT_LLM(30s)
+        with urllib.request.urlopen(req, timeout=TIMEOUT_LLM) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         return data["choices"][0]["message"]["content"]
     except Exception as e:
@@ -308,7 +310,8 @@ def auto_generate_changes(input_path: str, doc_type: str,
 
     prompt = _build_auto_optimize_prompt(paragraphs, content_rules, style_prompt, doc_type)
     raw = _call_llm_for_suggestions(prompt)
-    changes = _parse_llm_suggestions(raw, paragraphs)
+    # raw 可能为 None（LLM 调用失败），_parse_llm_suggestions 内部已处理空值
+    changes = _parse_llm_suggestions(raw or "", paragraphs)
 
     # 兜底：LLM 失败时至少生成结构/焦点类建议（基于规则的非 LLM 检查）
     if not changes:

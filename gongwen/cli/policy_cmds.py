@@ -48,7 +48,8 @@ _WEB_ENGINES = [
     ("baidu", "https://www.baidu.com/s?wd={q}"),
 ]
 
-_DEFAULT_TIMEOUT = 12
+#: 单请求超时（秒）：增强路径（联网检索为可选能力，失败仅降级）——审计 O9 对齐 engine.net 分级表
+_DEFAULT_TIMEOUT = 15
 _DEFAULT_MAX = 10
 
 
@@ -125,7 +126,8 @@ def _parse_gov_results(raw) -> list[dict]:
 def _search_gov(query: str, max_results: int, timeout: int) -> list[dict]:
     """调用政策文件库接口（https 安全直连 + DoH 兜底）。"""
     params = dict(_GOV_PARAMS)
-    params.update({"q": query, "p": 1, "n": max_results})
+    # urlencode 本就会 str() 化值，这里显式转字符串以对齐类型（行为不变）
+    params.update({"q": str(query), "p": "1", "n": str(max_results)})
     qs = urllib.parse.urlencode(params)
     raw = _fetch(_GOV_SEARCH_URL + "?" + qs, timeout)
     if raw is None:

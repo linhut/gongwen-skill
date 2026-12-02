@@ -17,6 +17,7 @@ import json
 import re
 
 from engine.core.document.models import DocumentModel
+from engine.net import TIMEOUT_LLM
 from engine.utils.logger import logger
 
 
@@ -131,7 +132,8 @@ def classify_with_ai(model: DocumentModel, provider_name: str = "openai") -> boo
                 # 当前线程已有运行中的事件循环（Jupyter/FastAPI 等）→ 用新线程运行
                 import concurrent.futures
                 with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-                    result = pool.submit(_run_async, coro).result(timeout=30)
+                    # 审计 M-6：对齐 engine.net 超时分级（LLM 30s）
+                    result = pool.submit(_run_async, coro).result(timeout=TIMEOUT_LLM)
             else:
                 result = current.run_until_complete(coro)
         except RuntimeError:
