@@ -348,38 +348,47 @@ def _post_detect_headings(paragraphs: list[Paragraph]) -> None:
             logger.info(f"[后处理] 连续标题降级（署名/日期）: {t[:30]!r}")
 
 
-def _assign_paragraph_roles(paragraphs: list[Paragraph]) -> None:
-    """
-    后处理：为每个段落标注 role（角色）。
-    role 值: title / recipient / body / signature / date / attachment / cc / notes
-             letterhead（发文机关标志）/ doc_number（发文字号）/
-             attachment_label（附件页"附件"标识）/ attachment_title（附件标题）
-    """
-    non_empty = [(i, p) for i, p in enumerate(paragraphs) if p.text.strip()]
-    if not non_empty:
-        return
+# ===== 段落角色识别阶段化子函数（审计 P2-B 拆分）=====
+# 纯代码移动：行为由全量测试套件锁定，本段不含新逻辑。
+# 动机：_assign_paragraph_roles 曾 308 行 / 圈复杂度 173，按识别阶段切出，
+# 主函数只留编排。各阶段按序作用（前面的阶段会影响后面的判定），顺序不可调换。
 
-    # ---- v2.18：红头文件版头识别 ----
-    # 发文机关标志：文首 8 段内居中，且 run 为红色或字号 ≥ 36pt（如 50pt 压缩字距的长机关名）
-    # 发文字号：形如"X政发〔2026〕1号""X办函【2026】12号"，文首 8 段内
-    # 这两类此前被当作"标题"或"正文"，导致 check 把红头按二号小标宋、文号按正文缩进去报错。
-    def _is_letterhead(p: Paragraph) -> bool:
-        if (p.format.alignment or '').lower() not in ('center', 'centre'):
-            return False
-        for r in p.runs:
-            if not (r.text or '').strip():
-                continue
-            col = (r.format.color or '').upper().lstrip('#')
-            if col in _RED_COLORS:
-                return True
-            sz = r.format.font_size_pt or 0
-            if sz >= 36:
-                return True
-            if sz >= 28 and _ORG_SUFFIX_RE.search(p.text.strip()):
-                return True
+
+def _para_is_letterhead(p: Paragraph) -> bool:
+    """v2.18：发文机关标志段——居中且 run 为红色或字号 ≥ 36pt（28pt+机关后缀也算）。"""
+    if (p.format.alignment or '').lower() not in ('center', 'centre'):
         return False
+    for r in p.runs:
+        if not (r.text or '').strip():
+            continue
+        col = (r.format.color or '').upper().lstrip('#')
+        if col in _RED_COLORS:
+            return True
+        sz = r.format.font_size_pt or 0
+        if sz >= 36:
+            return True
+        if sz >= 28 and _ORG_SUFFIX_RE.search(p.text.strip()):
+            return True
+    return False
 
-    _lh_end_pos = -1  # 版头区（机关标志/文号）在 non_empty 中的最后位置
+
+def _para_is_title_cont(p: Paragraph) -> bool:
+    """v2.18：多行标题续行——紧随标题、同样居中大字、非冒号结尾。"""
+    text = p.text.strip()
+    if p.role or not text or text.endswith(('：', ':')):
+        return False
+    sizes = [r.format.font_size_pt for r in p.runs
+             if (r.text or '').strip() and r.format.font_size_pt]
+    big = bool(sizes) and max(sizes) >= 20
+    centered = (p.format.alignment or '').lower() in ('center', 'centre')
+    if centered and big:
+        return True
+    # 对齐方式由样式继承（段落未写 jc）时：同为 Word"标题"样式且字号 ≥ 20pt 视为续行
+    return bool(p.is_heading and p.heading_level == 0 and big)
+
+
+def _roles_cover_and_letterhead(non_empty: list) -> None:
+    """v2.19 封面标注 + v2.18 版头识别（机关标志/发文字号）+ 版头后标题定位。"""
     # v2.19：技术文档封面标注（"文档编号：DEMO-ITS-S-001""版本号：V1.0"）先标 role，
     # 避免文首短段落被当成公文大标题去比对二号字与居中
     for pos, (idx, p) in enumerate(non_empty[:10]):
@@ -393,6 +402,7 @@ def _assign_paragraph_roles(paragraphs: list[Paragraph]) -> None:
             p.role = 'notes'
             p.is_heading = False
             p.heading_level = None
+    _lh_end_pos = -1  # 版头区（机关标志/文号）在 non_empty 中的最后位置
     for pos, (idx, p) in enumerate(non_empty[:8]):
         text = p.text.strip()
         if _DOC_NUMBER_RE.match(text):
@@ -401,7 +411,7 @@ def _assign_paragraph_roles(paragraphs: list[Paragraph]) -> None:
             p.heading_level = None
             _lh_end_pos = max(_lh_end_pos, pos)
             continue
-        if _is_letterhead(p):
+        if _para_is_letterhead(p):
             p.role = 'letterhead'
             p.is_heading = False
             p.heading_level = None
@@ -415,7 +425,8 @@ def _assign_paragraph_roles(paragraphs: list[Paragraph]) -> None:
             if p.role:
                 continue
             centered = (p.format.alignment or '').lower() in ('center', 'centre')
-            big = any((r.format.font_size_pt or 0) >= 20 for r in p.runs if (r.text or '').strip())
+            big = any((r.format.font_size_pt or 0) >= 20
+                      for r in p.runs if (r.text or '').strip())
             if centered and not text.endswith(('：', ':')) and (big or (p.is_heading and p.heading_level == 0)):
                 p.role = 'title'
                 break
@@ -424,36 +435,29 @@ def _assign_paragraph_roles(paragraphs: list[Paragraph]) -> None:
                 break
             break  # 版头后第一段即标题；不是标题则不再向下找
 
-    # v2.18：多行标题续行（紧随标题、同样居中大字、非冒号结尾）同样标为 title，
-    # 否则第二行起会被当正文套用首行缩进/仿宋三号
-    def _is_title_cont(p: Paragraph) -> bool:
-        text = p.text.strip()
-        if p.role or not text or text.endswith(('：', ':')):
-            return False
-        sizes = [r.format.font_size_pt for r in p.runs if (r.text or '').strip() and r.format.font_size_pt]
-        big = bool(sizes) and max(sizes) >= 20
-        centered = (p.format.alignment or '').lower() in ('center', 'centre')
-        if centered and big:
-            return True
-        # 对齐方式由样式继承（段落未写 jc）时：同为 Word"标题"样式且字号 ≥ 20pt 视为续行
-        return bool(p.is_heading and p.heading_level == 0 and big)
 
+def _roles_title_continuation(non_empty: list) -> None:
+    """v2.18：多行标题续行（紧随标题、同样居中大字、非冒号结尾）同样标为 title，
+    否则第二行起会被当正文套用首行缩进/仿宋三号。"""
     _title_pos_now = next((i for i, (idx, p) in enumerate(non_empty) if p.role == 'title'), -1)
-    if _title_pos_now >= 0:
-        _title_style = non_empty[_title_pos_now][1].style_name
-        for pos in range(_title_pos_now + 1, min(_title_pos_now + 5, len(non_empty))):
-            idx, p = non_empty[pos]
-            if _is_title_cont(p) or (
-                    not p.role and p.style_name and p.style_name == _title_style
-                    and (p.format.alignment or '').lower() in ('center', 'centre')
-                    and not p.text.strip().endswith(('：', ':'))):
-                p.role = 'title'
-                p.is_heading = False
-                p.heading_level = None
-            else:
-                break
+    if _title_pos_now < 0:
+        return
+    _title_style = non_empty[_title_pos_now][1].style_name
+    for pos in range(_title_pos_now + 1, min(_title_pos_now + 5, len(non_empty))):
+        idx, p = non_empty[pos]
+        if _para_is_title_cont(p) or (
+                not p.role and p.style_name and p.style_name == _title_style
+                and (p.format.alignment or '').lower() in ('center', 'centre')
+                and not p.text.strip().endswith(('：', ':'))):
+            p.role = 'title'
+            p.is_heading = False
+            p.heading_level = None
+        else:
+            break
 
-    # 第一段非空段落 = 标题
+
+def _roles_first_title(non_empty: list) -> None:
+    """第一段非空段落 = 标题（v2.19：封面标注时不改判，改在封面段中定位标题）。"""
     first_idx, first_para = non_empty[0]
     if first_para.role:
         # v2.19：文首已是版头/封面标注（机关标志、发文字号、"文档编号：…"），
@@ -471,9 +475,10 @@ def _assign_paragraph_roles(paragraphs: list[Paragraph]) -> None:
                             if p.is_heading and p.heading_level == 0 and not p.role), None)
         (cover_title or first_para).role = 'title'
 
-    # 标题后的署名/日期（会议主持词模式：标题→署名→日期）
-    # 当文档以"标题→短文本（姓名）→短文本（日期）"开头时，
-    # 第二段为署名（speaker/author），第三段为日期。
+
+def _roles_speaker_signature(non_empty: list) -> None:
+    """标题后的署名/日期（会议主持词模式：标题→署名→日期）。"""
+    first_para = non_empty[0][1]
     signature_idx = -1
     if first_para.role == 'title' and len(non_empty) >= 2:
         second_idx, second_para = non_empty[1]
@@ -490,39 +495,41 @@ def _assign_paragraph_roles(paragraphs: list[Paragraph]) -> None:
             if not third_para.role and (_DATE_RE.match(thd) or _DATE_ALT_RE.match(thd)):
                 third_para.role = 'date'
 
-    # 日期、落款、抄送、印发：v2.18 起全文扫描（此前只看最后 6 段，红头文件后面带
-    # 版记/附件时成文日期落在窗口之外，落款整段被当作正文）
+
+def _roles_trailing_date_cc(non_empty: list) -> None:
+    """日期、抄送、印发：v2.18 起全文扫描（此前只看最后 6 段，红头文件后面带
+    版记/附件时成文日期落在窗口之外，落款整段被当作正文）。"""
     for i in range(len(non_empty) - 1, -1, -1):
         idx, para = non_empty[i]
         text = para.text.strip()
         if para.role:
             continue
-
         # 跳过修改说明汇总条目（含【修改】关键词）
         if '【修改' in text:
             continue
-
         # 日期（整段仅日期）
         if _DATE_RE.match(text) or _DATE_ALT_RE.match(text):
             para.role = 'date'
             continue
-
         # 抄送
         if _CC_RE.match(text):
             para.role = 'cc'
             continue
-
         # 印发
         if _PRINT_RE.match(text) or (_IMPRINT_LINE_RE.match(text) and i > len(non_empty) * 0.5):
             para.role = 'cc'
             continue
 
-    # 落款：日期前的短文本（< 20 字，或含机关关键词）——支持多行落款单位
-    # V2.3 修复：原实现只识别日期前一段；长单位名跨两行（如"XX民族传统体育运动会"换行"XX办公室"）
-    # 时只标最后一行，第一行被当 body 应用正文缩进。现从日期前一段向上连续扫描落款单位行。
-    # 收集附件说明内容（"附件：xxx"），用于把"附件标题"与"落款单位"区分开：
-    # 附件标题（heading 且带分页，或文本与附件说明一致）不是落款，扫描到此为止；
-    # 被 B-0 启发式误判为标题的居中落款单位行（如"XX民族传统体育运动会"）则照常标为 signature。
+
+def _roles_signature_blocks(paragraphs: list[Paragraph], non_empty: list) -> None:
+    """落款：日期前的短文本（< 20 字，或含机关关键词）——支持多行落款单位。
+
+    V2.3 修复：原实现只识别日期前一段；长单位名跨两行时只标最后一行，第一行被当
+    body 应用正文缩进。现从日期前一段向上连续扫描落款单位行。附件说明内容
+    （"附件：xxx"）用于把"附件标题"与"落款单位"区分开：附件标题（heading 且带分页，
+    或文本与附件说明一致）不是落款，扫描到此为止；被 B-0 启发式误判为标题的居中
+    落款单位行则照常标为 signature。
+    """
     _att_note_items: list[str] = []
     for _p in paragraphs:
         _pt = (_p.text or '').strip()
@@ -534,48 +541,52 @@ def _assign_paragraph_roles(paragraphs: list[Paragraph]) -> None:
                     _att_note_items.append(_seg)
 
     date_indices = [i for i, p in non_empty if p.role == 'date']
-    if date_indices:
-        date_idx = date_indices[-1]
-        date_pos = next((i for i, (idx, p) in enumerate(non_empty) if idx == date_idx), -1)
-        if date_pos > 0:
-            for i in range(date_pos - 1, -1, -1):
-                idx, para = non_empty[i]
-                text = para.text.strip()
-                # 已识别其他角色（如抄送/印发/attachment）→ 落款区到此为止
-                if para.role:
-                    break
-                # 句末标点结尾 = 正文收尾，不是落款单位
-                if not text or text[-1] in '。？！；，、':
-                    break
-                # 附件说明/附件标题（"附件："开头）不是落款
-                if text.startswith(('附件', '附：')):
-                    break
-                is_sig = False
-                if len(text) < 20:
-                    is_sig = True
-                elif any(kw in text for kw in ['人民政府', '委员会', '办公厅', '办公室', '管理局', '局', '部']):
-                    if len(text) < 40:
-                        is_sig = True
-                if not is_sig:
-                    break
-                # 续行是标题段：仅当是"附件标题"（带分页 或 文本与附件说明一致）才停止，
-                # 否则（如 B-0 误判的居中落款单位）继续标为 signature 并清除标题标记
-                if i < date_pos - 1 and para.is_heading:
-                    _pb = bool(getattr(para, "page_break", False))
-                    _matches_att = any(
-                        _seg and (_seg == text or _seg.endswith(text))
-                        for _seg in _att_note_items
-                    )
-                    if _pb or _matches_att:
-                        break
-                para.role = 'signature'
-                # P4 修复：居中署名段（如"陈龙"）可能被 B-0 启发式误判为标题，
-                # 落款区识别后清除标题标记，避免 optimize 套用标题格式破坏署名段
-                if para.is_heading:
-                    para.is_heading = False
-                    para.heading_level = None
+    if not date_indices:
+        return
+    date_idx = date_indices[-1]
+    date_pos = next((i for i, (idx, p) in enumerate(non_empty) if idx == date_idx), -1)
+    if date_pos <= 0:
+        return
+    for i in range(date_pos - 1, -1, -1):
+        idx, para = non_empty[i]
+        text = para.text.strip()
+        # 已识别其他角色（如抄送/印发/attachment）→ 落款区到此为止
+        if para.role:
+            break
+        # 句末标点结尾 = 正文收尾，不是落款单位
+        if not text or text[-1] in '。？！；，、':
+            break
+        # 附件说明/附件标题（"附件："开头）不是落款
+        if text.startswith(('附件', '附：')):
+            break
+        is_sig = False
+        if len(text) < 20:
+            is_sig = True
+        elif any(kw in text for kw in ['人民政府', '委员会', '办公厅', '办公室', '管理局', '局', '部']):
+            if len(text) < 40:
+                is_sig = True
+        if not is_sig:
+            break
+        # 续行是标题段：仅当是"附件标题"（带分页 或 文本与附件说明一致）才停止，
+        # 否则（如 B-0 误判的居中落款单位）继续标为 signature 并清除标题标记
+        if i < date_pos - 1 and para.is_heading:
+            _pb = bool(getattr(para, "page_break", False))
+            _matches_att = any(
+                _seg and (_seg == text or _seg.endswith(text))
+                for _seg in _att_note_items
+            )
+            if _pb or _matches_att:
+                break
+        para.role = 'signature'
+        # P4 修复：居中署名段（如"陈龙"）可能被 B-0 启发式误判为标题，
+        # 落款区识别后清除标题标记，避免 optimize 套用标题格式破坏署名段
+        if para.is_heading:
+            para.is_heading = False
+            para.heading_level = None
 
-    # 主送机关：标题后第一段，以冒号结尾（v2.18：不再限定"第二段"，红头文件标题前有版头区）
+
+def _roles_recipient(non_empty: list) -> None:
+    """主送机关：标题后第一段以冒号结尾（v2.18：不再限定"第二段"，红头文件标题前有版头区）。"""
     _title_pos = next((i for i, (idx, p) in enumerate(non_empty) if p.role == 'title'), -1)
     if _title_pos >= 0:
         for pos in range(_title_pos + 1, min(_title_pos + 3, len(non_empty))):
@@ -595,7 +606,9 @@ def _assign_paragraph_roles(paragraphs: list[Paragraph]) -> None:
             elif any(kw in text for kw in _RECIPIENT_KEYWORDS) and text.endswith(('：', ':')):
                 second_para.role = 'recipient'
 
-    # 附件（区分附件说明 vs 附件页标题）
+
+def _roles_attachments(non_empty: list) -> None:
+    """附件三连：附件说明/附件标题区分、附件页"附 件"标识、紧随的附件标题续行。"""
     # 附件标题（# 附件：，heading level 0，如"附件：报名表"）应标为 title，
     # 而非 attachment——否则 CHK-C027 会误把标题当附件说明查"左空二字"缩进。
     for pos, (idx, para) in enumerate(non_empty):
@@ -615,7 +628,8 @@ def _assign_paragraph_roles(paragraphs: list[Paragraph]) -> None:
                 if n_para.role:
                     continue
                 centered = (n_para.format.alignment or '').lower() in ('center', 'centre')
-                big = any((r.format.font_size_pt or 0) >= 20 for r in n_para.runs if (r.text or '').strip())
+                big = any((r.format.font_size_pt or 0) >= 20
+                          for r in n_para.runs if (r.text or '').strip())
                 if centered and (big or n_para.is_heading):
                     n_para.role = 'attachment_title'
                     n_para.is_heading = False
@@ -625,10 +639,12 @@ def _assign_paragraph_roles(paragraphs: list[Paragraph]) -> None:
     # v2.18：成文日期 / 版记 / 附件说明之后紧随的居中大字段 = 附件标题（可连续多行）
     _prev_role = None
     for idx, para in non_empty:
-        if para.role is None and _prev_role in ('date', 'cc', 'attachment', 'attachment_label', 'attachment_title'):
+        if para.role is None and _prev_role in ('date', 'cc', 'attachment',
+                                                'attachment_label', 'attachment_title'):
             text = para.text.strip()
             centered = (para.format.alignment or '').lower() in ('center', 'centre')
-            big = any((r.format.font_size_pt or 0) >= 20 for r in para.runs if (r.text or '').strip())
+            big = any((r.format.font_size_pt or 0) >= 20
+                      for r in para.runs if (r.text or '').strip())
             if centered and big and not text.endswith(('：', ':')):
                 para.role = 'attachment_title'
                 para.is_heading = False
@@ -636,21 +652,45 @@ def _assign_paragraph_roles(paragraphs: list[Paragraph]) -> None:
         if para.role:
             _prev_role = para.role
 
-    # v2.18：附注（函的"（联系人：…联系电话…）"）与表注（"注：…"）不是正文，
+
+def _roles_notes_and_annotation(non_empty: list) -> None:
+    """附注/表注（v2.18）与 AI 声明段（v2.18）不是正文，标为 notes/annotation。"""
+    # 附注（函的"（联系人：…联系电话…）"）与表注（"注：…"）不是正文，
     # 标为 notes 避免按正文首行缩进/字体去报错
     for idx, para in non_empty:
         if para.role is None and (_CONTACT_NOTE_RE.match(para.text.strip())
                                   or (_NOTE_RE.match(para.text.strip()) and len(para.text) < 200)):
             para.role = 'notes'
-
-    # AI 声明段（末尾批注，如"（内容由GongWen-skill-AI生成，仅供参考）"）
-    # 标记为 annotation 角色，避免 check 将其误判为正文并报格式违规
-    # v2.18：改用 identity.is_ai_declaration（同时识别 Agent 平台的通用声明，
-    # 且不再把正文里 merely 含"仅供参考"的段落误标为注释）
+    # AI 声明段（末尾批注）标为 annotation：v2.18 改用 identity.is_ai_declaration
+    # （同时识别 Agent 平台的通用声明，且不再把正文里 merely 含"仅供参考"的段落误标）
     from engine.core.document.identity import is_ai_declaration
     for idx, para in non_empty:
         if not para.role and is_ai_declaration(para.text):
             para.role = 'annotation'
+
+
+def _assign_paragraph_roles(paragraphs: list[Paragraph]) -> None:
+    """
+    后处理：为每个段落标注 role（角色）。
+    role 值: title / recipient / body / signature / date / attachment / cc / notes
+             letterhead（发文机关标志）/ doc_number（发文字号）/
+             attachment_label（附件页"附件"标识）/ attachment_title（附件标题）
+    """
+    non_empty = [(i, p) for i, p in enumerate(paragraphs) if p.text.strip()]
+    if not non_empty:
+        return
+
+    # 阶段顺序即优先级：版头/封面 → 标题续行 → 首段标题 → 主持词署名 →
+    # 全文日期/抄送 → 落款区 → 主送机关 → 附件 → 附注/AI 声明 → 兜底 body
+    _roles_cover_and_letterhead(non_empty)
+    _roles_title_continuation(non_empty)
+    _roles_first_title(non_empty)
+    _roles_speaker_signature(non_empty)
+    _roles_trailing_date_cc(non_empty)
+    _roles_signature_blocks(paragraphs, non_empty)
+    _roles_recipient(non_empty)
+    _roles_attachments(non_empty)
+    _roles_notes_and_annotation(non_empty)
 
     # 其余非空段落默认为 body
     for idx, para in non_empty:

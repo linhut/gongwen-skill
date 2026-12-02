@@ -1,0 +1,20 @@
+{
+  // (c) 2026 Jose AI — MIT License
+  // 审计 P2-A：类型检查基线模式。目标不是消灭存量错误，而是**冻结增量**：
+  // CI 用 scripts/check_pyright_baseline.mjs 对比本轮错误数，新增即失败。
+  // 存量错误整改随 P2-B 拆函数逐步消化，每消化一批就重新生成基线（数字只许变小）。
+  "include": ["engine", "gongwen", "scripts"],
+  "exclude": [
+    "**/__pycache__",
+    "build",
+    ".dist",
+    ".workbuddy",
+    "node_modules",
+    "tests"
+  ],
+  "typeCheckingMode": "basic",
+  "pythonVersion": "3.10",
+  // 运行时依赖仅 python-docx/pydantic/pyyaml/fonttools（可选）；缺 stub 的三方统一按宽松处理
+  "reportMissingImports": "warning",
+  "reportMissingTypeStubs": false
+}

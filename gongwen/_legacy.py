@@ -54,6 +54,7 @@ __version__ = "2.24.0"
 """
 import json  # noqa: E402
 import logging  # noqa: E402
+import re  # noqa: E402
 import sys  # noqa: E402
 from pathlib import Path  # noqa: E402
 
@@ -474,6 +475,447 @@ def cmd_generate(args):
     print(f"文档已生成: {out}")
 
 
+# ===== md2docx 阶段化子函数（审计 P2-B 拆分）=====
+# 纯代码移动：行为由全量测试套件 + manual_word_e2e 锁定，本段不含新逻辑。
+# 动机：cmd_md2docx 曾 504 行 / 圈复杂度 154，按生成管线阶段切出，主函数只留编排。
+
+_MD_SALUTATION_EXCLUDE_WORDS = (
+    '按照', '根据', '遵照', '依据', '为了', '为贯彻', '为落实', '为认真',
+    '为深入', '为切实', '为全面', '经', '据', '奉', '针对', '基于', '鉴于',
+    '综上', '为此', '对此', '结合', '围绕', '因此', '故', '由此可见', '从上述',
+)
+_MD_BOLD_LEADIN = {
+    # P2-18：领句段字体保持仿宋_GB2312（正文字体）仅加粗——用楷体会触发
+    # parser 楷体标题判定 / CHK-C004 正文字体误报
+    '一是': '仿宋_GB2312', '二是': '仿宋_GB2312', '三是': '仿宋_GB2312',
+    '四是': '仿宋_GB2312', '五是': '仿宋_GB2312',
+    '第一，': '仿宋_GB2312', '第二，': '仿宋_GB2312', '第三，': '仿宋_GB2312',
+    '一要': '仿宋_GB2312', '二要': '仿宋_GB2312', '三要': '仿宋_GB2312',
+}
+_MD_DATE_ONLY_RE = re.compile(r'^\s*\d{4}年\d{1,2}月\d{1,2}日\s*$')
+
+
+def _md2docx_read_input(args):
+    """读取输入（FIX-C001：utf-8-sig 剥 BOM——BOM 使 # 标题正则失配）。"""
+    input_src = args.input
+    if input_src == "-":
+        raw = sys.stdin.buffer.read()
+        return raw.decode("utf-8-sig"), "stdin"
+    return Path(input_src).read_text(encoding="utf-8-sig"), input_src
+
+
+def _md2docx_frontmatter(text, args, doc_type):
+    """解析 Front Matter；返回 (lines, doc_type, recipients, signer, doc_date, attachments)。
+
+    doc_type 变化时由调用方重载规则（v2.18 修复：FM 的 doc_type 此前被静默忽略）。
+    """
+    recipients = args.recipients or []
+    signer = args.signer or ""
+    doc_date = args.date or ""
+    attachments = args.attachments or []
+    lines = text.split("\n")
+    if lines and lines[0].strip() == "---":
+        end_idx = None
+        front_matter = {}
+        for i in range(1, len(lines)):
+            if lines[i].strip() == "---":
+                end_idx = i
+                break
+            if ":" in lines[i]:
+                key, _, val = lines[i].partition(":")
+                k = key.strip()
+                v = val.strip().strip('"').strip("'")
+                if v:
+                    front_matter[k] = v
+        if end_idx:
+            lines = lines[end_idx + 1:]
+            doc_type = front_matter.get("doc_type", doc_type)
+            recipients = front_matter.get("recipients", recipients)
+            signer = front_matter.get("signer", signer)
+            doc_date = front_matter.get("date", doc_date)
+            attachments = front_matter.get("attachments", attachments)
+    return lines, doc_type, recipients, signer, doc_date, attachments
+
+
+def _md2docx_typography(rules):
+    """v2.18：字号/行距/落款字体取自规则配置段——讲话稿/主持词为台前朗读件
+    （正文与各级标题 18pt、标题 24pt）；常规文种 16pt/22pt、行距 30pt（GB/T 9704）。"""
+    from types import SimpleNamespace
+    from engine.utils.parse import parse_pt as _ppt
+    _b = rules.get("body", {}) or {}
+    _t = rules.get("doc_title", {}) or {}
+    _s = rules.get("signature", {}) or {}
+    _d = rules.get("date", {}) or {}
+    return SimpleNamespace(
+        line=_ppt(_b.get("line_spacing", 30)) or 30.0,
+        body_pt=_ppt(_b.get("size", 16)) or 16.0,
+        title_pt=_ppt(_t.get("size", 22)) or 22.0,
+        sig_pt=_ppt(_s.get("size", 18)) or 18.0,
+        sig_font=_s.get("font", "仿宋_GB2312"),
+        date_pt=_ppt(_d.get("size", 16)) or 16.0,
+        date_font=_d.get("font", "仿宋_GB2312"),
+        date_align=_d.get("align", "right"),
+        sig_align=_s.get("align", "center"),
+    )
+
+
+def _md2docx_recipient_text(recipients):
+    """主送机关归一："各单位,各部门" → ["各单位","各部门"] → "各单位、各部门："。"""
+    rcp = recipients
+    if isinstance(rcp, str) and rcp:
+        rcp = [p.strip() for p in rcp.replace("，", ",").split(",") if p.strip()]
+    if isinstance(rcp, list) and rcp:
+        return "、".join(rcp) + "："
+    return ""
+
+
+def _md2docx_body_paragraphs(model, lines, typo):
+    """正文行 → 段落（每行一段，空行跳过）。"""
+    from engine.core.document.models import Paragraph, ParagraphFormat, Run, RunFormat
+    para_offset = len(model.paragraphs)
+    for i, line in enumerate(lines):
+        stripped = line.strip()
+        if not stripped:
+            continue
+        model.paragraphs.append(Paragraph(
+            index=para_offset + i, text=stripped, role="body",
+            runs=[Run(index=0, text=stripped, format=RunFormat())],
+            format=ParagraphFormat(alignment="justify", line_spacing_pt=typo.line),
+        ))
+
+
+def _md2docx_ensure_title(model, typo):
+    """Markdown 未用 # 标记标题时，自动将首个正文段落设为标题。"""
+    has_title = any(getattr(p, 'is_heading', False) and p.heading_level == 0
+                    for p in model.paragraphs)
+    if has_title:
+        return
+    for para in model.paragraphs:
+        if para.text.strip() and getattr(para, 'role', None) == 'body':
+            para.role = 'title'
+            para.is_heading = True
+            para.heading_level = 0
+            # 设置物理格式，确保 round-trip 后能被解析器正确识别
+            para.format.alignment = 'center'
+            for r in para.runs:
+                r.format.font_name = '方正小标宋简体'
+                r.format.font_size_pt = typo.title_pt
+            break
+
+
+def _md2docx_insert_recipient(model, rcp_text, typo):
+    """主送机关插到标题之后（V2.3：原先 append 在头部会排在标题前且与内联称呼重复）。"""
+    from engine.core.document.models import Paragraph, ParagraphFormat, Run, RunFormat
+    if not rcp_text:
+        return
+    _title_idx = next((i for i, _p in enumerate(model.paragraphs)
+                       if getattr(_p, 'is_heading', False) and _p.heading_level == 0), None)
+    if _title_idx is None:
+        return
+    # 标题后已有内联主送机关（role=recipient 或冒号结尾短文本且非导语）→ 原位覆盖去重
+    _existing_idx = None
+    for _j in range(_title_idx + 1, min(_title_idx + 5, len(model.paragraphs))):
+        _q = model.paragraphs[_j]
+        _qt = (_q.text or "").strip()
+        if not _qt:
+            continue
+        _looks_sal = (_q.role == "recipient") or (
+            _q.role in (None, "body")
+            and len(_qt) <= 50
+            and _qt.endswith(("：", ":"))
+            and not _qt.startswith(_MD_SALUTATION_EXCLUDE_WORDS)
+        )
+        if _looks_sal:
+            _existing_idx = _j
+        break  # 标题后第一个非空段若不像称呼段，不再继续找
+    if _existing_idx is not None:
+        _ep = model.paragraphs[_existing_idx]
+        _ep.text = rcp_text
+        _ep.role = "recipient"
+        if _ep.runs:
+            _ep.runs[0].text = rcp_text
+            _ep.runs[0].format.font_name = "仿宋_GB2312"
+            _ep.runs[0].format.font_size_pt = typo.body_pt
+        if _ep.format is None:
+            _ep.format = ParagraphFormat()
+        _ep.format.first_line_indent_pt = 0
+    else:
+        # 标题后没有称呼段 → 在标题后插入（平移后续表格锚点）
+        _pos = _title_idx + 1
+        for _t in model.tables:
+            if getattr(_t, 'insert_after_index', -1) >= _pos:
+                _t.insert_after_index += 1
+        model.paragraphs.insert(_pos, Paragraph(
+            index=_pos, text=rcp_text, role="recipient",
+            runs=[Run(index=0, text=rcp_text,
+                      format=RunFormat(font_name="仿宋_GB2312", font_size_pt=typo.body_pt))],
+            format=ParagraphFormat(alignment="justify", first_line_indent_pt=0,
+                                   line_spacing_pt=typo.line),
+        ))
+
+
+def _md2docx_bold_leadins(model, typo):
+    """领句加粗（"一是/二是/第一，"等；P2-18：字体保持正文仿宋仅加粗）。"""
+    from engine.core.document.models import Run, RunFormat
+    for para in model.paragraphs:
+        txt = para.text.strip()
+        matched = next((p for p in _MD_BOLD_LEADIN if txt.startswith(p)), None)
+        if not matched or not para.runs:
+            continue
+        pi = txt.find('。')
+        if pi == -1:
+            continue
+        lead_in, remaining = txt[:pi + 1], txt[pi + 1:]
+        if not remaining:
+            continue
+        para.runs[0].text = lead_in
+        para.runs[0].format.bold = True
+        para.runs[0].format.font_name = _MD_BOLD_LEADIN[matched]
+        para.runs[0].format.font_size_pt = typo.body_pt
+        # 余下部分沿用领句字体（一律仿宋正文），整段统一且符合 CHK-C004
+        para.runs.append(Run(
+            index=len(para.runs), text=remaining,
+            format=RunFormat(font_name=_MD_BOLD_LEADIN[matched], font_size_pt=typo.body_pt),
+        ))
+
+
+def _md2docx_signature_insert_pos(model):
+    """落款插入点：附件分页段（---）或附件标题（# 附件：）之前，默认文档末尾。"""
+    for _i, _p in enumerate(model.paragraphs):
+        _t = (_p.text or "").strip()
+        if (getattr(_p, "page_break", False)
+                or (getattr(_p, "is_heading", False) and _t.startswith("附件"))):
+            return _i
+    return len(model.paragraphs)
+
+
+def _md2docx_inline_signature(model, insert_pos, typo, signer, doc_date):
+    """正文内联落款识别与样式（V2.3）。
+
+    正文区末尾若直接写了署名行+日期行（"XX单位" + "YYYY年M月D日"），自动按
+    GB/T 9704 落款样式渲染；--signer/--date 提供时原位覆盖。
+    返回 (insert_pos, found)：识别到落款并补空行时 insert_pos 相应后移。
+    """
+    from engine.core.document.models import Paragraph, ParagraphFormat, Run, RunFormat
+    _inline_sig_idxs: list = []
+    _inline_date_idx = None
+    _body_end = insert_pos if insert_pos is not None else len(model.paragraphs)
+    _nonempty_idxs = [i for i in range(_body_end)
+                      if (model.paragraphs[i].text or "").strip()]
+    if _nonempty_idxs:
+        _li = _nonempty_idxs[-1]
+        if _MD_DATE_ONLY_RE.match(model.paragraphs[_li].text or ""):
+            _inline_date_idx = _li
+            # 从日期往前收集署名行：非标题、非称呼、非附件说明、非日期、
+            # 不以句末标点结尾、≤60 字（支持多行署名，最多 3 行）
+            for _k in range(len(_nonempty_idxs) - 2, max(len(_nonempty_idxs) - 5, -1), -1):
+                _i2 = _nonempty_idxs[_k]
+                _p2 = model.paragraphs[_i2]
+                _t2 = (_p2.text or "").strip()
+                if (getattr(_p2, "is_heading", False)
+                        or _p2.role in ("recipient", "salutation")
+                        or _t2.startswith(("附件：", "附："))
+                        or _MD_DATE_ONLY_RE.match(_t2)
+                        or len(_t2) > 60
+                        or _t2.endswith(("。", "！", "？", "；"))):
+                    break
+                _inline_sig_idxs.append(_i2)
+            _inline_sig_idxs.reverse()
+    # 首行署名必须是非空文本（防止把正文倒数第二段误当署名）
+    _inline_sig_found = False
+    if _inline_sig_idxs and _inline_date_idx is not None:
+        _t0 = (model.paragraphs[_inline_sig_idxs[0]].text or "").strip()
+        if _t0:
+            _inline_sig_found = True
+    if not _inline_sig_found:
+        return insert_pos, False
+
+    # 署名段前补足 2 个空行（GB/T 9704 落款区 P10）
+    _first_sig = _inline_sig_idxs[0]
+    _blanks = 0
+    _j = _first_sig - 1
+    while _j >= 0 and not (model.paragraphs[_j].text or "").strip():
+        _blanks += 1
+        _j -= 1
+    _need = max(0, 2 - _blanks)
+    if _need:
+        for _t_ in model.tables:
+            if getattr(_t_, 'insert_after_index', -1) >= _first_sig:
+                _t_.insert_after_index += _need
+        for _n in range(_need):
+            model.paragraphs.insert(_first_sig, Paragraph(
+                index=0, text="", role="body", runs=[],
+                format=ParagraphFormat(line_spacing_pt=typo.line)))
+        _inline_sig_idxs = [i + _need for i in _inline_sig_idxs]
+        if _inline_date_idx is not None:
+            _inline_date_idx += _need
+        insert_pos += _need  # 附件标题整体后移
+    # --signer/--date 覆盖（去重：不重复插入）
+    if signer:
+        _sp = model.paragraphs[_inline_sig_idxs[0]]
+        _sp.text = signer
+        _sp.runs = [Run(index=0, text=signer,
+                        format=RunFormat(font_name=typo.sig_font, font_size_pt=typo.sig_pt))]
+        if _sp.format is None:
+            _sp.format = ParagraphFormat()
+        _sp.format.alignment = "center"
+        _sp.format.first_line_indent_pt = 0
+        for _i2 in _inline_sig_idxs[1:]:
+            model.paragraphs[_i2].text = ""
+            model.paragraphs[_i2].runs = []
+    if doc_date and _inline_date_idx is not None:
+        _dp = model.paragraphs[_inline_date_idx]
+        _dp.text = doc_date
+        _dp.runs = [Run(index=0, text=doc_date,
+                        format=RunFormat(font_name=typo.date_font, font_size_pt=typo.date_pt))]
+        if _dp.format is None:
+            _dp.format = ParagraphFormat()
+        _dp.format.alignment = typo.date_align
+        _dp.format.first_line_indent_pt = 0
+    # 其余署名/日期段应用样式（渲染按 role 取样式；未覆盖文本的保留原文）
+    for _i2 in _inline_sig_idxs:
+        _p2 = model.paragraphs[_i2]
+        if not (_p2.text or "").strip():
+            continue
+        _p2.role = "signature"
+        if _p2.format is None:
+            _p2.format = ParagraphFormat()
+        _p2.format.alignment = typo.sig_align
+        _p2.format.first_line_indent_pt = 0
+        if not _p2.runs:
+            _p2.runs = [Run(index=0, text=_p2.text,
+                            format=RunFormat(font_name=typo.sig_font, font_size_pt=typo.sig_pt))]
+        for _r in _p2.runs:
+            _r.format.font_name = typo.sig_font
+            _r.format.font_size_pt = typo.sig_pt
+    if _inline_date_idx is not None:
+        _dp2 = model.paragraphs[_inline_date_idx]
+        _dp2.role = "date"
+        if _dp2.format is None:
+            _dp2.format = ParagraphFormat()
+        _dp2.format.alignment = typo.date_align
+        _dp2.format.first_line_indent_pt = 0
+        if not _dp2.runs:
+            _dp2.runs = [Run(index=0, text=_dp2.text,
+                             format=RunFormat(font_name=typo.date_font, font_size_pt=typo.date_pt))]
+        for _r in _dp2.runs:
+            _r.format.font_name = typo.date_font
+            _r.format.font_size_pt = typo.date_pt
+    return insert_pos, True
+
+
+def _md2docx_trailing_blocks(model, attachments, signer, doc_date, typo, inline_found):
+    """组装文档末尾附加段：附件说明（--attachments）+ 落款（署名前 2 空行）。
+
+    正文内联落款已识别（inline_found）时不再重复插入落款/日期。
+    """
+    from engine.core.document.models import Paragraph, ParagraphFormat, Run, RunFormat
+    new_paras: list = []
+
+    # 附件说明（编号已带"1."则不再重复加）
+    atts = attachments
+    if isinstance(atts, str) and atts:
+        atts = [atts]
+    if isinstance(atts, list) and atts:
+        _parts = []
+        for _i, _a in enumerate(atts):
+            _s = str(_a).strip()
+            if _s and _s[0].isdigit() and _s[1:2] in (".", "、"):
+                _parts.append(_s)
+            else:
+                _parts.append(f"{_i + 1}.{_s}")
+        att_text = "附件：" + "、".join(_parts)
+        # 去重（FIX）：正文已含附件说明则原位替换，避免重复生成两条
+        _existing_att = None
+        for _ep in model.paragraphs:
+            _et = (_ep.text or "").strip()
+            if (not getattr(_ep, "is_heading", False)
+                    and (_et.startswith("附件：") or _et.startswith("附："))):
+                _existing_att = _ep
+                break
+        if _existing_att is not None:
+            _existing_att.text = att_text
+            _existing_att.role = "attachment"
+            _existing_att.runs = [Run(index=0, text=att_text,
+                                      format=RunFormat(font_name="仿宋_GB2312",
+                                                       font_size_pt=typo.body_pt))]
+            if _existing_att.format is None:
+                _existing_att.format = ParagraphFormat()
+            _existing_att.format.alignment = "justify"
+            _existing_att.format.line_spacing_pt = 33
+        else:
+            new_paras.append(Paragraph(
+                index=0, text=att_text, role="attachment",
+                runs=[Run(index=0, text=att_text,
+                          format=RunFormat(font_name="仿宋_GB2312", font_size_pt=typo.body_pt))],
+                format=ParagraphFormat(alignment="justify", line_spacing_pt=typo.line),
+            ))
+
+    # 落款与日期（P10: 署名前 2 空行；P4: 署名段居中）；V2.3：内联落款已识别时不重复插入
+    if not inline_found:
+        if signer or doc_date:
+            for _ in range(2):
+                new_paras.append(Paragraph(
+                    index=0, text="", role="body",
+                    runs=[],
+                    format=ParagraphFormat(line_spacing_pt=typo.line),
+                ))
+        if signer:
+            new_paras.append(Paragraph(
+                index=0, text=signer, role="signature",
+                runs=[Run(index=0, text=signer,
+                          format=RunFormat(font_name=typo.sig_font, font_size_pt=typo.sig_pt))],
+                format=ParagraphFormat(alignment=typo.sig_align, line_spacing_pt=typo.line),
+            ))
+        if doc_date:
+            new_paras.append(Paragraph(
+                index=0, text=doc_date, role="date",
+                runs=[Run(index=0, text=doc_date,
+                          format=RunFormat(font_name=typo.date_font, font_size_pt=typo.date_pt))],
+                format=ParagraphFormat(alignment=typo.date_align, line_spacing_pt=typo.line),
+            ))
+    return new_paras
+
+
+def _md2docx_insert_blocks(model, new_paras, insert_pos):
+    """插入附加段并重排索引；插入点之后的表格锚点整体后移。"""
+    if not new_paras:
+        return
+    _shift = len(new_paras)
+    for _t in model.tables:
+        if _t.insert_after_index >= insert_pos:
+            _t.insert_after_index += _shift
+    model.paragraphs[insert_pos:insert_pos] = new_paras
+    for _i, _p in enumerate(model.paragraphs):
+        _p.index = _i
+
+
+def _md2docx_page_number(out, rules):
+    """FIX-B002：页码注入（默认样式取自 rules，回退单右双左 GB/T 9704）。"""
+    try:
+        _pn = {
+            "font": "宋体",
+            "size": 14,
+            "alignment": "right",  # 翻页模式（单右双左），GB/T 9704
+            "format": "- {PAGE} -",
+        }
+        for fr in (rules or {}).get("fix_rules", []):
+            if fr.get("action") == "set_page_number" and isinstance(fr.get("value"), dict):
+                _pv = fr["value"]
+                _pn["font"] = _pv.get("font", _pn["font"])
+                _pn["size"] = int(str(_pv.get("size", _pn["size"])).replace("pt", ""))
+                _pn["alignment"] = _pv.get("alignment", _pn["alignment"])
+                _pn["format"] = _pv.get("format", _pn["format"])
+                break
+        from engine.inject import inject_page_number
+        inject_page_number(str(out), {"enabled": True, **_pn})
+    except Exception as e:  # noqa: BLE001 - 页码是增强项，失败不阻断出文（已记入 diagnostics）
+        print(f"  ⚠️ 页码注入失败（{e}），跳过", file=sys.stderr)
+        from engine.diagnostics import add as _diag_add
+        _diag_add("page_number_inject_failed", "页码注入失败，已跳过",
+                  error=str(e)[:120])
+
+
 def cmd_md2docx(args):
     """
     将 Markdown 文本转为格式化的公文 .docx 文件。
@@ -493,7 +935,6 @@ def cmd_md2docx(args):
     from gongwen.md2docx_render import render_model_to_docx as _render_docx
     from engine.core.document.models import (
         DocumentModel, DocumentMetadata, PageSetup,
-        Paragraph, ParagraphFormat, Run, RunFormat,
     )
     from engine.core.document.modifier import convert_markdown
 
@@ -505,74 +946,21 @@ def cmd_md2docx(args):
     rules = _load_rules_with_overrides(doc_type, getattr(args, "config_overrides", ""))
     _rules_loaded_for = doc_type
 
-    # 读取输入（FIX-C001：utf-8-sig 自动剥离 BOM——BOM 字符使 Markdown # 号标题正则失配，
-    # BOM 和 # 被原样写入 docx；无 BOM 时 utf-8-sig 与 utf-8 完全一致）
-    text: str
-    source_desc: str
-    input_src = args.input
-    if input_src == "-":
-        raw = sys.stdin.buffer.read()
-        text = raw.decode("utf-8-sig")
-        source_desc = "stdin"
-    else:
-        text = Path(input_src).read_text(encoding="utf-8-sig")
-        source_desc = input_src
-
-    # 解析 Front Matter
-    recipients = args.recipients or []
-    signer = args.signer or ""
-    doc_date = args.date or ""
-    attachments = args.attachments or []
-
-    lines = text.split("\n")
-    if lines and lines[0].strip() == "---":
-        # 尝试提取 YAML front matter
-        end_idx = None
-        front_matter = {}
-        for i in range(1, len(lines)):
-            if lines[i].strip() == "---":
-                end_idx = i
-                break
-            if ":" in lines[i]:
-                key, _, val = lines[i].partition(":")
-                k = key.strip()
-                v = val.strip().strip('"').strip("'")
-                if v:
-                    front_matter[k] = v
-        if end_idx:
-            lines = lines[end_idx + 1:]
-            text = "\n".join(lines)
-            doc_type = front_matter.get("doc_type", doc_type)
-            recipients = front_matter.get("recipients", recipients)
-            signer = front_matter.get("signer", signer)
-            doc_date = front_matter.get("date", doc_date)
-            attachments = front_matter.get("attachments", attachments)
-            # v2.18 修复：Front Matter 的 doc_type 在规则加载之后才解析，此前被静默忽略
-            # （`doc_type: speech` 仍按 notice 排版，朗读件大字号失效）→ 类型变化即重载规则
-            if doc_type != _rules_loaded_for:
-                rules = _load_rules_with_overrides(doc_type, getattr(args, "config_overrides", ""))
-                _rules_loaded_for = doc_type
+    # 读取输入 + 解析 Front Matter（FIX-C001 剥 BOM；拆分见上方 _md2docx_* 子函数）
+    text, source_desc = _md2docx_read_input(args)
+    lines, doc_type, recipients, signer, doc_date, attachments = \
+        _md2docx_frontmatter(text, args, doc_type)
+    # v2.18 修复：Front Matter 的 doc_type 在规则加载之后才解析，此前被静默忽略
+    # （`doc_type: speech` 仍按 notice 排版，朗读件大字号失效）→ 类型变化即重载规则
+    if doc_type != _rules_loaded_for:
+        rules = _load_rules_with_overrides(doc_type, getattr(args, "config_overrides", ""))
+        _rules_loaded_for = doc_type
 
     # 加载规则获取页边距等
-
-    # v2.18：字号/行距/落款字体取自规则配置段，而非写死——
-    # 讲话稿/主持词（speech/host_speech）为台前朗读件：正文与各级标题 18pt、标题 24pt、
-    # 署名/日期楷体居中；常规印发文种仍为 16pt/22pt、行距 30pt（GB/T 9704 每面 22 行）。
-    from engine.utils.parse import parse_pt as _ppt
-    _b = rules.get("body", {}) or {}
-    _t = rules.get("doc_title", {}) or {}
-    _s = rules.get("signature", {}) or {}
-    _d = rules.get("date", {}) or {}
-    _line = _ppt(_b.get("line_spacing", 30)) or 30.0
-    _body_pt = _ppt(_b.get("size", 16)) or 16.0
-    _title_pt = _ppt(_t.get("size", 22)) or 22.0
-    _sig_pt = _ppt(_s.get("size", 18)) or 18.0
-    _sig_font = _s.get("font", "仿宋_GB2312")
-    _date_pt = _ppt(_d.get("size", 16)) or 16.0
-    _date_font = _d.get("font", "仿宋_GB2312")
-    _date_align = _d.get("align", "right")
-    _sig_align = _s.get("align", "center")
     margins = rules.get("page_setup", {}).get("margins", {})
+
+    # v2.18：字号/行距/落款字体取自规则配置段（见 _md2docx_typography）
+    typo = _md2docx_typography(rules)
 
     # 使用统一的解析工具（跨模块#3 修复：消除重复 _parse_margin/_parse_cm 实现）
     from utils.parse import parse_mm
@@ -595,321 +983,21 @@ def cmd_md2docx(args):
         ),
     )
 
-    # 主送机关（V2.3 修复：不再 append 在头部，延迟到标题确定后插入——
-    # 原先主送机关排在标题之前，且与正文内联主送机关重复）
-    rcp = recipients
-    if isinstance(rcp, str) and rcp:
-        # "各单位,各部门" → ["各单位", "各部门"]
-        parts = [p.strip() for p in rcp.replace("，", ",").split(",") if p.strip()]
-        rcp = parts
-    rcp_text = ""
-    if isinstance(rcp, list) and rcp:
-        rcp_text = "、".join(rcp) + "："
-
-    # 正文行：每行一个段落
-    para_offset = len(model.paragraphs)
-    for i, line in enumerate(lines):
-        stripped = line.strip()
-        if not stripped:
-            continue
-        model.paragraphs.append(Paragraph(
-            index=para_offset + i, text=stripped, role="body",
-            runs=[Run(index=0, text=stripped, format=RunFormat())],
-            format=ParagraphFormat(alignment="justify", line_spacing_pt=_line),
-        ))
-
-    # 执行 Markdown 转换（#标题 → 标题样式，**加粗** → bold，|表格| → Word 表格）
+    # 主送机关文本归一 + 正文段落 + Markdown 转换 + 标题兜底（V2.3/P2-18 修复见各子函数）
+    rcp_text = _md2docx_recipient_text(recipients)
+    _md2docx_body_paragraphs(model, lines, typo)
     changes = convert_markdown(model, rules)
+    _md2docx_ensure_title(model, typo)
+    _md2docx_insert_recipient(model, rcp_text, typo)
+    _md2docx_bold_leadins(model, typo)
 
-    # 若 Markdown 未用 # 标记标题，自动将首个正文段落设为标题
-    has_title = any(getattr(p, 'is_heading', False) and p.heading_level == 0 for p in model.paragraphs)
-    if not has_title:
-        for para in model.paragraphs:
-            if para.text.strip() and getattr(para, 'role', None) == 'body':
-                para.role = 'title'
-                para.is_heading = True
-                para.heading_level = 0
-                # 设置物理格式，确保 round-trip 后能被解析器正确识别
-                para.format.alignment = 'center'
-                for r in para.runs:
-                    r.format.font_name = '方正小标宋简体'
-                    r.format.font_size_pt = _title_pt
-                break
-
-    # 主送机关：插入到标题之后（V2.3 修复——原先 append 在头部，主送机关会排在标题
-    # 之前，且与正文内联主送机关重复，导致 parser 误判标题/optimize 标题带首行缩进）
-    _SALUTATION_EXCLUDE_WORDS = (
-        '按照', '根据', '遵照', '依据', '为了', '为贯彻', '为落实', '为认真',
-        '为深入', '为切实', '为全面', '经', '据', '奉', '针对', '基于', '鉴于',
-        '综上', '为此', '对此', '结合', '围绕', '因此', '故', '由此可见', '从上述',
-    )
-    if rcp_text:
-        _title_idx = next((i for i, _p in enumerate(model.paragraphs)
-                           if getattr(_p, 'is_heading', False) and _p.heading_level == 0), None)
-        if _title_idx is not None:
-            # 标题后已有内联主送机关（role=recipient 或以冒号结尾的短文本且非导语）→ 去重
-            _existing_idx = None
-            for _j in range(_title_idx + 1, min(_title_idx + 5, len(model.paragraphs))):
-                _q = model.paragraphs[_j]
-                _qt = (_q.text or "").strip()
-                if not _qt:
-                    continue
-                _looks_sal = (_q.role == "recipient") or (
-                    _q.role in (None, "body")
-                    and len(_qt) <= 50
-                    and _qt.endswith(("：", ":"))
-                    and not _qt.startswith(_SALUTATION_EXCLUDE_WORDS)
-                )
-                if _looks_sal:
-                    _existing_idx = _j
-                break  # 标题后第一个非空段若不像称呼段，不再继续找
-            if _existing_idx is not None:
-                _ep = model.paragraphs[_existing_idx]
-                _ep.text = rcp_text
-                _ep.role = "recipient"
-                if _ep.runs:
-                    _ep.runs[0].text = rcp_text
-                    _ep.runs[0].format.font_name = "仿宋_GB2312"
-                    _ep.runs[0].format.font_size_pt = _body_pt
-                if _ep.format is None:
-                    _ep.format = ParagraphFormat()
-                _ep.format.first_line_indent_pt = 0
-            else:
-                # 标题后没有称呼段 → 在标题后插入（平移后续表格锚点）
-                _pos = _title_idx + 1
-                for _t in model.tables:
-                    if getattr(_t, 'insert_after_index', -1) >= _pos:
-                        _t.insert_after_index += 1
-                model.paragraphs.insert(_pos, Paragraph(
-                    index=_pos, text=rcp_text, role="recipient",
-                    runs=[Run(index=0, text=rcp_text, format=RunFormat(font_name="仿宋_GB2312", font_size_pt=_body_pt))],
-                    format=ParagraphFormat(alignment="justify", first_line_indent_pt=0, line_spacing_pt=_line),
-                ))
-
-    # 领句加粗（路径 C 生成公文时，Markdown 中的"一是/二是/第一/第二"等领句自动加粗）
-    _BOLD_LEADIN = {
-        # P2-18 修复：一是/二是 领句段是"编号列举正文"，字体保持仿宋_GB2312（正文字体），
-        # 仅领句加粗；不再使用楷体（楷体是二级标题字体，正文领句用楷体会触发
-        # parser 楷体标题判定 / CHK-C004 正文字体误报）
-        '一是': '仿宋_GB2312', '二是': '仿宋_GB2312', '三是': '仿宋_GB2312',
-        '四是': '仿宋_GB2312', '五是': '仿宋_GB2312',
-        '第一，': '仿宋_GB2312', '第二，': '仿宋_GB2312', '第三，': '仿宋_GB2312',
-        '一要': '仿宋_GB2312', '二要': '仿宋_GB2312', '三要': '仿宋_GB2312',
-    }
-    for para in model.paragraphs:
-        txt = para.text.strip()
-        matched = next((p for p in _BOLD_LEADIN if txt.startswith(p)), None)
-        if not matched or not para.runs:
-            continue
-        pi = txt.find('。')
-        if pi == -1:
-            continue
-        lead_in, remaining = txt[:pi + 1], txt[pi + 1:]
-        if not remaining:
-            continue
-        para.runs[0].text = lead_in
-        para.runs[0].format.bold = True
-        para.runs[0].format.font_name = _BOLD_LEADIN[matched]
-        para.runs[0].format.font_size_pt = _body_pt
-        # 领句加粗的余下部分沿用领句字体（一律仿宋_GB2312 正文字体），
-        # 使整段字体统一且保持正文字体，符合 CHK-C004 正文字体要求
-        para.runs.append(Run(
-            index=len(para.runs), text=remaining,
-            format=RunFormat(font_name=_BOLD_LEADIN[matched], font_size_pt=_body_pt),
-        ))
-
-    # 落款与附件说明：插入到正文之后、附件分页/附件标题（# 附件：）之前，
-    # 而非 append 到文档末尾——否则"落款后附表"时表格会被插到落款之前（定位缺陷修复）
-    insert_pos = len(model.paragraphs)  # 默认：文档末尾
-    for _i, _p in enumerate(model.paragraphs):
-        _t = (_p.text or "").strip()
-        # 优先锚定附件分页段（---），其次附件标题（# 附件：），落款插在其之前
-        if (getattr(_p, "page_break", False)
-                or (getattr(_p, "is_heading", False) and _t.startswith("附件"))):
-            insert_pos = _i
-            break
-
-    # 正文内联落款识别（V2.3 新增）：正文区末尾若直接写了署名行+日期行
-    # （"XX单位" + "YYYY年M月D日"），自动标记为 signature/date 角色并按 GB/T 9704
-    # 落款样式渲染（此前被当作普通正文 JUSTIFY+首行缩进，与 parser 识别结果不一致）。
-    # 扫描范围限定在 insert_pos（附件分页/标题）之前；--signer/--date 已提供时原位覆盖。
-    import re as _re
-    _DATE_ONLY_RE = _re.compile(r'^\s*\d{4}年\d{1,2}月\d{1,2}日\s*$')
-    _inline_sig_found = False
-    _inline_sig_idxs: list = []
-    _inline_date_idx = None
-    _body_end = insert_pos if insert_pos is not None else len(model.paragraphs)
-    _nonempty_idxs = [i for i in range(_body_end)
-                      if (model.paragraphs[i].text or "").strip()]
-    if _nonempty_idxs:
-        _li = _nonempty_idxs[-1]
-        if _DATE_ONLY_RE.match(model.paragraphs[_li].text or ""):
-            _inline_date_idx = _li
-            # 从日期往前收集署名行：非标题、非称呼、非附件说明、非日期、
-            # 不以句末标点结尾、≤60 字（支持多行署名，最多 3 行）
-            for _k in range(len(_nonempty_idxs) - 2, max(len(_nonempty_idxs) - 5, -1), -1):
-                _i2 = _nonempty_idxs[_k]
-                _p2 = model.paragraphs[_i2]
-                _t2 = (_p2.text or "").strip()
-                if (getattr(_p2, "is_heading", False)
-                        or _p2.role in ("recipient", "salutation")
-                        or _t2.startswith(("附件：", "附："))
-                        or _DATE_ONLY_RE.match(_t2)
-                        or len(_t2) > 60
-                        or _t2.endswith(("。", "！", "？", "；"))):
-                    break
-                _inline_sig_idxs.append(_i2)
-            _inline_sig_idxs.reverse()
-    if _inline_sig_idxs and _inline_date_idx is not None:
-        # 首行署名必须是非空文本（防止把正文倒数第二段误当署名）
-        _t0 = (model.paragraphs[_inline_sig_idxs[0]].text or "").strip()
-        if _t0:
-            _inline_sig_found = True
-    if _inline_sig_found:
-        # 署名段前补足 2 个空行（GB/T 9704 落款区 P10）
-        _first_sig = _inline_sig_idxs[0]
-        _blanks = 0
-        _j = _first_sig - 1
-        while _j >= 0 and not (model.paragraphs[_j].text or "").strip():
-            _blanks += 1
-            _j -= 1
-        _need = max(0, 2 - _blanks)
-        if _need:
-            for _t_ in model.tables:
-                if getattr(_t_, 'insert_after_index', -1) >= _first_sig:
-                    _t_.insert_after_index += _need
-            for _n in range(_need):
-                model.paragraphs.insert(_first_sig, Paragraph(
-                    index=0, text="", role="body", runs=[],
-                    format=ParagraphFormat(line_spacing_pt=_line)))
-            _inline_sig_idxs = [i + _need for i in _inline_sig_idxs]
-            if _inline_date_idx is not None:
-                _inline_date_idx += _need
-            insert_pos += _need  # 附件标题整体后移
-        # --signer/--date 覆盖（去重：不重复插入）
-        if signer:
-            _sp = model.paragraphs[_inline_sig_idxs[0]]
-            _sp.text = signer
-            _sp.runs = [Run(index=0, text=signer, format=RunFormat(font_name=_sig_font, font_size_pt=_sig_pt))]
-            if _sp.format is None:
-                _sp.format = ParagraphFormat()
-            _sp.format.alignment = "center"
-            _sp.format.first_line_indent_pt = 0
-            for _i2 in _inline_sig_idxs[1:]:
-                model.paragraphs[_i2].text = ""
-                model.paragraphs[_i2].runs = []
-        if doc_date and _inline_date_idx is not None:
-            _dp = model.paragraphs[_inline_date_idx]
-            _dp.text = doc_date
-            _dp.runs = [Run(index=0, text=doc_date, format=RunFormat(font_name=_date_font, font_size_pt=_date_pt))]
-            if _dp.format is None:
-                _dp.format = ParagraphFormat()
-            _dp.format.alignment = _date_align
-            _dp.format.first_line_indent_pt = 0
-        # 其余署名/日期段应用样式（渲染按 role 取样式；未覆盖文本的保留原文）
-        for _i2 in _inline_sig_idxs:
-            _p2 = model.paragraphs[_i2]
-            if not (_p2.text or "").strip():
-                continue
-            _p2.role = "signature"
-            if _p2.format is None:
-                _p2.format = ParagraphFormat()
-            _p2.format.alignment = _sig_align
-            _p2.format.first_line_indent_pt = 0
-            if not _p2.runs:
-                _p2.runs = [Run(index=0, text=_p2.text, format=RunFormat(font_name=_sig_font, font_size_pt=_sig_pt))]
-            for _r in _p2.runs:
-                _r.format.font_name = _sig_font
-                _r.format.font_size_pt = _sig_pt
-        if _inline_date_idx is not None:
-            _dp2 = model.paragraphs[_inline_date_idx]
-            _dp2.role = "date"
-            if _dp2.format is None:
-                _dp2.format = ParagraphFormat()
-            _dp2.format.alignment = _date_align
-            _dp2.format.first_line_indent_pt = 0
-            if not _dp2.runs:
-                _dp2.runs = [Run(index=0, text=_dp2.text,
-                                 format=RunFormat(font_name=_date_font, font_size_pt=_date_pt))]
-            for _r in _dp2.runs:
-                _r.format.font_name = _date_font
-                _r.format.font_size_pt = _date_pt
-
-    # 组装待插入段落：附件说明 → 落款（署名前 2 空行）
-    new_paras: list = []
-
-    # 附件说明（--attachments；编号已带"1."则不再重复加）
-    atts = attachments
-    if isinstance(atts, str) and atts:
-        atts = [atts]
-    if isinstance(atts, list) and atts:
-        _parts = []
-        for _i, _a in enumerate(atts):
-            _s = str(_a).strip()
-            if _s and _s[0].isdigit() and _s[1:2] in (".", "、"):
-                _parts.append(_s)
-            else:
-                _parts.append(f"{_i + 1}.{_s}")
-        att_text = "附件：" + "、".join(_parts)
-        # 去重（FIX）：若正文已含附件说明（"附件：/附："开头、非标题段），
-        # 则原位替换其文本，避免与 --attachments 重复生成两条附件说明
-        _existing_att = None
-        for _ep in model.paragraphs:
-            _et = (_ep.text or "").strip()
-            if (not getattr(_ep, "is_heading", False)
-                    and (_et.startswith("附件：") or _et.startswith("附："))):
-                _existing_att = _ep
-                break
-        if _existing_att is not None:
-            _existing_att.text = att_text
-            _existing_att.role = "attachment"
-            _existing_att.runs = [Run(index=0, text=att_text,
-                                      format=RunFormat(font_name="仿宋_GB2312", font_size_pt=_body_pt))]
-            if _existing_att.format is None:
-                _existing_att.format = ParagraphFormat()
-            _existing_att.format.alignment = "justify"
-            _existing_att.format.line_spacing_pt = 33
-        else:
-            new_paras.append(Paragraph(
-                index=0, text=att_text, role="attachment",
-                runs=[Run(index=0, text=att_text, format=RunFormat(font_name="仿宋_GB2312", font_size_pt=_body_pt))],
-                format=ParagraphFormat(alignment="justify", line_spacing_pt=_line),
-            ))
-
-    # 落款与日期（P10: 署名前增加2个空行；P4: 署名段居中 18pt）
-    # V2.3：正文内联落款已识别（_inline_sig_found）时不再重复插入——
-    # 空行与署名/日期样式已由识别块处理；--signer/--date 文本也已原位覆盖
-    if not _inline_sig_found:
-        if signer or doc_date:
-            for _ in range(2):
-                new_paras.append(Paragraph(
-                    index=0, text="", role="body",
-                    runs=[],
-                    format=ParagraphFormat(line_spacing_pt=_line),
-                ))
-        if signer:
-            new_paras.append(Paragraph(
-                index=0, text=signer, role="signature",
-                runs=[Run(index=0, text=signer, format=RunFormat(font_name=_sig_font, font_size_pt=_sig_pt))],
-                format=ParagraphFormat(alignment=_sig_align, line_spacing_pt=_line),
-            ))
-        if doc_date:
-            new_paras.append(Paragraph(
-                index=0, text=doc_date, role="date",
-                runs=[Run(index=0, text=doc_date, format=RunFormat(font_name=_date_font, font_size_pt=_date_pt))],
-                format=ParagraphFormat(alignment=_date_align, line_spacing_pt=_line),
-            ))
-
-    if new_paras:
-        # 插入点之后的表格锚点整体后移（保持"表格跟在锚点段落之后"不变）
-        _shift = len(new_paras)
-        for _t in model.tables:
-            if _t.insert_after_index >= insert_pos:
-                _t.insert_after_index += _shift
-        # 插入段落并统一重排索引
-        model.paragraphs[insert_pos:insert_pos] = new_paras
-        for _i, _p in enumerate(model.paragraphs):
-            _p.index = _i
+    # 落款/附件：插入到附件分页或附件标题之前（定位缺陷修复），各阶段见子函数
+    insert_pos = _md2docx_signature_insert_pos(model)
+    insert_pos, inline_sig_found = _md2docx_inline_signature(
+        model, insert_pos, typo, signer, doc_date)
+    new_paras = _md2docx_trailing_blocks(
+        model, attachments, signer, doc_date, typo, inline_sig_found)
+    _md2docx_insert_blocks(model, new_paras, insert_pos)
 
     # 生成 docx（P1: --no-ai-declaration 跳过 AI 声明段）
     # AI 生成内容通病修复：去除句前空格 + 统一文字颜色为黑色（md2docx 不走规则引擎，手动调用）
@@ -924,31 +1012,7 @@ def cmd_md2docx(args):
     # 既定方案：直接按 GB/T 9704 渲染初稿（python-docx 直写，不走通用管线）
     _render_docx(model, str(out), rules=rules,
                  no_ai_declaration=getattr(args, "no_ai_declaration", False))
-
-    # FIX-B002：md2docx 补充页码注入（默认从 rules 读取，回退到单位排版规范）
-    try:
-        # 页码默认样式取自 rules（FIX-C025 修复规则的值），若 rules 未定义则用硬编码回退
-        _pn = {
-            "font": "宋体",
-            "size": 14,
-            "alignment": "right",  # 翻页模式（单右双左），GB/T 9704
-            "format": "- {PAGE} -",
-        }
-        for fr in (rules or {}).get("fix_rules", []):
-            if fr.get("action") == "set_page_number" and isinstance(fr.get("value"), dict):
-                _pv = fr["value"]
-                _pn["font"] = _pv.get("font", _pn["font"])
-                _pn["size"] = int(str(_pv.get("size", _pn["size"])).replace("pt", ""))
-                _pn["alignment"] = _pv.get("alignment", _pn["alignment"])
-                _pn["format"] = _pv.get("format", _pn["format"])
-                break
-        from engine.inject import inject_page_number
-        inject_page_number(str(out), {"enabled": True, **_pn})
-    except Exception as e:  # noqa: BLE001 - 页码是增强项，失败不阻断出文（已记入 diagnostics）
-        print(f"  ⚠️ 页码注入失败（{e}），跳过", file=sys.stderr)
-        from engine.diagnostics import add as _diag_add
-        _diag_add("page_number_inject_failed", "页码注入失败，已跳过",
-                  error=str(e)[:120])
+    _md2docx_page_number(out, rules)  # FIX-B002：页码注入（含 diagnostics 留痕）
 
     # 可选：字体子集嵌入（收文方没装仿宋/楷体也能原样显示）
     _font_embed = None
