@@ -178,22 +178,460 @@ def _run_tracked_change_mode(args, changes, out_name):
         return
 
 
+def _tracked_content_suggestions(args, changes):
+    """批注建议（L2：category 优先，语义类别决定角色）。
+
+    v2.26 自 _run_tracked_mode 内联块拆出（纯代码移动，行为不变）。
+    B7/B14：超长原文提取最小差异片段作锚定；B9：事实核验前缀防重复；
+    B31：tracked 模式批注嵌入 perspective。
+    """
+    from engine.core.document.annotator import CommentSuggestion
+    from engine.core.document.reviewer_comments import resolve_role
+
+    suggestions = []
+    for c in changes:
+        category, author = resolve_role(c)
+        reason = c.get("reason", "") or ""
+        orig_text = c.get("original_text", "") or ""
+        opt_text = c.get("optimized_text", "") or ""
+        # B7/B14 修复：超长 original_text（>100字）提取最小差异片段作为批注锚定范围与文本
+        anchor_start = 0
+        anchor_end = len(orig_text)
+        if len(orig_text) > 100 and orig_text != opt_text:
+            import difflib as _dfl
+            changed_spans = [op for op in _dfl.SequenceMatcher(
+                None, orig_text, opt_text).get_opcodes() if op[0] != 'equal']
+            if changed_spans:
+                first_change = changed_spans[0]
+                anchor_start = max(0, first_change[1] - 10)
+                anchor_end = min(len(orig_text), first_change[2] + 10)
+        # B14 修复：批注文本引用超长原文时截取变更片段，避免整段原文入批注
+        text_orig = orig_text
+        if len(orig_text) > 100:
+            text_orig = orig_text[anchor_start:anchor_end] + "…"
+        # B9 修复：reason 已含【事实核验⚠️】前缀时不重复添加
+        if category == "事实核验":
+            if reason.startswith("【事实核验⚠️】"):
+                comment_text = f"{text_orig} → {opt_text}：{reason}"
+            else:
+                comment_text = f"【事实核验⚠️】{text_orig} → {opt_text}：{reason}"
+        elif category == "风格优化":
+            # R1 修复：风格增强已自动应用，批注标注"已自动应用"
+            comment_text = f"【已自动应用】{text_orig} → {opt_text}｜{reason}"
+        else:
+            comment_text = f"建议修改：{opt_text}｜{reason}"
+        ref = c.get("reference", "")
+        if ref:
+            comment_text += f"｜依据：{ref}"
+        # B31 修复：tracked 模式批注嵌入 perspective（优化视角/风格方向）
+        _persp = getattr(args, 'perspective', '')
+        if _persp:
+            comment_text += f"｜视角：{_persp}"
+        suggestions.append(CommentSuggestion(
+            para_index=c.get("paragraph_index", 0),
+            start_offset=anchor_start,
+            end_offset=anchor_end,
+            comment_text=comment_text,
+            category=category,
+            author=author,
+        ))
+    return suggestions
+
+
+def _tracked_output_tasks(args, changes, style_name, style_prompt, content_rules, doc_type):
+    """V1：--output-tasks 模式——收集待 Agent 处理任务输出 JSON，跳过核验/风格批注注入。
+
+    v2.26 自 _run_tracked_mode 内联块拆出（纯代码移动，行为不变）。
+    路径B v2 增强版：复用结构/焦点检查能力，输出段落角色/规则摘要/风格评分。
+    失败仅警告并继续默认流程（不阻塞主流程）。
+    """
+    try:
+        # P2-7 修复：顶层已导入 json，删除冗余 import json as _json
+        # 实体提取（不做互联网核验，交 Agent）
+        from engine.fact_check import extract_entities_hybrid
+        from engine.core.document.parser import parse_docx as _fc_parse
+        _fc_model = _fc_parse(str(args.input))
+        _fc_paras = [p.text for p in _fc_model.paragraphs]
+        _entities = extract_entities_hybrid(_fc_paras)
+        entity_tasks = []
+        for e in _entities:
+            if e.entity_type not in ('person', 'org'):
+                continue
+            entity_tasks.append({
+                "entity_name": e.entity_name,
+                "entity_type": e.entity_type,
+                "paragraph_index": e.paragraph_index,
+                "doc_attribute": e.doc_attribute,
+                "doc_context": e.doc_context or (e.context or ""),
+                "hint": "请核验此" + ("人员职务" if e.entity_type == "person" else "机构全称") + "是否正确，如不正确请提供正确值及权威来源",
+            })
+        # ====== 路径B v2：增强版 --output-tasks（复用已有检查能力，数据驱动） ======
+        from engine.structure_checker import check_structure
+        from engine.focus_checker import run_focus_checks
+
+        # 段落角色推断（复用 _locate_section + _SECTION_KEYWORDS，不硬编码）
+        _fc_simple_paras = [_SimplePara(t) for t in _fc_paras]
+        paragraph_roles = _infer_paragraph_roles(doc_type, content_rules, _fc_paras)
+
+        # 结构/焦点检查（复用已有检查能力）
+        struct_issues = check_structure(_fc_simple_paras, content_rules.get("structure", []))
+        focus_issues = run_focus_checks(_fc_simple_paras, content_rules.get("focus_checks", []), doc_type)
+
+        # 风格评分（数据驱动）
+        style_scores = _compute_style_scores(
+            _fc_paras, content_rules, paragraph_roles,
+            # P1-4 修复：paragraph_index 为 None 时不再转 -1（-1 会被误关联到段落），
+            # 保留 None 由 _compute_style_scores 内部统一处理
+            [{"severity": i.severity, "section_name": i.section_name,
+              "issue_type": i.issue_type, "message": i.message,
+              "elements": i.elements, "paragraph_index": i.paragraph_index}
+             for i in struct_issues],
+            [{"severity": i.severity, "check_name": i.check_name,
+              "message": i.message, "paragraph_index": i.paragraph_index}
+             for i in focus_issues],
+            changes,
+            style_prompt=style_prompt,  # E2：传入风格提示词供偏差方向提示
+        )
+
+        tasks_data = {
+            "version": 2,  # v2: 增强版
+            "document": Path(args.input).name,
+            "doc_type": doc_type,
+            "style_name": style_name,
+            "perspective": getattr(args, 'perspective', ''),  # P2 修复：优化视角/风格方向（供 Agent 回填参考）
+            "tasks": [
+                {"task_id": "fact_check", "entities": entity_tasks},
+                {
+                    "task_id": "style_enhance",
+                    "style_name": style_name,
+                    "style_prompt": style_prompt,
+                    # ====== 新增：上下文信号（与路径C对齐） ======
+                    "doc_type_display": content_rules.get("doc_type_display", doc_type),
+                    "paragraph_roles": paragraph_roles,
+                    "content_rules_summary": {
+                        "doc_type_display": content_rules.get("doc_type_display", doc_type),
+                        "structure": [
+                            {
+                                "name": s.get("name"),
+                                "required": s.get("required", False),
+                                "elements": s.get("elements", []),
+                                "modes": [
+                                    {"name": m.get("name"), "elements": m.get("elements", []),
+                                     "logic": m.get("logic", "")}
+                                    for m in s.get("modes", [])
+                                ] if s.get("modes") else None,
+                            }
+                            for s in content_rules.get("structure", [])
+                        ],
+                        "focus_checks": content_rules.get("focus_checks", []),
+                        "skip_checks": content_rules.get("skip_checks", []),
+                        "title_patterns": [
+                            {"name": tp.get("name"), "template": tp.get("template"),
+                             "example": tp.get("example"), "applicable": tp.get("applicable")}
+                            for tp in content_rules.get("title_patterns", [])
+                        ],
+                    },
+                    "structure_issues": [
+                        {"issue_id": f"{i.section_name}:{i.issue_type}",  # E3：唯一标识，供 Agent 引用
+                         "severity": i.severity, "section_name": i.section_name,
+                         "issue_type": i.issue_type, "message": i.message,
+                         "missing_elements": i.elements,
+                         "paragraph_index": i.paragraph_index if i.paragraph_index is not None else -1}  # B25
+                        for i in struct_issues
+                    ],
+                    "focus_check_issues": [
+                        {"severity": i.severity, "check_name": i.check_name,
+                         "message": i.message,
+                         "paragraph_index": i.paragraph_index if i.paragraph_index is not None else -1}  # B25
+                        for i in focus_issues
+                    ],
+                    "style_scores": style_scores,
+                    # ====== 已有变更完整摘要（不再截断30字符） ======
+                    "existing_changes": [
+                        {"paragraph_index": c.get("paragraph_index", 0),
+                         "original_text": c.get("original_text", ""),
+                         "optimized_text": c.get("optimized_text", ""),
+                         "category": c.get("category", ""),
+                         "reason": c.get("reason", "")}
+                        for c in changes
+                    ],
+                    # ====== 原有字段保留 ======
+                    "paragraphs": [{"index": i, "text": t} for i, t in enumerate(_fc_paras) if t.strip()],
+                    "hint": (
+                        "请根据风格要求对文档提出风格级优化建议，不要与已有变更重复。\n"
+                        "建议策略：\n"
+                        "1. 优先关注 paragraph_roles 中有 missing_elements 的段落，补充缺失要素\n"
+                        "2. 优先关注 style_scores 中 completeness/compliance 较低的段落\n"
+                        "3. 参考 content_rules_summary 中的文档类型规范做针对性调整\n"
+                        "4. 参考 focus_check_issues 中的已有违规项做风格修复\n"
+                        "5. 基于 style_prompt 的语义要求判断段落与目标风格的偏差方向\n"
+                        "6. 若你的风格建议修复了某条 structure_issues，请在回填结果中标注 fixes_issue_id"
+                        "（如\"导语段:要素缺失\"），Skill 将自动跳过该问题的重复批注"  # E3
+                    ),
+                },
+            ],
+        }
+        Path(args.output_tasks).write_text(
+            json.dumps(tasks_data, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(
+            f"📤 --output-tasks: 已输出 {len(entity_tasks)} 个待核验实体 + 风格增强请求"
+            f"（含段落角色/规则摘要/结构焦点问题/风格评分）→ {args.output_tasks}")
+        print("   （基础版文档仍生成：含内容修订+结构/焦点检查批注，不含事实核验与风格建议）")
+    except Exception as e:
+        print(f"  ⚠️ --output-tasks 输出失败（{e}），继续默认流程", file=sys.stderr)
+
+
+def _tracked_fact_check_suggestions(args, fc_report, suggestions):
+    """事实核验批注合并到统一 suggestions；返回解析后的文档模型 _m（供结构检查复用）。
+
+    v2.26 自 _run_tracked_mode 内联块拆出（纯代码移动，行为不变）。
+    B21：confirmed 实体不再进入 doubtful/unverified；
+    N3/R2：按实体名在段落文本中的偏移精确锚定。
+    """
+    from engine.core.document.annotator import CommentSuggestion
+    from engine.core.document.reviewer_comments import get_author
+
+    _m = None
+    fc_author = get_author("事实核验员")  # D5: 独立角色 author（"事实核验"）
+    # B21 修复：confirmed_entities 直接过滤 fc_report 列表（--input-tasks 回填的 confirmed 实体
+    # 不再进入 doubtful/unverified，避免"未经核验"批注与 Agent 已确认状态冲突）
+    _confirmed = getattr(args, '_confirmed_entities', set())
+    if _confirmed:
+        fc_report.doubtful = [e for e in fc_report.doubtful if e.entity_name not in _confirmed]
+        fc_report.unverified = [e for e in fc_report.unverified if e.entity_name not in _confirmed]
+    # V1：--output-tasks 模式下事实核验结果已交 Agent 处理，不再生成"未经核验"批注
+    if not args.output_tasks:
+        # N3 修复：事实核验批注合并到统一 suggestions，随 tracked 流程一次注入（不再二次 inject_comments）
+        # R2 修复：按实体名在段落文本中的偏移精确锚定（而非 offset=0 锚定段落起始）
+        fc_para_texts: dict[int, str] = {}
+        try:
+            from engine.core.document.parser import parse_docx
+            _m = parse_docx(str(args.input))
+            fc_para_texts = {i: p.text for i, p in enumerate(_m.paragraphs)}
+        except Exception as e:
+            _logger.warning(f"事实核验段落解析失败: {e}")
+        for e in fc_report.doubtful + fc_report.unverified:
+            # B5 修复：Agent 已确认/已修正的实体不再生成"未经核验"批注
+            if e.entity_name in getattr(args, '_confirmed_entities', set()):
+                continue
+            s_off = 0
+            e_off = 0
+            para_text = fc_para_texts.get(e.paragraph_index, "")
+            if para_text and e.entity_name:
+                idx = para_text.find(e.entity_name)
+                if idx >= 0:
+                    s_off, e_off = idx, idx + len(e.entity_name)
+            suggestions.append(CommentSuggestion(
+                para_index=e.paragraph_index,
+                start_offset=s_off,
+                end_offset=e_off,
+                comment_text=f"【事实核验⚠️】{e.entity_name}：{e.note}",
+                category="事实核验",
+                author=fc_author,
+            ))
+    # P7 修复：已确认实体默认不生成批注（避免噪音），仅 --show-confirmed 时可选生成
+    if getattr(args, 'show_confirmed', False):
+        for e in fc_report.confirmed:
+            suggestions.append(CommentSuggestion(
+                para_index=e.paragraph_index,
+                start_offset=0,
+                end_offset=0,
+                comment_text=f"【事实核验✅】{e.entity_name}：{e.note}",
+                category="事实核验",
+                author=fc_author,
+            ))
+    return _m
+
+
+def _tracked_structure_focus_suggestions(args, suggestions, content_rules, doc_type, _m):
+    """结构完整性检查 + focus_checks 自动检查 → 批注注入。
+
+    v2.26 自 _run_tracked_mode 内联块拆出（纯代码移动，行为不变）。
+    B6/B34：_m 由调用方传入（事实核验阶段已解析则复用，避免二次 parse_docx）；
+    E3：跳过已被 Agent 风格建议修复的结构问题；F2：事实核验类焦点检查跳过防重复。
+    """
+    from engine.core.document.annotator import CommentSuggestion
+    from engine.core.document.reviewer_comments import resolve_role
+
+    if _m is None:
+        # P3-21 修复：移除无效的 '_m = None' 赋值（_m 已确定为 None，赋值无意义）
+        try:
+            from engine.core.document.parser import parse_docx
+            _m = parse_docx(str(args.input))
+        except Exception as e:
+            _logger.warning(f"文档结构解析失败: {e}")
+    try:
+        from engine.structure_checker import check_structure
+        from engine.focus_checker import run_focus_checks
+        # F1：结构完整性检查批注
+        # E3 修复：跳过已被 Agent 风格建议修复的结构问题（fixes_issue_id 标记）
+        _fixed_ids = getattr(args, '_fixed_issue_ids', set())
+        for issue in check_structure(_m.paragraphs if _m is not None else [], content_rules.get("structure", [])):
+            if _fixed_ids and f"{issue.section_name}:{issue.issue_type}" in _fixed_ids:
+                continue  # E3：已被 Agent 风格建议修复，跳过重复批注
+            if issue.issue_type == "缺失":
+                cat, _ = "格式优化", "格式审校员"
+            elif issue.issue_type == "要素缺失":
+                cat, _ = "逻辑优化", "逻辑审校员"
+            else:
+                cat, _ = "内容优化", "综合审校员"
+            # T2 修复：resolve_role 传入语义类别名（cat），而非角色名（role）
+            _rcat, _rauthor = resolve_role({"category": cat})
+            suggestions.append(CommentSuggestion(
+                para_index=issue.paragraph_index if issue.paragraph_index is not None else 0,
+                start_offset=0,
+                end_offset=0,
+                comment_text=f"【结构检查{issue.severity}】{issue.message}（依据：{doc_type}规范）",
+                category=cat,
+                author=_rauthor,
+            ))
+        # F2：focus_checks 检查批注（事实核验类已在 fact_check 处理，跳过避免重复）
+        # B13 修复：_m is not None 前置保护（parse_docx 异常时不再 AttributeError）
+        if _m is not None:
+            for issue in run_focus_checks(_m.paragraphs, content_rules.get("focus_checks", []), doc_type):
+                if "准确性" in issue.check_name:
+                    continue
+                if issue.check_name in ("逻辑闭环", "时间一致性"):
+                    cat, _ = "逻辑优化", "逻辑审校员"
+                elif issue.check_name == "稿源/编辑信息完整性":
+                    cat, _ = "格式优化", "格式审校员"
+                elif issue.check_name == "事实表述客观克制":
+                    cat, _ = "内容优化", "综合审校员"
+                else:
+                    cat, _ = "用语优化", "用语审校员"
+                # T2 修复：resolve_role 传入语义类别名（cat），而非角色名（role）
+                _rcat2, _rauthor2 = resolve_role({"category": cat})
+                suggestions.append(CommentSuggestion(
+                    para_index=issue.paragraph_index if issue.paragraph_index is not None else 0,
+                    start_offset=0,
+                    end_offset=0,
+                    comment_text=f"【{issue.check_name}{issue.severity}】{issue.message}",
+                    category=cat,
+                    author=_rauthor2,
+                ))
+    except Exception as e:
+        print(f"  ⚠️ 结构/焦点检查跳过（{e}）")
+
+
+def _tracked_inject(args, tc_changes, suggestions, fc_report, out_name, revision_author, w_ns):
+    """所有批注（内容优化 + 事实核验）统一经 tracked 路径一次注入 + 注入后验证。
+
+    v2.26 自 _run_tracked_mode 内联块拆出（纯代码移动，行为不变）。
+    S1-A：注入前打印批注构成，注入后验证实际批注数（防静默丢失）。
+    """
+    from engine.core.document.tracked_annotator import inject_tracked_with_comments
+
+    # N3 修复：所有批注（内容优化 + 事实核验）统一经 tracked 路径一次注入
+    # S1-A 修复：注入前打印批注构成，注入后验证实际批注数（防止批注静默丢失）
+    n_fc = len(fc_report.doubtful) + len(fc_report.unverified)
+    print(f"  批注列表: {len(suggestions)} 条（内容优化{len(tc_changes)} + 事实核验{n_fc} + "
+          f"结构/焦点{len(suggestions) - len(tc_changes) - n_fc}）")
+    result = safe_write_output(Path(out_name), lambda p: inject_tracked_with_comments(
+        args.input, tc_changes, suggestions, p,
+        author=revision_author,
+        id_offset=1000,
+    ))
+    # S1-A：注入后验证 comments.xml 实际批注数
+    try:
+        import zipfile as _zip_chk
+        from lxml import etree as _etree_chk
+        with _zip_chk.ZipFile(result) as z:
+            _cx = _etree_chk.fromstring(z.read('word/comments.xml'))
+            _actual = len(_cx.findall(f'{{{w_ns}}}comment')) if hasattr(_cx, 'findall') else 0
+        if _actual != len(suggestions):
+            print(f"  ⚠️ 批注注入异常：预期{len(suggestions)}条，实际{_actual}条")
+        else:
+            print(f"  ✅ 批注注入完整: {_actual} 条")
+    except Exception as e:
+        _logger.warning(f"批注完整性验证失败: {e}")
+    # U2 修复：people/comments 扩展已内联进 inject_tracked_with_comments（S1-C+S4-A），
+    # 移除残留的外部 _register_persons_xml/_register_comments_infrastructure import 与调用，仅保留验证
+    try:
+        import zipfile as _zip_verify
+        with _zip_verify.ZipFile(result) as z:
+            _names = z.namelist()
+        if 'word/people.xml' in _names:
+            print("  ✅ 批注颜色已注册（word/people.xml）")
+        else:
+            print("  ⚠️ word/people.xml 未生成，7 色方案可能未生效")
+    except Exception as e:
+        import traceback as _tb
+        _tb.print_exc()
+        print(f"  ⚠️ 批注颜色/扩展注册验证失败: {e}（详见上方 traceback）")
+    return result
+
+
+def _tracked_verify_and_report(args, result, tc_changes, suggestions, revision_author, t_start):
+    """修订/批注存在性校验 + 汇总报告。返回 ok（批注完整性验证结果）。
+
+    v2.26 自 _run_tracked_mode 内联块拆出（纯代码移动，行为不变）。
+    FIX-A003：拆分修订/批注验证；FIX-V153-01：0 处批注直接通过。
+    """
+    import time
+
+    # 校验：comments.xml 与修订标记存在（FIX-A003：拆分修订/批注验证，
+    # 批注完整性由 S1-A 独立验证（实际批注数 == 预期数），修订标记为 0 时不误报）
+    # FIX-V153-01：0 处批注时直接通过（无变更 → 无 comments.xml 属正常，不应误报失败）
+    ok = False
+    if len(suggestions) == 0:
+        ok = True
+    else:
+        try:
+            import zipfile as _zipfile
+            with _zipfile.ZipFile(result) as z:
+                names = z.namelist()
+                has_comments = 'word/comments.xml' in names
+                has_revision = b'w:ins' in z.read('word/document.xml')
+                # 有批注预期时批注必须存在；有修订预期时修订必须存在
+                ok = has_comments
+                if len(tc_changes) > 0:
+                    ok = ok and has_revision
+        except Exception as e:
+            _logger.warning(f"修订标记存在性校验失败: {e}")
+    _t_elapsed = time.time() - t_start
+    _echo_progress(args, 6, 6, "生成文档", f"已保存 ({_t_elapsed:.1f}s)")
+    print(f"✅ 修订+批注版文档已生成: {result}")
+    print(f"  共 {len(tc_changes)} 处修订标记 + {len(suggestions)} 条批注（Word「审阅」面板可逐条接受/拒绝、按审阅者筛选）")
+    print(f"  修订作者: {revision_author}")
+    if any(s.author != "综合审校" for s in suggestions):
+        authors = sorted({s.author for s in suggestions})
+        print(f"  审阅者: {', '.join(authors)}（可按审阅者筛选）")
+    # S2 修复：审稿角色显示映射（默认 6 角色不再误判为 3 角色）
+    # V2.14 修复：reviewers_count 此前从未赋值（O10 重构遗留 NameError，
+    # 导致 tracked 模式生成文档后 rc=1）——从 args.reviewers 取（full 默认 6、quick 3）
+    reviewers_count = int(getattr(args, 'reviewers', 6) or 6)
+    _role_display = {
+        3: "精简版(3角色)",
+        5: "完整版(5角色)",
+        6: "完整版(6角色，含事实核验员)",
+    }
+    print(f"  审稿角色: {_role_display.get(reviewers_count, f'{reviewers_count}角色版')}")
+    print(f"  批注完整性验证: {'通过' if ok else '失败'}")
+    if not getattr(args, 'quiet', False):
+        print(f"  ── 统计：{len(tc_changes)} 处变更 / {len(suggestions)} 条批注 / 耗时 {_t_elapsed:.1f}s")
+    return ok
+
+
 def _run_tracked_mode(args, changes, style_name, style_prompt, content_rules, doc_type, out_name):
-    """O10 阶段：--mode tracked 统一修订+批注模式（内联块机械抽取，行为不变）。"""
+    """O10 阶段：--mode tracked 统一修订+批注模式。
+
+    v2.26 拆分为阶段子函数（纯代码移动，行为不变）：
+      _tracked_content_suggestions          内容优化批注构建
+      _tracked_output_tasks                 --output-tasks 待办 JSON 输出
+      _tracked_fact_check_suggestions       事实核验批注合并（返回解析模型）
+      _tracked_structure_focus_suggestions  结构/焦点检查批注
+      _tracked_inject                       统一注入 + 注入后验证
+      _tracked_verify_and_report            存在性校验 + 汇总报告
+    """
     import time
     _t_start = time.time()
-    # W 命名空间常量（原 cmd_optimize_content 内定义，随块迁移）
+    # W 命名空间常量（批注注入完整性验证用）
     W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
-    _m = None
     mode = getattr(args, 'mode', 'tracked')
     if mode == 'tracked':
-        from engine.core.document.tracked_annotator import inject_tracked_with_comments
-        from engine.core.document.annotator import CommentSuggestion
-        from engine.core.document.reviewer_comments import resolve_role, get_author
-
-        # F1 + D3 修复：修订作者 = skill 英文名 + "-修订"（与 skill 英文标识统一，保留中文后缀便于中文 Word 用户理解）
+        # F1 + D3 修复：修订作者 = skill 英文名 + "-修订"（与 skill 英文标识统一，
+        # 保留中文后缀便于中文 Word 用户理解）
         REVISION_AUTHOR = "GongWen-Skill修订"
-        # P1 修复：角色解析统一走共享 resolve_role（category 优先 → reason 提示 → 综合审校）
 
         tc_changes = [{
             "para_index": c.get("paragraph_index", 0),
@@ -205,53 +643,7 @@ def _run_tracked_mode(args, changes, style_name, style_prompt, content_rules, do
         _echo_progress(args, 2, 6, "文本匹配预检", f"{len(tc_changes)}/{len(tc_changes)} 完全匹配")
 
         # 批注建议（L2：category 优先，语义类别决定角色）
-        suggestions = []
-        for c in changes:
-            category, author = resolve_role(c)
-            reason = c.get("reason", "") or ""
-            orig_text = c.get("original_text", "") or ""
-            opt_text = c.get("optimized_text", "") or ""
-            # B7/B14 修复：超长 original_text（>100字）提取最小差异片段作为批注锚定范围与文本
-            anchor_start = 0
-            anchor_end = len(orig_text)
-            if len(orig_text) > 100 and orig_text != opt_text:
-                import difflib as _dfl
-                changed_spans = [op for op in _dfl.SequenceMatcher(
-                    None, orig_text, opt_text).get_opcodes() if op[0] != 'equal']
-                if changed_spans:
-                    first_change = changed_spans[0]
-                    anchor_start = max(0, first_change[1] - 10)
-                    anchor_end = min(len(orig_text), first_change[2] + 10)
-            # B14 修复：批注文本引用超长原文时截取变更片段，避免整段原文入批注
-            text_orig = orig_text
-            if len(orig_text) > 100:
-                text_orig = orig_text[anchor_start:anchor_end] + "…"
-            # B9 修复：reason 已含【事实核验⚠️】前缀时不重复添加
-            if category == "事实核验":
-                if reason.startswith("【事实核验⚠️】"):
-                    comment_text = f"{text_orig} → {opt_text}：{reason}"
-                else:
-                    comment_text = f"【事实核验⚠️】{text_orig} → {opt_text}：{reason}"
-            elif category == "风格优化":
-                # R1 修复：风格增强已自动应用，批注标注"已自动应用"
-                comment_text = f"【已自动应用】{text_orig} → {opt_text}｜{reason}"
-            else:
-                comment_text = f"建议修改：{opt_text}｜{reason}"
-            ref = c.get("reference", "")
-            if ref:
-                comment_text += f"｜依据：{ref}"
-            # B31 修复：tracked 模式批注嵌入 perspective（优化视角/风格方向）
-            _persp = getattr(args, 'perspective', '')
-            if _persp:
-                comment_text += f"｜视角：{_persp}"
-            suggestions.append(CommentSuggestion(
-                para_index=c.get("paragraph_index", 0),
-                start_offset=anchor_start,
-                end_offset=anchor_end,
-                comment_text=comment_text,
-                category=category,
-                author=author,
-            ))
+        suggestions = _tracked_content_suggestions(args, changes)
         _echo_progress(args, 3, 6, "修订+批注注入", f"{len(tc_changes)} 处修订 / {len(suggestions)} 条批注")
 
         # D5 修复：事实核验默认执行（不依赖 --background；背景资料仅用于增强基准）
@@ -262,333 +654,22 @@ def _run_tracked_mode(args, changes, style_name, style_prompt, content_rules, do
 
         # V1：--output-tasks 模式——收集待 Agent 处理任务输出 JSON，跳过核验/风格批注注入
         if args.output_tasks:
-            try:
-                # P2-7 修复：顶层已导入 json，删除冗余 import json as _json
-                # 实体提取（不做互联网核验，交 Agent）
-                from engine.fact_check import extract_entities_hybrid
-                from engine.core.document.parser import parse_docx as _fc_parse
-                _fc_model = _fc_parse(str(args.input))
-                _fc_paras = [p.text for p in _fc_model.paragraphs]
-                _entities = extract_entities_hybrid(_fc_paras)
-                entity_tasks = []
-                for e in _entities:
-                    if e.entity_type not in ('person', 'org'):
-                        continue
-                    entity_tasks.append({
-                        "entity_name": e.entity_name,
-                        "entity_type": e.entity_type,
-                        "paragraph_index": e.paragraph_index,
-                        "doc_attribute": e.doc_attribute,
-                        "doc_context": e.doc_context or (e.context or ""),
-                        "hint": "请核验此" + ("人员职务" if e.entity_type == "person" else "机构全称") + "是否正确，如不正确请提供正确值及权威来源",
-                    })
-                # ====== 路径B v2：增强版 --output-tasks（复用已有检查能力，数据驱动） ======
-                from engine.structure_checker import check_structure
-                from engine.focus_checker import run_focus_checks
-
-                # 段落角色推断（复用 _locate_section + _SECTION_KEYWORDS，不硬编码）
-                _fc_simple_paras = [_SimplePara(t) for t in _fc_paras]
-                paragraph_roles = _infer_paragraph_roles(doc_type, content_rules, _fc_paras)
-
-                # 结构/焦点检查（复用已有检查能力）
-                struct_issues = check_structure(_fc_simple_paras, content_rules.get("structure", []))
-                focus_issues = run_focus_checks(_fc_simple_paras, content_rules.get("focus_checks", []), doc_type)
-
-                # 风格评分（数据驱动）
-                style_scores = _compute_style_scores(
-                    _fc_paras, content_rules, paragraph_roles,
-                    # P1-4 修复：paragraph_index 为 None 时不再转 -1（-1 会被误关联到段落），
-                    # 保留 None 由 _compute_style_scores 内部统一处理
-                    [{"severity": i.severity, "section_name": i.section_name,
-                      "issue_type": i.issue_type, "message": i.message,
-                      "elements": i.elements, "paragraph_index": i.paragraph_index}
-                     for i in struct_issues],
-                    [{"severity": i.severity, "check_name": i.check_name,
-                      "message": i.message, "paragraph_index": i.paragraph_index}
-                     for i in focus_issues],
-                    changes,
-                    style_prompt=style_prompt,  # E2：传入风格提示词供偏差方向提示
-                )
-
-                tasks_data = {
-                    "version": 2,  # v2: 增强版
-                    "document": Path(args.input).name,
-                    "doc_type": doc_type,
-                    "style_name": style_name,
-                    "perspective": getattr(args, 'perspective', ''),  # P2 修复：优化视角/风格方向（供 Agent 回填参考）
-                    "tasks": [
-                        {"task_id": "fact_check", "entities": entity_tasks},
-                        {
-                            "task_id": "style_enhance",
-                            "style_name": style_name,
-                            "style_prompt": style_prompt,
-                            # ====== 新增：上下文信号（与路径C对齐） ======
-                            "doc_type_display": content_rules.get("doc_type_display", doc_type),
-                            "paragraph_roles": paragraph_roles,
-                            "content_rules_summary": {
-                                "doc_type_display": content_rules.get("doc_type_display", doc_type),
-                                "structure": [
-                                    {
-                                        "name": s.get("name"),
-                                        "required": s.get("required", False),
-                                        "elements": s.get("elements", []),
-                                        "modes": [
-                                            {"name": m.get("name"), "elements": m.get("elements", []),
-                                             "logic": m.get("logic", "")}
-                                            for m in s.get("modes", [])
-                                        ] if s.get("modes") else None,
-                                    }
-                                    for s in content_rules.get("structure", [])
-                                ],
-                                "focus_checks": content_rules.get("focus_checks", []),
-                                "skip_checks": content_rules.get("skip_checks", []),
-                                "title_patterns": [
-                                    {"name": tp.get("name"), "template": tp.get("template"),
-                                     "example": tp.get("example"), "applicable": tp.get("applicable")}
-                                    for tp in content_rules.get("title_patterns", [])
-                                ],
-                            },
-                            "structure_issues": [
-                                {"issue_id": f"{i.section_name}:{i.issue_type}",  # E3：唯一标识，供 Agent 引用
-                                 "severity": i.severity, "section_name": i.section_name,
-                                 "issue_type": i.issue_type, "message": i.message,
-                                 "missing_elements": i.elements,
-                                 "paragraph_index": i.paragraph_index if i.paragraph_index is not None else -1}  # B25
-                                for i in struct_issues
-                            ],
-                            "focus_check_issues": [
-                                {"severity": i.severity, "check_name": i.check_name,
-                                 "message": i.message,
-                                 "paragraph_index": i.paragraph_index if i.paragraph_index is not None else -1}  # B25
-                                for i in focus_issues
-                            ],
-                            "style_scores": style_scores,
-                            # ====== 已有变更完整摘要（不再截断30字符） ======
-                            "existing_changes": [
-                                {"paragraph_index": c.get("paragraph_index", 0),
-                                 "original_text": c.get("original_text", ""),
-                                 "optimized_text": c.get("optimized_text", ""),
-                                 "category": c.get("category", ""),
-                                 "reason": c.get("reason", "")}
-                                for c in changes
-                            ],
-                            # ====== 原有字段保留 ======
-                            "paragraphs": [{"index": i, "text": t} for i, t in enumerate(_fc_paras) if t.strip()],
-                            "hint": (
-                                "请根据风格要求对文档提出风格级优化建议，不要与已有变更重复。\n"
-                                "建议策略：\n"
-                                "1. 优先关注 paragraph_roles 中有 missing_elements 的段落，补充缺失要素\n"
-                                "2. 优先关注 style_scores 中 completeness/compliance 较低的段落\n"
-                                "3. 参考 content_rules_summary 中的文档类型规范做针对性调整\n"
-                                "4. 参考 focus_check_issues 中的已有违规项做风格修复\n"
-                                "5. 基于 style_prompt 的语义要求判断段落与目标风格的偏差方向\n"
-                                "6. 若你的风格建议修复了某条 structure_issues，请在回填结果中标注 fixes_issue_id"
-                                "（如\"导语段:要素缺失\"），Skill 将自动跳过该问题的重复批注"  # E3
-                            ),
-                        },
-                    ],
-                }
-                Path(args.output_tasks).write_text(
-                    json.dumps(tasks_data, ensure_ascii=False, indent=2), encoding="utf-8")
-                print(
-                    f"📤 --output-tasks: 已输出 {len(entity_tasks)} 个待核验实体 + 风格增强请求"
-                    f"（含段落角色/规则摘要/结构焦点问题/风格评分）→ {args.output_tasks}")
-                print("   （基础版文档仍生成：含内容修订+结构/焦点检查批注，不含事实核验与风格建议）")
-            except Exception as e:
-                print(f"  ⚠️ --output-tasks 输出失败（{e}），继续默认流程", file=sys.stderr)
+            _tracked_output_tasks(args, changes, style_name, style_prompt, content_rules, doc_type)
 
         fc_report = run_fact_check(str(args.input), list(bg_paths) if bg_paths else None)
         print(fc_report.summary_text())
-        fc_author = get_author("事实核验员")  # D5: 独立角色 author（"事实核验"）
-        # B21 修复：confirmed_entities 直接过滤 fc_report 列表（--input-tasks 回填的 confirmed 实体
-        # 不再进入 doubtful/unverified，避免"未经核验"批注与 Agent 已确认状态冲突）
-        _confirmed = getattr(args, '_confirmed_entities', set())
-        if _confirmed:
-            fc_report.doubtful = [e for e in fc_report.doubtful if e.entity_name not in _confirmed]
-            fc_report.unverified = [e for e in fc_report.unverified if e.entity_name not in _confirmed]
-        # V1：--output-tasks 模式下事实核验结果已交 Agent 处理，不再生成"未经核验"批注
-        if not args.output_tasks:
-            # N3 修复：事实核验批注合并到统一 suggestions，随 tracked 流程一次注入（不再二次 inject_comments）
-            # R2 修复：按实体名在段落文本中的偏移精确锚定（而非 offset=0 锚定段落起始）
-            fc_para_texts: dict[int, str] = {}
-            try:
-                from engine.core.document.parser import parse_docx
-                _m = parse_docx(str(args.input))
-                fc_para_texts = {i: p.text for i, p in enumerate(_m.paragraphs)}
-            except Exception as e:
-                _logger.warning(f"事实核验段落解析失败: {e}")
-            for e in fc_report.doubtful + fc_report.unverified:
-                # B5 修复：Agent 已确认/已修正的实体不再生成"未经核验"批注
-                if e.entity_name in getattr(args, '_confirmed_entities', set()):
-                    continue
-                s_off = 0
-                e_off = 0
-                para_text = fc_para_texts.get(e.paragraph_index, "")
-                if para_text and e.entity_name:
-                    idx = para_text.find(e.entity_name)
-                    if idx >= 0:
-                        s_off, e_off = idx, idx + len(e.entity_name)
-                suggestions.append(CommentSuggestion(
-                    para_index=e.paragraph_index,
-                    start_offset=s_off,
-                    end_offset=e_off,
-                    comment_text=f"【事实核验⚠️】{e.entity_name}：{e.note}",
-                    category="事实核验",
-                    author=fc_author,
-                ))
-        # P7 修复：已确认实体默认不生成批注（避免噪音），仅 --show-confirmed 时可选生成
-        if getattr(args, 'show_confirmed', False):
-            for e in fc_report.confirmed:
-                suggestions.append(CommentSuggestion(
-                    para_index=e.paragraph_index,
-                    start_offset=0,
-                    end_offset=0,
-                    comment_text=f"【事实核验✅】{e.entity_name}：{e.note}",
-                    category="事实核验",
-                    author=fc_author,
-                ))
+        _m = _tracked_fact_check_suggestions(args, fc_report, suggestions)
 
         # 改进 B+C+F：结构完整性检查 + focus_checks 自动检查 → 批注注入
-        # B6 修复：_m 预初始化 + 结构检查前确保可用（parse_docx 异常时不再 UnboundLocalError）
-        # B34 修复：'_m' not in dir() 在函数体内永远为 True（编译期注册局部变量），
-        # 直接用 _m is None 判断（_m 已在本函数前面路径赋值或未赋值）
-        if _m is None:
-            # P3-21 修复：移除无效的 '_m = None' 赋值（_m 已确定为 None，赋值无意义）
-            try:
-                from engine.core.document.parser import parse_docx
-                _m = parse_docx(str(args.input))
-            except Exception as e:
-                _logger.warning(f"文档结构解析失败: {e}")
-        try:
-            from engine.structure_checker import check_structure
-            from engine.focus_checker import run_focus_checks
-            # F1：结构完整性检查批注
-            # E3 修复：跳过已被 Agent 风格建议修复的结构问题（fixes_issue_id 标记）
-            _fixed_ids = getattr(args, '_fixed_issue_ids', set())
-            for issue in check_structure(_m.paragraphs if _m is not None else [], content_rules.get("structure", [])):
-                if _fixed_ids and f"{issue.section_name}:{issue.issue_type}" in _fixed_ids:
-                    continue  # E3：已被 Agent 风格建议修复，跳过重复批注
-                if issue.issue_type == "缺失":
-                    cat, _ = "格式优化", "格式审校员"
-                elif issue.issue_type == "要素缺失":
-                    cat, _ = "逻辑优化", "逻辑审校员"
-                else:
-                    cat, _ = "内容优化", "综合审校员"
-                # T2 修复：resolve_role 传入语义类别名（cat），而非角色名（role）
-                _rcat, _rauthor = resolve_role({"category": cat})
-                suggestions.append(CommentSuggestion(
-                    para_index=issue.paragraph_index if issue.paragraph_index is not None else 0,
-                    start_offset=0,
-                    end_offset=0,
-                    comment_text=f"【结构检查{issue.severity}】{issue.message}（依据：{doc_type}规范）",
-                    category=cat,
-                    author=_rauthor,
-                ))
-            # F2：focus_checks 检查批注（事实核验类已在 fact_check 处理，跳过避免重复）
-            # B13 修复：_m is not None 前置保护（parse_docx 异常时不再 AttributeError）
-            if _m is not None:
-                for issue in run_focus_checks(_m.paragraphs, content_rules.get("focus_checks", []), doc_type):
-                    if "准确性" in issue.check_name:
-                        continue
-                    if issue.check_name in ("逻辑闭环", "时间一致性"):
-                        cat, _ = "逻辑优化", "逻辑审校员"
-                    elif issue.check_name == "稿源/编辑信息完整性":
-                        cat, _ = "格式优化", "格式审校员"
-                    elif issue.check_name == "事实表述客观克制":
-                        cat, _ = "内容优化", "综合审校员"
-                    else:
-                        cat, _ = "用语优化", "用语审校员"
-                    # T2 修复：resolve_role 传入语义类别名（cat），而非角色名（role）
-                    _rcat2, _rauthor2 = resolve_role({"category": cat})
-                    suggestions.append(CommentSuggestion(
-                        para_index=issue.paragraph_index if issue.paragraph_index is not None else 0,
-                        start_offset=0,
-                        end_offset=0,
-                        comment_text=f"【{issue.check_name}{issue.severity}】{issue.message}",
-                        category=cat,
-                        author=_rauthor2,
-                    ))
-        except Exception as e:
-            print(f"  ⚠️ 结构/焦点检查跳过（{e}）")
+        # B6 修复：_m 预解析复用（事实核验阶段已解析则不重复 parse_docx）
+        _tracked_structure_focus_suggestions(args, suggestions, content_rules, doc_type, _m)
 
         # N3 修复：所有批注（内容优化 + 事实核验）统一经 tracked 路径一次注入
-        # S1-A 修复：注入前打印批注构成，注入后验证实际批注数（防止批注静默丢失）
-        n_fc = len(fc_report.doubtful) + len(fc_report.unverified)
-        print(f"  批注列表: {len(suggestions)} 条（内容优化{len(changes)} + 事实核验{n_fc} + "
-              f"结构/焦点{len(suggestions) - len(changes) - n_fc}）")
-        result = safe_write_output(Path(out_name), lambda p: inject_tracked_with_comments(
-            args.input, tc_changes, suggestions, p,
-            author=REVISION_AUTHOR,
-            id_offset=1000,
-        ))
-        # S1-A：注入后验证 comments.xml 实际批注数
-        try:
-            import zipfile as _zip_chk
-            from lxml import etree as _etree_chk
-            with _zip_chk.ZipFile(result) as z:
-                _cx = _etree_chk.fromstring(z.read('word/comments.xml'))
-                _actual = len(_cx.findall(f'{{{W}}}comment')) if hasattr(_cx, 'findall') else 0
-            if _actual != len(suggestions):
-                print(f"  ⚠️ 批注注入异常：预期{len(suggestions)}条，实际{_actual}条")
-            else:
-                print(f"  ✅ 批注注入完整: {_actual} 条")
-        except Exception as e:
-            _logger.warning(f"批注完整性验证失败: {e}")
-        # U2 修复：people/comments 扩展已内联进 inject_tracked_with_comments（S1-C+S4-A），
-        # 移除残留的外部 _register_persons_xml/_register_comments_infrastructure import 与调用，仅保留验证
-        try:
-            import zipfile as _zip_verify
-            with _zip_verify.ZipFile(result) as z:
-                _names = z.namelist()
-            if 'word/people.xml' in _names:
-                print("  ✅ 批注颜色已注册（word/people.xml）")
-            else:
-                print("  ⚠️ word/people.xml 未生成，7 色方案可能未生效")
-        except Exception as e:
-            import traceback as _tb
-            _tb.print_exc()
-            print(f"  ⚠️ 批注颜色/扩展注册验证失败: {e}（详见上方 traceback）")
-
-        # 校验：comments.xml 与修订标记存在（FIX-A003：拆分修订/批注验证，
-        # 批注完整性由 S1-A 独立验证（实际批注数 == 预期数），修订标记为 0 时不误报）
-        # FIX-V153-01：0 处批注时直接通过（无变更 → 无 comments.xml 属正常，不应误报失败）
-        ok = False
-        if len(suggestions) == 0:
-            ok = True
-        else:
-            try:
-                import zipfile as _zipfile
-                with _zipfile.ZipFile(result) as z:
-                    names = z.namelist()
-                    has_comments = 'word/comments.xml' in names
-                    has_revision = b'w:ins' in z.read('word/document.xml')
-                    # 有批注预期时批注必须存在；有修订预期时修订必须存在
-                    ok = has_comments
-                    if len(tc_changes) > 0:
-                        ok = ok and has_revision
-            except Exception as e:
-                _logger.warning(f"修订标记存在性校验失败: {e}")
-        _t_elapsed = time.time() - _t_start
-        _echo_progress(args, 6, 6, "生成文档", f"已保存 ({_t_elapsed:.1f}s)")
-        print(f"✅ 修订+批注版文档已生成: {result}")
-        print(f"  共 {len(tc_changes)} 处修订标记 + {len(suggestions)} 条批注（Word「审阅」面板可逐条接受/拒绝、按审阅者筛选）")
-        print(f"  修订作者: {REVISION_AUTHOR}")
-        if any(s.author != "综合审校" for s in suggestions):
-            authors = sorted({s.author for s in suggestions})
-            print(f"  审阅者: {', '.join(authors)}（可按审阅者筛选）")
-        # S2 修复：审稿角色显示映射（默认 6 角色不再误判为 3 角色）
-        # V2.14 修复：reviewers_count 此前从未赋值（O10 重构遗留 NameError，
-        # 导致 tracked 模式生成文档后 rc=1）——从 args.reviewers 取（full 默认 6、quick 3）
-        reviewers_count = int(getattr(args, 'reviewers', 6) or 6)
-        _role_display = {
-            3: "精简版(3角色)",
-            5: "完整版(5角色)",
-            6: "完整版(6角色，含事实核验员)",
-        }
-        print(f"  审稿角色: {_role_display.get(reviewers_count, f'{reviewers_count}角色版')}")
-        print(f"  批注完整性验证: {'通过' if ok else '失败'}")
-        if not getattr(args, 'quiet', False):
-            print(f"  ── 统计：{len(tc_changes)} 处变更 / {len(suggestions)} 条批注 / 耗时 {_t_elapsed:.1f}s")
+        result = _tracked_inject(args, tc_changes, suggestions, fc_report, out_name,
+                                 REVISION_AUTHOR, W)
+        _tracked_verify_and_report(args, result, tc_changes, suggestions,
+                                   REVISION_AUTHOR, _t_start)
+        return
         return
 
 
