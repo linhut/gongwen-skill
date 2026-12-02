@@ -107,6 +107,7 @@ const checks = [
   ['engine/templates', '内置模板目录'],
   ['rules/official', '规则目录'],
   ['assets/fonts', '字体目录'],
+  ['references', '渐进加载操作手册目录（SKILL.md 拆分件，v2.25）'],
 ];
 const problems = [];
 for (const [rel, label] of checks) {

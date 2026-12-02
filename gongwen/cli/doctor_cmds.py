@@ -301,6 +301,51 @@ def _check_skill_sync() -> dict:
     }
 
 
+def _check_references_sync() -> dict:
+    """（v2.25 渐进加载）检查 .dsh 侧 references/ 副本与根目录一致。
+
+    SKILL.md 已拆分为"主文件 + references/*.md 按需读取"，references 不一致
+    会导致 Agent 读到旧版操作手册——与 SKILL.md 不同步同级别的问题。
+    """
+    import hashlib
+
+    refs_src = _PROJECT_ROOT / "references"
+    if not refs_src.is_dir():
+        return {
+            "name": "references 同步",
+            "ok": True,
+            "detail": "根目录无 references/（旧版结构，跳过）",
+            "hint": None,
+        }
+    skill_name = _get_skill_name() or "gongwen-skill"
+    targets = [
+        _PROJECT_ROOT / ".dsh" / "skills" / "references",
+        _PROJECT_ROOT / ".dsh" / "skills" / skill_name / "references",
+    ]
+    existing = [t for t in targets if t.is_dir()]
+    if not existing:
+        return {
+            "name": "references 同步",
+            "ok": True,
+            "detail": "无 .dsh 侧副本（非 DSH 环境，跳过）",
+            "hint": None,
+        }
+    src_files = {p.relative_to(refs_src).as_posix(): hashlib.md5(p.read_bytes()).hexdigest()
+                 for p in refs_src.rglob("*") if p.is_file()}
+    stale = []
+    for t in existing:
+        for rel, h in src_files.items():
+            f = t / rel
+            if not f.exists() or hashlib.md5(f.read_bytes()).hexdigest() != h:
+                stale.append(f"{t.relative_to(_PROJECT_ROOT)}/{rel}")
+    return {
+        "name": "references 同步",
+        "ok": not stale,
+        "detail": f"{len(existing)} 处副本，" + ("一致" if not stale else f"{len(stale)} 个文件过期"),
+        "hint": None if not stale else "运行: python -m gongwen repair",
+    }
+
+
 def _check_skill_frontmatter() -> dict:
     """（P2-25）检查 SKILL.md frontmatter 是否符合 DSH 技能规范。
 
@@ -981,6 +1026,7 @@ def _run_all_checks(offline: bool = False) -> dict:
     for file_result in _check_dsh_plugin_files():
         add(file_result)
     add(_check_skill_sync())
+    add(_check_references_sync())
     add(_check_skill_frontmatter())
     add(_check_display_name_consistency())
     add(_check_dsh_host_version())
@@ -1136,6 +1182,25 @@ def cmd_repair(args):
                 synced += 1
                 print(f"   已同步到 {target.relative_to(_PROJECT_ROOT)}")
         if synced > 0:
+            fixes += 1
+        else:
+            print("   无 .dsh/skills/ 目录（非 DSH 环境，跳过）")
+
+    # 4. 渐进加载：references/ 与 SKILL.md 一同同步（v2.25）
+    refs_src = _PROJECT_ROOT / "references"
+    if root_skill.exists() and refs_src.is_dir():
+        print(f"[+] 同步 references/ 到 .dsh/skills/...")
+        import shutil as _shutil
+        ref_synced = 0
+        for target in dsh_targets:
+            # 单文件形态（skills/<name>.md）→ skills/references/；
+            # 子目录形态（skills/<name>/SKILL.md）→ skills/<name>/references/
+            dest = target.parent / "references"
+            if target.parent.exists():
+                _shutil.copytree(refs_src, dest, dirs_exist_ok=True)
+                ref_synced += 1
+                print(f"   references → {dest.relative_to(_PROJECT_ROOT)}")
+        if ref_synced:
             fixes += 1
         else:
             print("   无 .dsh/skills/ 目录（非 DSH 环境，跳过）")

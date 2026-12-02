@@ -73,6 +73,7 @@
     "prompts/",
     "etc/",
     "presets/",
+    "references/",
     "cordis.patch.yml",
     "SKILL.md",
     "pyproject.toml",
