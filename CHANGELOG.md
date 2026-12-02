@@ -4,6 +4,34 @@
   Licensed under the MIT License. See the LICENSE file for details.
 -->
 
+## v2.26.0 (2026-12-02)
+
+### Added（审计 P3：O9 外呼超时统一封装，M-6 闭环）
+- **engine/net.py 统一网络层**：超时三级常量表——核心路径 `TIMEOUT_CORE=10s` /
+  增强路径 `TIMEOUT_ENHANCED=15s` / LLM `TIMEOUT_LLM=30s`，全项目外呼唯一取值来源；
+  统一 UA（`USER_AGENT` 运行时版本自报家门，替换 netcheck 里过期的 "gongwen-skill/2.8"；
+  搜索引擎反爬场景保留 `BROWSER_USER_AGENT`）；
+  DoH 真实 IP 解析与直连下载兜底自 `gongwen.cli.netcheck` 下沉（engine 层共用，
+  CLI 层 re-export 保持向后兼容）。
+- **M-6 核心修复**：auto_optimizer 的 LLM 调用超时 60s → 30s——内网无外网环境
+  不再卡满一分钟才降级，与「可选增强不卡主流程」原则一致。
+- fact_check（LLM 30s / web 核验 8s、10s）、ai_structure_analyzer（async 等待 30s）、
+  policy 检索（12s）、字体下载（15s）全部对齐分级表。
+
+### Refactored（审计 O7：巨型函数逐版本消化，本轮拆最大一个）
+- `_run_tracked_mode` 412 行 → **58 行**编排器 + 6 个阶段子函数
+  （内容批注构建 / output-tasks 输出 / 事实核验批注 / 结构焦点检查 / 统一注入 / 校验报告），
+  纯代码移动，全量 301 例测试为行为锁；
+  `_m` 解析模型跨阶段复用，避免二次 parse_docx。
+
+### Fixed（审计 O6：pyright 存量 89 → 29，基线同步收紧 87 → 29）
+- **真修潜藏缺陷**：content_cmds 拆分引入的 `CommentSuggestion` 漏导入
+  （结构检查分支运行时潜在 NameError，基线机制当场抓出）；
+  checker 的 font_name 空值入 CheckIssue（5 处）；期望值解析 None 过滤；
+  doc_type None 归一；optimizer 空列表类型推断连带 8 处误报；raw None 兜底等。
+- style_profile `doc` 显式注解（10 处误报归零）、doctor fm 断言收窄（9 处归零）、
+  动态规则配置处定向 `pyright: ignore`（width_pct / cell_margin / 版本元组比较）。
+
 ## v2.25.0 (2026-12-02)
 
 ### Added（审计 P2 后半 + SKILL.md 渐进加载改造）
