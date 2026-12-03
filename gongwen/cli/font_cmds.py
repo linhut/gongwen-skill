@@ -30,7 +30,7 @@ FONT_RELEASE_LATEST_URL = (
     "https://github.com/linhut/gongwen-skill/releases/latest/download/"
     + FONT_RELEASE_ASSET)
 #: 固定 tag 锚点：latest 不可达时的兜底（v2.23.1 起每版都附带字体包）
-FONT_RELEASE_TAG = "v2.26.0"
+FONT_RELEASE_TAG = "v2.26.1"
 FONT_RELEASE_PINNED_URL = (
     "https://github.com/linhut/gongwen-skill/releases/download/"
     f"{FONT_RELEASE_TAG}/{FONT_RELEASE_ASSET}")

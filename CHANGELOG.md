@@ -4,13 +4,13 @@
   Licensed under the MIT License. See the LICENSE file for details.
 -->
 
-## Unreleased
+## v2.26.1 (2026-12-03)
 
 ### Fixed
 - **字体下载源收敛到本项目 Release 附件（审计 H-2 中期项）**：`font install` 的
   下载源从外部仓库 document-ai-assistant 的 master 分支改为本项目 GitHub
   Release 附件 `gongwen-fonts.zip`——主源 `releases/latest/download`（随最新版
-  更新）+ 备源固定 tag（v2.26.0，不可变锚点），两级直连失败仍保留 DoH 兜底；
+  更新）+ 备源固定 tag（v2.26.1，不可变锚点，随版本发布同步 bump），两级直连失败仍保留 DoH 兜底；
   包内字体落盘前照旧经 `BUILTIN_FONT_SHA256` 逐字节供应链校验（已实测
   v2.26.0 包内三字体与哈希表一致），少一处可变供应链。缓存包复用：已下载
   且含目标字体时不再重复下载，损坏自动删包重下。
@@ -18,6 +18,10 @@
   `metadata.doc_types`（25→27），AGENTS.md 两处「25 种」——与附录一
   「27 种文种」表及 `list-types` 实际输出对齐；仓库收录描述中的
   "24 official document types" 亦源于该旧口径。
+
+### Notes
+- awesome-dsh-plugin 收录条目已更新并上线（PR #20546 已合并）：描述同步为
+  27 类文种，补充 style-learn / fact checking / LLM polishing / font embedding。
 
 ## v2.26.0 (2026-12-02)
 
