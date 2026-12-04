@@ -483,6 +483,10 @@ _MD_SALUTATION_EXCLUDE_WORDS = (
     '按照', '根据', '遵照', '依据', '为了', '为贯彻', '为落实', '为认真',
     '为深入', '为切实', '为全面', '经', '据', '奉', '针对', '基于', '鉴于',
     '综上', '为此', '对此', '结合', '围绕', '因此', '故', '由此可见', '从上述',
+    # 与 md2docx_render._SALUTATION_EXCLUDE_RE 同步：补"为+动词"导语词，
+    # 避免"为做好…现函告如下："被误判为称呼段（丢首行缩进）
+    '为做好', '为进一步', '为持续', '为扎实', '为全力', '为加快', '为加强',
+    '为规范', '为提升',
 )
 _MD_BOLD_LEADIN = {
     # P2-18：领句段字体保持仿宋_GB2312（正文字体）仅加粗——用楷体会触发
@@ -529,7 +533,7 @@ def _md2docx_frontmatter(text, args, doc_type):
                     front_matter[k] = v
         if end_idx:
             lines = lines[end_idx + 1:]
-            doc_type = front_matter.get("doc_type", doc_type)
+            doc_type = front_matter.get("doc_type") or front_matter.get("type") or doc_type
             recipients = front_matter.get("recipients", recipients)
             signer = front_matter.get("signer", signer)
             doc_date = front_matter.get("date", doc_date)
@@ -916,6 +920,44 @@ def _md2docx_page_number(out, rules):
                   error=str(e)[:120])
 
 
+_DOC_NUMBER_RE = None
+
+
+def _md2docx_element_check(model, doc_type):
+    """生成后要素完整性自检（答复函号/发文字号类要素是否真实落盘）。
+
+    背景：函件答复稿的"来文字号"（如"你单位《关于XXX的函》（X应急函〔2026〕12号）
+    收悉"）是答复函的必备要素；正文若出现发文字号占位（〔〕/【】/〔XXXX〕）说明
+    函号要素没填全。生成后自检并显式提示，防止"问了要素但没写进文档"的静默遗漏。
+    """
+    import re
+    global _DOC_NUMBER_RE
+    if _DOC_NUMBER_RE is None:
+        _DOC_NUMBER_RE = re.compile(r'〔[^〕]*〕|【[^】]*】')
+    hints = []
+    for p in model.paragraphs:
+        t = (p.text or "").strip()
+        if not t:
+            continue
+        for m in _DOC_NUMBER_RE.finditer(t):
+            inner = m.group(0)[1:-1]
+            if not inner.strip() or 'X' in inner.upper() or '×' in inner:
+                hints.append(
+                    f'段落 {p.index}：发文字号占位未填全（{m.group(0)}）'
+                    f'——函号/来文字号请补全为"〔年份〕序号"实值')
+                break
+    # 答复函特征：正文含"收悉"+"函复/答复"且未出现任何完整文号（年份+序号）时提醒
+    full = "\n".join((p.text or "") for p in model.paragraphs)
+    is_reply_letter = ('收悉' in full and ('函复' in full or '答复' in full))
+    if is_reply_letter:
+        has_real_no = re.search(r'〔\d{4}〕\s*\d+\s*号', full)
+        if not has_real_no:
+            hints.append(
+                '本稿为答复函（含"收悉…函复"），但全文未见完整来文字号'
+                '（如"X应急函〔2026〕12号"）——请核对是否遗漏答复函号要素')
+    return hints
+
+
 def cmd_md2docx(args):
     """
     将 Markdown 文本转为格式化的公文 .docx 文件。
@@ -926,7 +968,7 @@ def cmd_md2docx(args):
     - signer: 落款单位
     - date: 成文日期
     - attachments: 附件列表（字符串数组）
-    - doc_type: 公文类型（默认 notice）
+    - doc_type: 公文类型（默认 notice；别名 type 亦可）
     """
     from datetime import date as _dt
     # 既定方案：md2docx 改用 python-docx 直接按 GB/T 9704 生成初稿，
@@ -1014,6 +1056,9 @@ def cmd_md2docx(args):
                  no_ai_declaration=getattr(args, "no_ai_declaration", False))
     _md2docx_page_number(out, rules)  # FIX-B002：页码注入（含 diagnostics 留痕）
 
+    # 生成后要素完整性自检（函号占位 / 答复函来文字号缺失），输出到 warnings
+    element_hints = _md2docx_element_check(model, doc_type)
+
     # 可选：字体子集嵌入（收文方没装仿宋/楷体也能原样显示）
     _font_embed = None
     if getattr(args, "embed_fonts", False):
@@ -1037,6 +1082,7 @@ def cmd_md2docx(args):
             "markdown_changes": changes,
             "source": source_desc if source_desc != "stdin" else "stdin",
             "fonts_embedded": sorted(_emb2) if isinstance(_emb2, dict) else None,
+            "element_check": element_hints,
             "warnings": _diag_json(),
         }, ensure_ascii=False))
     else:
@@ -1044,6 +1090,8 @@ def cmd_md2docx(args):
         print(f"  类型: {doc_type}, 段落: {len(model.paragraphs)}, Markdown 转换: {changes} 处")
         if source_desc != "stdin" and args.input != "-":
             print(f"  来源: {source_desc}")
+        for hint in element_hints:
+            print(f"  ⚠️ 要素自检: {hint}")
 
 
 def cmd_header(args):

@@ -4,6 +4,31 @@
   Licensed under the MIT License. See the LICENSE file for details.
 -->
 
+## Unreleased
+
+### Fixed（函件标题缩进与要素自检，2026-12-04 用户反馈驱动）
+- **一级/二级标题顶格漏报修复**：`checker._check_heading_level` 的
+  `first_line_indent` 检查此前只在"有缩进但值不对"时才报，`None`（完全顶格）
+  静默跳过——CHK-C022/C036「一级/二级标题左空二字」对顶格标题失效。
+  补 None 分支（与正文版 `_check_body` 对齐），顶格"一、二、"现在能检出。
+- **标题缩进自动修复补全**：`_common.yaml` 新增 FIX-C022/FIX-C036
+  （`set_first_line_indent` → `heading_1`/`heading_2`，2em）——此前这两条
+  检查规则只有检查没有修复，检得出修不了。
+- **letter 模板示例补一级标题**：函件示例原来只有"（具体内容）"，现补
+  "一、XXX事项 / 二、XXX事项"分条示例（首行缩进 2 字符，与其他文种一致）。
+- **导语段误判称呼段修复**：md2docx 导语排除词补"为做好/为进一步"等
+  "为+动词"形式，并新增"…如下："结尾判定——此前"为做好安全防范工作，
+  现函告如下："被误判为称呼段，左对齐且丢首行缩进。
+- **md2docx 缩进补字符单位**：`w:firstLineChars=200`（首行缩进 2 字符）
+  与 template/generator 管线对齐，Word 属性显示"2 字符"而非固定磅值。
+- **front matter 支持 `type:` 别名**：`type: letter` 此前被静默忽略回退
+  notice，现与 `doc_type` 等价。
+
+### Added
+- **生成后要素完整性自检（md2docx/draft）**：函号占位（〔〕/含 X 占位）与
+  答复函（含"收悉…函复"）缺完整来文字号时输出显式提示；
+  `--json` 新增 `element_check` 字段，draft 链路自动继承。
+
 ## v2.26.1 (2026-12-03)
 
 ### Fixed

@@ -41,8 +41,13 @@ _logger = logging.getLogger(__name__)
 # 误判为称呼段而丢失首行缩进）
 _SALUTATION_EXCLUDE_RE = re.compile(
     r'^\s*(按照|根据|遵照|依据|为了|为贯彻|为落实|为认真|为深入|为切实|为全面|'
+    # "为做好/为进一步"等"为+动词"导语此前未覆盖——"为做好安全防范工作，现函告如下："
+    # 这类导语段被误判为称呼段（左对齐、丢首行缩进）。补常见动词 + 通用"为X"单字动词。
+    r'为做好|为进一步|为持续|为扎实|为全力|为加快|为加强|为规范|为提升|'
     r'经|据|奉|针对|基于|鉴于|综上|为此|对此|结合|围绕|因此|故|由此可见|从上述)'
 )
+# 以"…如下："结尾的短段必是导语（"现将有关事项通知如下："），绝不可能是主送机关
+_SALUTATION_LEADIN_END_RE = re.compile(r'(如下|如下事项|下列事项)[：:]\s*$')
 
 # ---------------------------------------------------------------------------
 #  小工具
@@ -345,6 +350,7 @@ def _add_paragraph(doc: Document, para, rules: dict):
         and len(_txt) <= 50
         and _txt.endswith(("：", ":"))
         and not _SALUTATION_EXCLUDE_RE.match(_txt)
+        and not _SALUTATION_LEADIN_END_RE.search(_txt)
     )
 
     # 对齐：主送机关/称呼段强制左对齐；其余优先模型显式值
@@ -366,6 +372,18 @@ def _add_paragraph(doc: Document, para, rules: dict):
             pf.first_line_indent = Pt(style["indent_em"] * style["size"])
         else:
             pf.first_line_indent = Pt(0)
+
+    # 字符单位缩进（w:firstLineChars=200 = "首行缩进 2 字符"）：
+    # 与 template/generator 管线对齐——Word 里显示"2 字符"而非固定磅值，随字号自适应；
+    # 此前 md2docx 只写 w:firstLine 固定磅值，用户看到的缩进属性与其他管线不一致。
+    _fli = pf.first_line_indent
+    if _fli:
+        from docx.oxml.ns import qn as _qn
+        _ind = p._p.get_or_add_pPr().find(_qn('w:ind'))
+        if _ind is not None:
+            _chars = int(round(_fli.pt / float(style.get("size", 16) or 16) * 100))
+            if _chars > 0:
+                _ind.set(_qn('w:firstLineChars'), str(_chars))
 
     # 左缩进（列表等）
     if para.format.left_indent_pt is not None:

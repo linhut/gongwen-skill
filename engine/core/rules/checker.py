@@ -435,8 +435,19 @@ def _check_heading_level(model, rule_id, severity, name, field_path, expected, m
                     reason=message,
                 ))
         elif sub_field == "first_line_indent":
-            if title_para.format.first_line_indent_pt is not None and allowed:
-                if not _match_any(title_para.format.first_line_indent_pt, allowed, 4):
+            if allowed:
+                if title_para.format.first_line_indent_pt is None:
+                    # 顶格（无缩进）也是问题——此前只在"有缩进但值不对"时才报，
+                    # 导致"一、二、"一级标题完全无缩进时 CHK-C022 静默漏报
+                    # （正文版 _check_body 早就有 None 分支，此处对齐）
+                    issues.append(CheckIssue(
+                        rule_id=rule_id, check_type="format", severity=severity,
+                        name=name, location=f"paragraph:{title_para.index}",
+                        original_text="无缩进",
+                        suggested_fix=_fmt_expected(expected),
+                        reason=f"{level}级标题首行缺少缩进（期望{_fmt_expected(expected)}）",
+                    ))
+                elif not _match_any(title_para.format.first_line_indent_pt, allowed, 4):
                     issues.append(CheckIssue(
                         rule_id=rule_id, check_type="format", severity=severity,
                         name=name, location=f"paragraph:{title_para.index}",

@@ -676,6 +676,19 @@ fix_rules:
     target: all
 
   # --- 正文修复 ---
+  # --- 标题缩进修复（此前 CHK-C022/C036 只有检查没有修复，顶格标题修不了） ---
+  - id: FIX-C022
+    ref_check: CHK-C022
+    action: set_first_line_indent
+    target: heading_1
+    value: 2em
+
+  - id: FIX-C036
+    ref_check: CHK-C036
+    action: set_first_line_indent
+    target: heading_2
+    value: 2em
+
   - id: FIX-C001
     ref_check: CHK-C004
     action: set_font
