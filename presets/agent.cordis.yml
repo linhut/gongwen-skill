@@ -1,6 +1,11 @@
 # ─────────────────────────────────────────────────────────────────────────────
 # gongwen-skill Agent Preset — 公文全流程处理专家
 #
+# 【历史参考】本文件是 v2.28.0 及更早版本的「全工具链」预设，保留作参考。
+# 当前唯一真源是 dsh/index.js 的 _writing_preset_definition()（运行时注册，
+# 跨版本更稳）。本文件与真源若有出入，以真源为准；不要再单独维护本文件的
+# persona，否则会出现双轨漂移。
+#
 # 专用于中文公文（党政机关公文 GB/T 9704）处理的 Agent 预设：
 # 格式检查 / 自动修复 / 内容修订对比 / 模板生成 / 样式学习 / Markdown 转公文
 # / 版头版记页码注入 / 全面诊断修复。
@@ -29,7 +34,7 @@
       版头/版记/页码 injection — all via `python -m gongwen <command>` (the CLI is the
       single business entry; the DSH `gongwen` model tool forwards to it).
 
-      ## Capabilities (25 类公文)
+      ## Capabilities (27 文种)
       - 列类型 `list-types`｜解析 `parse`｜格式检查 `check`｜自动修复 `optimize`
       - 内容修订对比版 `optimize-content`（tracked/comment-mode/inline 三种模式 + 8 色审阅角色）
       - 模板生成 `template`｜样式学习 `style-learn`（从标准 .docx 学排版生成命名模板）/ `style-list`

@@ -4,6 +4,46 @@
   Licensed under the MIT License. See the LICENSE file for details.
 -->
 
+## v2.29.0 (2026-12-04)
+
+### Added
+- **预设唯一真源 + 生成器**：新增 `personas/gongwen-expert.md`（语义真源：身份 / 27 文种 /
+  A–E 路径判定 / 格式红线 / 命令速查 / 硬规则 / 降级）与 `personas/platform-matrix.yml`
+  （各平台落点与能力级别），新增 `scripts/export-presets.mjs` 从真源一键生成
+  `.claude/agents/gongwen-expert.md`、`.cursor/rules/gongwen.mdc`，并经 BEGIN/END 标记
+  更新 `dsh/index.js` 的 persona 段。`--check` 模式用于 CI 校验产物与真源一致，
+  从此改公文规则只改一处真源，不再逐平台手改。
+- **Claude Code subagent「公文全流程处理专家」**：`.claude/agents/gongwen-expert.md`，
+  用户在 Claude Code 里 `@公文专家` 或 `claude --agent gongwen-expert` 进入公文模式。
+- **Cursor rule「公文全流程处理专家」**：`.cursor/rules/gongwen.mdc`，
+  description + globs（`*.docx/*.md`）触发，公文场景自动命中。
+
+### Fixed
+- **DSH 预设双轨合并**：`presets/preset.yml`（公文全流程处理专家 / order 6 / 完整工具链 persona）
+  与 `dsh/index.js` 运行时注册（公文写作模式 / order 5 / 精简 persona）此前是两套不一致的预设，
+  用户在模式下拉里看到两个名字不同、能力不同的「公文专家」。现合并为单一真源：
+  以运行时注册为准，名称统一为「公文全流程处理专家」（ID `gongwen-expert`），
+  persona 整合「全流程路由（A–E）+ 专注写作」两面；`presets/` 目录仅保留元数据，
+  不再单独维护 persona，杜绝双轨漂移。
+- **口径漂移对齐**：`.claude-plugin/plugin.json` 与 `marketplace.json` 的版本
+  2.12.0 → 2.28.0、文种 25 类 → 27 类；`presets/agent.cordis.yml` 的 25 → 27；
+  README/AGENTS 中预设旧叫法「公文写作模式」统一为「公文全流程处理专家」。
+
+### Changed
+- **DSH persona 由英文改为中文**：公文场景中文提示词更贴切，且与真源保持一致，
+  避免中英双语维护。预设 ID 由 `gongwen-writing` 改为 `gongwen-expert`，
+  **已装旧版的用户升级后，模式下拉里会显示新名称「公文全流程处理专家」**。
+- **README 精简并补「一句话安装」**：顶部新增「最省事：直接对 AI 说一句话就能装」，
+  让用户把安装交给 Agent；「快速开始」收敛为最常用 5 条命令；「通过 Agent 调用」
+  补 @公文专家 用法与各平台对应形态对照表（DSH=预设 / Claude Code=subagent /
+  Cursor=rule / Codex=AGENTS.md / WorkBuddy=SKILL.md）。
+
+### Verified
+- 生成器幂等：`node scripts/export-presets.mjs --check` 全部 ok；产物 frontmatter 经 PyYAML 校验通过。
+- 运行时 eval `_writing_preset_definition()`：id/name/order/plugins=11，persona 1796 字符，
+  含 27 文种、A–E 路径、起领句规则，模板字符串反引号正确还原。
+- 全量 `pytest tests/` **324 passed**；`node --check dsh/index.js` 通过。
+
 ## v2.28.0 (2026-12-04)
 
 ### Fixed

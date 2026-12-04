@@ -1,0 +1,70 @@
+# 「公文全流程处理专家」跨平台预设矩阵
+#
+# 每行声明一个平台的落点：生成产物路径、frontmatter 字段、工具映射与能力降级级别。
+# scripts/export-presets.mjs 依据本表 + personas/gongwen-expert.md 生成各平台产物。
+#
+# 能力级别：
+#   full      — 可执行 shell，32 命令全部可用
+#   guided    — 只能注入提示词，依赖宿主自带命令执行
+#   dialogue  — 无命令执行，降级为写作指导
+
+source: personas/gongwen-expert.md
+brand: 公文全流程处理专家
+id: gongwen-expert
+
+platforms:
+  dsh:
+    mechanism: agent_preset
+    target: dsh/index.js
+    mode: js_marker            # 只替换 BEGIN/END GENERATED PERSONA 标记之间的内容
+    begin_marker: "// BEGIN GENERATED PERSONA"
+    end_marker: "// END GENERATED PERSONA"
+    capability: full
+    tools:
+      - tool-fs
+      - tool-fs-search
+      - tool-document
+      - tool-web
+      - tool-ask-user
+      - tool-present
+    note: 运行时 agentPresets.register() 注册；工具面保持精简，不含 subagent/workflow/goal/plan-mode。
+
+  claude_code:
+    mechanism: subagent
+    target: .claude/agents/gongwen-expert.md
+    mode: markdown_frontmatter
+    frontmatter:
+      name: gongwen-expert
+      tools: Read, Write, Edit, Bash, Glob, Grep, WebFetch, WebSearch
+      model: inherit
+    capability: full
+    note: description 必须含主动触发词，供 Claude 自动委派；可 @公文专家 或 claude --agent 调用。
+
+  cursor:
+    mechanism: rule
+    target: .cursor/rules/gongwen.mdc
+    mode: markdown_frontmatter
+    frontmatter:
+      globs: ["**/*.docx", "**/*.md", "**/*.doc"]
+      alwaysApply: false
+    capability: full
+    note: 无「模式切换」概念，靠 description + globs 在公文场景自动命中。
+
+  codex:
+    mechanism: agents_md
+    target: AGENTS.md
+    mode: manual               # AGENTS.md 结构稳定，不自动生成，只校验存在
+    capability: full
+    note: Codex/Gemini CLI 无预设概念，读取 AGENTS.md 即可。
+
+  workbuddy:
+    mechanism: skill_md
+    target: SKILL.md
+    mode: manual               # SKILL.md 是技能主文件，不由本生成器改写
+    capability: full
+    note: 读取 frontmatter 的 name/description 加载技能。
+
+  dialogue_only:
+    mechanism: none
+    capability: dialogue
+    note: 豆包/Kimi/网页版无 shell，走真源末尾的「无命令执行环境的降级」段落。

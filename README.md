@@ -29,6 +29,30 @@ Licensed under the MIT License. See the LICENSE file for details.
 
 ---
 
+## 💬 最省事：直接对 AI 说一句话就能装
+
+不用记命令。把你的 Agent（WorkBuddy / Claude Code / Cursor / DSH / Codex 等）当成会干活的助手，**原话复制给它即可**：
+
+> **帮我安装 gongwen-skill，仓库是 https://github.com/linhut/gongwen-skill ，装完用 `--version` 验证一下。**
+
+它收到后通常会自动执行下面的等价操作：
+
+```bash
+pip install gongwen-skill            # 最简：直接从 PyPI 装（Python 3.10+）
+python -m gongwen --version          # 验证，应显示 v2.29.0
+python -m gongwen font install       # 装标准字体（方正小标宋/仿宋/楷体）
+```
+
+想让 AI 在你这个环境里当"公文专家"长期可用，就再补一句：
+
+> **把它装成你的 Skill（skills 目录），以后我叫你写公文就直接用。**
+
+对应动作是 `npx skills add linhut/gongwen-skill`，或把仓库克隆到该 Agent 的 `skills/` 目录（详见「通过 Agent 调用」）。
+
+> ⚠️ 提醒：本工具是**本地 Python 命令行程序**，需要在你自己的电脑上运行；纯网页对话（豆包/Kimi/ChatGPT 网页版）没有命令执行能力，只能提供写作指导，不能替你执行。
+
+---
+
 ## ✨ 能力一览
 
 | 能力 | 命令 | 说明 |
@@ -143,7 +167,7 @@ Licensed under the MIT License. See the LICENSE file for details.
 ```bash
 git clone https://github.com/linhut/gongwen-skill.git
 cd gongwen-skill
-pip install -r requirements.txt
+pip install -r requirements.txt    # 或 pip install gongwen-skill（PyPI）
 
 # 生成一份标准通知模板
 python -m gongwen template notice -o 通知模板.docx
@@ -151,52 +175,17 @@ python -m gongwen template notice -o 通知模板.docx
 # 检查公文格式（只读）
 python -m gongwen check 公文.docx -t notice --json
 
-# 自动修复格式（--apply 确认执行，默认预览）；--verify 生成后自动复查，P0 存在时退出码非 0
+# 自动修复格式（--apply 执行，默认预览；--verify 生成后自动复查）
 python -m gongwen optimize 公文.docx -o 成品.docx -t notice --apply --verify
 
-# 一步到位：检查 + 修复 + 版头/版记/页码全注入（--layout 指向 JSON 配置）
-python -m gongwen optimize 公文.docx -o 成品.docx --layout 版式.json
-
-# Markdown 草稿 → 正式公文（支持管道输入和 Front Matter 元数据）
-python -m gongwen md2docx 草稿.md -o 正式公文.docx -t report --signer "XX单位" --date "2026年8月1日"
-
-# 一步到位：Markdown 草稿 → 国标成品 + 自动验证（路径 C 四步合一）
+# Markdown 草稿 → 国标成品（路径 C 四步合一）
 python -m gongwen draft 草稿.md -o 正式公文.docx -t report --signer "XX单位" --date "2026年8月1日"
 
-# 内容优化（默认 tracked 模式：Word 原生修订+批注，审阅面板逐条接受/拒绝）
-python -m gongwen optimize-content 原文.docx --changes 修订内容.json --apply --mode tracked -t news
-
-# 预检 changes 与原文一致性（不生成文档，输出不匹配清单+相似度诊断；不匹配时退出码 1）
-python -m gongwen optimize-content 原文.docx --changes 修订内容.json --precheck
-
-# 预设组合：quick 精简快速 / full 完整默认 / review 完整审稿（显式参数优先）
-python -m gongwen optimize-content 原文.docx --changes 修订内容.json --apply --preset full
-
-# 注入版头（发文机关标志 + 发文字号 + 签发人 + 红色反线）
-python -m gongwen header 公文.docx -o 红头公文.docx --org-name "XX单位" --doc-number "〔2026〕1号"
-
-# 注入版记（抄送 + 印发机关 + 印发日期）
-python -m gongwen footer 红头公文.docx --cc "各单位" --printer "XX办公室" --print-date "2026年8月1日"
-
-# 注入页码（Word PAGE 域动态页码）
-python -m gongwen pagenum 红头公文.docx --alignment right
-
-# 版本自检（PyPI pip 包权威判定 + GitHub 备用渠道）
-python -m gongwen check-update
-
-# 安装公文标准字体（方正小标宋简体/仿宋_GB2312/楷体_GB2312）
-python -m gongwen font install          # 安装字体到系统（已装的跳过）
-python -m gongwen font check            # 检查字体安装状态
-python -m gongwen font list             # 列出字体清单
-python -m gongwen font import --from 字体目录   # 内网/无外网：从本地目录导入字体
-
-# 生成时把字体子集嵌进 docx（收文方没装仿宋也能原样显示）
-python -m gongwen md2docx 通知.md -o 通知.docx --embed-fonts
-
-# 从标准文档学习排版样式，生成自定义模板（后续用 optimize -t 模板名 套用）
-python -m gongwen style-learn 标准公文.docx -n 模板名
-python -m gongwen style-list            # 列出已学习的模板
+# 内容优化（默认 tracked：Word 原生修订+批注，逐条接受/拒绝）
+python -m gongwen optimize-content 原文.docx --changes 修订内容.json --apply --mode tracked
 ```
+
+> 版头/版记/页码注入、字体管理、样式学习等完整命令（32 项）见 [SKILL.md](./SKILL.md) 与「通过 Agent 调用」。
 
 ### 🖥️ Windows 控制台编码（GBK 乱码排查）
 
@@ -430,6 +419,20 @@ python -m gongwen rule-list --source all
 
 **平台适配**：`SKILL.md` 采用通用 frontmatter（`name/description/whenToUse/user-invocable`），兼容 **WorkBuddy、CloudCode、Claude Code、AtomCode、DeepSeek Harness** 等以 `SKILL.md` 为技能清单的平台；纯对话 LLM（无代码执行能力）请参见上方「纯对话 LLM 使用指引」。
 
+### 🧩 「公文全流程处理专家」在各平台的对应形态
+
+同一个品牌名，不同平台用各自原生机制实现（**没有一份预设文件能通吃所有平台**）：
+
+| 平台 | 机制 | 本仓库文件 | 怎么用 |
+|------|------|-----------|--------|
+| **DeepSeek Harness (DSH)** | Agent 预设 | `presets/` + `dsh/index.js` | 模式下拉选「公文全流程处理专家」 |
+| **Claude Code** | subagent | `.claude/agents/gongwen-expert.md` | `@公文专家` 或 `claude --agent gongwen-expert` |
+| **Cursor** | rule | `.cursor/rules/gongwen.mdc` | 公文场景按 description 自动命中 |
+| **Codex / Gemini CLI** | AGENTS.md | `AGENTS.md` | 自动读取指令文件 |
+| **WorkBuddy / 通用 Agent** | SKILL.md | `SKILL.md` | 读取 frontmatter 加载技能 |
+
+> 说明：DSH 的「预设」= 可切换的人格+工具+realm；Claude Code 的 subagent = 带独立上下文的专用助手；Cursor 的 rule = 按条件注入的提示片段。粒度不同，分别用各平台原生机制实现。
+
 ### 🔄 版本追新（Agent 加载 skill 后必须执行）
 
 Agent 加载 skill 后**必须执行版本追新自检**，确保使用最新版本：
@@ -451,22 +454,13 @@ DSH 采用 **Cordis 模块化微内核架构**：技能体系基于本地文件�
 ### 方式零：仅作为 Python CLI 使用（最轻量）
 
 ```bash
-git clone https://github.com/linhut/gongwen-skill.git
-cd gongwen-skill
-pip install -r requirements.txt   # 或 pip install gongwen-skill（已上 PyPI）
-python -m gongwen --version       # 检验：gongwen-skill v2.28.0
+pip install gongwen-skill
+python -m gongwen --version       # 检验：gongwen-skill v2.29.0
 ```
 
 ### 方式一：作为 DSH Skill 注册（基于本地文件系统）
 
-DSH Agent 启动时自动扫描下表目录中的技能（优先级从高到低）：
-
-| 优先级 | 目录 | 说明 |
-|:------:|:-----|:------|
-| 100 | `{project}/.dsh/skills/` | 项目级 DSH 技能目录 |
-| 200 | `{project}/.agents/skills/` | 项目级 Agent 技能目录 |
-| 400 | `~/.dsh/skills/` | 用户级 DSH 技能目录 |
-| 500 | `~/.agents/skills/` | 用户级 Agent 技能目录 |
+DSH Agent 启动时自动扫描 `{project}/.dsh/skills/`、`{project}/.agents/skills/`、`~/.dsh/skills/`、`~/.agents/skills/` 目录中的技能。
 
 **安装方式**（二选一）：
 
@@ -510,7 +504,7 @@ pnpm add -w gongwen-skill
   "dependencies": {
     "@deepseek-ai/dsh-base": "...",
     "@deepseek-ai/dsh-web-app": "...",
-    "gongwen-skill": "^2.28.0"
+    "gongwen-skill": "^2.29.0"
   },
   "dsh": {
     "profile": {
@@ -528,18 +522,19 @@ pnpm add -w gongwen-skill
 
 > **DSH 版本要求**：**支持 DSH ≥ 0.1.2-rc.1**。插件按 DeepSeek Harness 0.1.2-rc.1 官方开发文档（Bluebook · Developer Guide）实现——`ctx.tools.register(defineTool(...))`（模型工具）、`ctx.settings.register` + `settings.section` 平级菜单（配置，设置侧边栏「文档样式配置」）、`ctx.systemPrompt.section`、`ctx.skills.register`。需要承载这些 API 的 DSH 组合（`@deepseek-ai/dsh-base` 等），peerDependencies 已声明 `@deepseek-ai/cordis`、`@deepseek-ai/dsh-tools`、`@deepseek-ai/schemastery` 与 `@deepseek-ai/dsh-client-ui-settings-plugins`。**旧版宿主（installSettingsSection 时代）不兼容**：DSH 0.1.2-rc.1 之前（无上述官方 API / 尚用 installSettingsSection 注入设置卡片的版本）上安装会得到 pnpm peer 缺失警告，插件可能无法加载，请升级 DSH 到 ≥ 0.1.2-rc.1 或改用方式一（Skill 文件系统）。
 
-### 🖋️ 公文写作模式（DSH Agent 预设，0.2.x）
+### 🖋️ 公文全流程处理专家（DSH Agent 预设，0.2.x）
 
 DSH 0.2.x 把「模式」做成 **Agent 预设**（输入框旁边那个「标准模式」下拉）。本插件安装后会注册一个
-**「公文写作模式」**，选中后新会话直接按公文写作者的方式工作：
+**「公文全流程处理专家」**，选中后新会话直接按公文专家的方式工作：
 
-- **人设**：中文公文写作者，按 GB/T 9704-2012 定文种与格式，优先交付成稿（.docx）而不是描述怎么写；
+- **人设**：中文公文专家，覆盖 27 文种，按 GB/T 9704-2012 定文种与格式，走 A–E 路径判定
+  （格式修复/内容优化/生成/一键修复/样式学习），优先交付成稿（.docx）而不是描述怎么写；
   本模式只改文档，不改代码。
 - **工具面**：文件读写 / 文件搜索 / 一个与平台匹配的 shell（Windows→`pwsh`，其他→`bash`）/
   Office 文档 / 联网查规范 / 提问 / 产出卡片 / 上下文压缩。
   刻意**不含** subagent、workflow、goal、plan-mode —— 工具越少越专注。
 - **兼容**：预设走运行时 `agentPresets.register()`，0.2 以下宿主没有该服务时自动跳过，其他能力不受影响。
-  `gongwen` 工具本身在 profile 作用域全局注册，因此**标准模式里同样可用**，写作模式只是更聚焦的入口。
+  `gongwen` 工具本身在 profile 作用域全局注册，因此**标准模式里同样可用**，专家模式只是更聚焦的入口。
 
 > 预设的子插件（persona、tool-fs、tool-document…）由宿主提供，本插件不新增依赖，因此不会把 DSH 的版本钉死。DSH 0.2.3-alpha.2 起 `tool-office` 已更名为 `tool-document`（`@deepseek-ai/dsh-tool-document`），本插件已跟进。
 
@@ -717,9 +712,21 @@ python -m gongwen optimize input.docx -o output.docx --apply \
 
 ## 🤖 通过 Agent 调用
 
-本 Skill 可直接被 AI Agent（如 WorkBuddy、CloudCode、Claude Code、AtomCode 等）加载并调用，无需手动操作。
+本 Skill 可直接被 AI Agent（WorkBuddy、Claude Code、Cursor、DSH、Codex 等）加载并调用，无需手动操作。
 
-### 安装方式
+### 💬 最省事的安装方式：让 AI 替你装
+
+把下面这句话直接发给 Agent，它会自动判断你的环境并执行：
+
+> **帮我安装 gongwen-skill（https://github.com/linhut/gongwen-skill），装成你当前环境的 Skill，装完用 `--version` 验证。**
+
+想让 Agent 少做选择题，可以在一句话里说清三件事：**装哪个包、装到哪、怎么验证**。例如：
+
+- WorkBuddy：`把 gongwen-skill 装到 ~/.workbuddy/skills/ 下，验证 python -m gongwen --version`
+- Claude Code：`用 npx skills add linhut/gongwen-skill 安装，然后跑一次 list-types`
+- DSH：`把 gongwen-skill 作为 Cordis 插件装到 web profile，并启用公文全流程处理专家模式`
+
+### 手动安装方式（等价于上面那句话）
 
 **方式零：npx skills add 一行安装（最简）**
 ```bash
@@ -750,6 +757,13 @@ pip install -r requirements.txt
 # 之后 Agent 可直接调用 python -m gongwen <命令>
 ```
 
+### 🎯 进入「公文专家」模式（按平台）
+
+- **Claude Code**：`@公文专家 帮我写一份通知`，或启动时 `claude --agent gongwen-expert`
+- **DSH**：新建会话 → 模式下拉 → 选「公文全流程处理专家」
+- **Cursor**：公文场景自动命中（`.cursor/rules/gongwen.mdc`），无需手动切换
+- **其他 Agent**：直接说「帮我写公文」，Agent 读 SKILL.md 自动加载
+
 ### 对话中使用示例
 
 | 用户说 | Agent 行为 | 路径 |
@@ -768,7 +782,7 @@ pip install -r requirements.txt
 用户：帮我优化这份会议通知的第二章节措辞
 
 Agent：📋 合规自检报告
-Skill 版本: v2.28.0（版本自检已确认最新）
+Skill 版本: v2.29.0（版本自检已确认最新）
 路径判定: B（内容优化）
 依据: 用户指定了已有文档，且要求"优化措辞"
 命令调用: 1. python -m gongwen optimize-content 会议通知.docx --changes changes.json --apply --paragraphs "5-8"
@@ -853,9 +867,9 @@ export GONGWEN_EMBED_FONTS=off       # bash
 **版本回退**（开关解决不了时）：
 
 ```bash
-pip install "gongwen-skill==2.28.0"     # Python CLI
-npm i -g gongwen-skill@2.28.0           # DSH 插件
-git checkout v2.28.0 && pip install -e . # 源码
+pip install "gongwen-skill==2.29.0"     # Python CLI
+npm i -g gongwen-skill@2.29.0           # DSH 插件
+git checkout v2.29.0 && pip install -e . # 源码
 ```
 
 **回退后必须验证**：`python -m gongwen --version` 版本正确 → `python -m gongwen doctor` 无新增 FAIL → 生成三份样例（`md2docx` / `optimize --layout` / `template`）→ Word 双击能打开、导出 PDF 后字体名是 `FangSong_GB2312`/`KaiTi_GB2312`（不出现 `MingLiU-ExtB`）。
