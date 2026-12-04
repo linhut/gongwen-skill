@@ -39,7 +39,7 @@ Licensed under the MIT License. See the LICENSE file for details.
 
 ```bash
 pip install gongwen-skill            # 最简：直接从 PyPI 装（Python 3.10+）
-python -m gongwen --version          # 验证，应显示 v2.29.0
+python -m gongwen --version          # 验证，应显示 v2.30.0
 python -m gongwen font install       # 装标准字体（方正小标宋/仿宋/楷体）
 ```
 
@@ -455,7 +455,7 @@ DSH 采用 **Cordis 模块化微内核架构**：技能体系基于本地文件�
 
 ```bash
 pip install gongwen-skill
-python -m gongwen --version       # 检验：gongwen-skill v2.29.0
+python -m gongwen --version       # 检验：gongwen-skill v2.30.0
 ```
 
 ### 方式一：作为 DSH Skill 注册（基于本地文件系统）
@@ -504,7 +504,7 @@ pnpm add -w gongwen-skill
   "dependencies": {
     "@deepseek-ai/dsh-base": "...",
     "@deepseek-ai/dsh-web-app": "...",
-    "gongwen-skill": "^2.29.0"
+    "gongwen-skill": "^2.30.0"
   },
   "dsh": {
     "profile": {
@@ -782,7 +782,7 @@ pip install -r requirements.txt
 用户：帮我优化这份会议通知的第二章节措辞
 
 Agent：📋 合规自检报告
-Skill 版本: v2.29.0（版本自检已确认最新）
+Skill 版本: v2.30.0（版本自检已确认最新）
 路径判定: B（内容优化）
 依据: 用户指定了已有文档，且要求"优化措辞"
 命令调用: 1. python -m gongwen optimize-content 会议通知.docx --changes changes.json --apply --paragraphs "5-8"
@@ -867,9 +867,9 @@ export GONGWEN_EMBED_FONTS=off       # bash
 **版本回退**（开关解决不了时）：
 
 ```bash
-pip install "gongwen-skill==2.29.0"     # Python CLI
-npm i -g gongwen-skill@2.29.0           # DSH 插件
-git checkout v2.29.0 && pip install -e . # 源码
+pip install "gongwen-skill==2.30.0"     # Python CLI
+npm i -g gongwen-skill@2.30.0           # DSH 插件
+git checkout v2.30.0 && pip install -e . # 源码
 ```
 
 **回退后必须验证**：`python -m gongwen --version` 版本正确 → `python -m gongwen doctor` 无新增 FAIL → 生成三份样例（`md2docx` / `optimize --layout` / `template`）→ Word 双击能打开、导出 PDF 后字体名是 `FangSong_GB2312`/`KaiTi_GB2312`（不出现 `MingLiU-ExtB`）。

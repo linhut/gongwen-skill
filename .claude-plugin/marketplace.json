@@ -9,7 +9,7 @@
       "name": "gongwen-skill",
       "displayName": "公文全流程处理专家",
       "source": "./",
-      "version": "2.29.0",
+      "version": "2.30.0",
       "description": "公文全流程处理专家 —— 面向中文公文（.docx）的 GB/T 9704 全流程工具链：格式检查、自动修复、内容优化（Word 原生修订+批注 / 行内差异对比）、模板生成、样式学习、Markdown 转公文、版头版记页码注入，覆盖 27 类文种（15 法定公文 + 9 常用事务文书 + 3 非公文长文档）。",
       "category": "productivity",
       "tags": [

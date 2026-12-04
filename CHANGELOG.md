@@ -4,6 +4,17 @@
   Licensed under the MIT License. See the LICENSE file for details.
 -->
 
+## v2.30.0 (2026-12-04)
+
+### Fixed
+- **npm 包补齐预设文件**：v2.29.0 发布后发现 `package.json` 的 `files` 白名单未包含
+  新增的 `personas/`、`.claude/`、`.cursor/`、`scripts/export-presets.mjs`，导致从 npm 安装
+  的用户拿不到真源、subagent 与 Cursor rule（DSH 核心 persona 因在 `dsh/index.js` 内
+  而不受影响）。现补齐白名单，`npm pack` 实测 137 个文件全部入包。
+
+### Changed
+- 无功能性改动，仅修复 npm 分发完整性；Python/PyPI 包内容不受影响。
+
 ## v2.29.0 (2026-12-04)
 
 ### Added
