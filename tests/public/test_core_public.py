@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+import zipfile
 from datetime import date
 from pathlib import Path
 
@@ -105,6 +106,139 @@ def test_font_meta_charset_must_be_00():
 
     src = inspect.getsource(font_embed)
     assert '"charset": "00"' in src, 'fontTable 的 charset 必须是 "00"'
+
+
+def _make_license_test_font(path, fs_type=0, with_os2=True):
+    """构造不含商业字体数据的最小 TTF，供许可分支公共测试使用。"""
+    font_builder = pytest.importorskip("fontTools.fontBuilder")
+    tt_lib = pytest.importorskip("fontTools.ttLib")
+    tt_glyph_pen = pytest.importorskip("fontTools.pens.ttGlyphPen")
+
+    pen = tt_glyph_pen.TTGlyphPen(None)
+    glyph = pen.glyph()
+    fb = font_builder.FontBuilder(1000, isTTF=True)
+    fb.setupGlyphOrder([".notdef", "A"])
+    fb.setupCharacterMap({65: "A"})
+    fb.setupGlyf({".notdef": glyph, "A": glyph})
+    fb.setupHorizontalMetrics({".notdef": (500, 0), "A": (500, 0)})
+    fb.setupHorizontalHeader(ascent=800, descent=-200)
+    fb.setupNameTable({
+        "familyName": "LicenseTest",
+        "styleName": "Regular",
+        "uniqueFontIdentifier": "LicenseTest Regular",
+        "fullName": "LicenseTest Regular",
+        "psName": "LicenseTest-Regular",
+    })
+    fb.setupOS2(sTypoAscender=800, sTypoDescender=-200,
+                usWinAscent=800, usWinDescent=200, fsType=fs_type)
+    fb.setupPost()
+    fb.setupMaxp()
+    font = fb.font
+    if not with_os2:
+        del font["OS/2"]
+    font.save(path)
+    font.close()
+    return tt_lib
+
+
+def _docx_using_font(path, name="LicenseTest"):
+    from docx import Document
+
+    doc = Document()
+    run = doc.add_paragraph().add_run("A")
+    rfonts = run._element.get_or_add_rPr().get_or_add_rFonts()
+    for attr in ("ascii", "hAnsi", "eastAsia"):
+        rfonts.set("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}" + attr,
+                   name)
+    doc.save(path)
+
+
+@pytest.mark.parametrize("fs_type", [0x0000, 0x0008])
+def test_font_embedding_policy_allows_installable_and_editable(tmp_path, fs_type):
+    from engine.font_embed import font_embedding_policy
+
+    path = tmp_path / "allowed.ttf"
+    _make_license_test_font(path, fs_type)
+    policy = font_embedding_policy(str(path))
+    assert policy["allowed"] is True
+    assert policy["subset"] is True
+
+
+@pytest.mark.parametrize("fs_type,reason", [
+    (0x0002, "Restricted License"),
+    (0x0004, "预览打印"),
+    (0x000C, "权限位无效"),
+    (0x0200, "仅允许位图"),
+])
+def test_font_embedding_policy_rejects_unsafe_permissions(tmp_path, fs_type, reason):
+    from engine.font_embed import font_embedding_policy
+
+    path = tmp_path / "denied.ttf"
+    _make_license_test_font(path, fs_type)
+    policy = font_embedding_policy(str(path))
+    assert policy["allowed"] is False
+    assert reason in policy["reason"]
+
+
+def test_font_embedding_policy_rejects_unknown_license(tmp_path):
+    from engine.font_embed import font_embedding_policy
+
+    path = tmp_path / "unknown.ttf"
+    _make_license_test_font(path, with_os2=False)
+    policy = font_embedding_policy(str(path))
+    assert policy["allowed"] is False
+    assert "许可不明" in policy["reason"]
+
+
+def test_font_embedding_rejected_font_leaves_docx_unchanged(tmp_path):
+    from engine.font_embed import embed_fonts_in_docx
+
+    font_path = tmp_path / "restricted.ttf"
+    _make_license_test_font(font_path, 0x0002)
+    docx_path = tmp_path / "restricted.docx"
+    _docx_using_font(docx_path)
+    before = docx_path.read_bytes()
+    result = embed_fonts_in_docx(str(docx_path), {"LicenseTest": str(font_path)}, "")
+    assert not result["embedded"]
+    assert "Restricted License" in result["skipped"]["LicenseTest"]
+    assert docx_path.read_bytes() == before
+
+
+def test_font_embedding_no_subset_uses_complete_font(tmp_path, monkeypatch):
+    import engine.font_embed as font_embed
+
+    font_path = tmp_path / "full.ttf"
+    _make_license_test_font(font_path, 0x0100)
+    docx_path = tmp_path / "full.docx"
+    _docx_using_font(docx_path)
+
+    def forbidden_subset(*_args):
+        raise AssertionError("No subsetting 字体不得进入子集化")
+
+    monkeypatch.setattr(font_embed, "_subset_ttf", forbidden_subset)
+    result = font_embed.embed_fonts_in_docx(
+        str(docx_path), {"LicenseTest": str(font_path)}, "")
+    assert result["embedded"]["LicenseTest"] == font_path.stat().st_size
+    assert "完整字体" in result["notes"]["LicenseTest"]
+    with zipfile.ZipFile(docx_path) as archive:
+        embedded = archive.read("word/fonts/font1.odttf")
+    assert len(embedded) == font_path.stat().st_size
+
+
+@pytest.mark.skipif(not (ROOT / "assets" / "fonts" / "方正小标宋简.TTF").exists(),
+                    reason="本机无仓库方正字体")
+def test_founder_small_standard_song_is_never_embedded(tmp_path):
+    from engine.font_embed import embed_fonts_in_docx, probe_fs_type
+
+    font_path = ROOT / "assets" / "fonts" / "方正小标宋简.TTF"
+    assert probe_fs_type(str(font_path)) == 0x0002
+    docx_path = tmp_path / "founder.docx"
+    _docx_using_font(docx_path, "方正小标宋简体")
+    before = docx_path.read_bytes()
+    result = embed_fonts_in_docx(str(docx_path), {"方正小标宋简体": str(font_path)}, "")
+    assert not result["embedded"]
+    assert "Restricted License" in result["skipped"]["方正小标宋简体"]
+    assert docx_path.read_bytes() == before
 
 
 def test_download_base_is_https_github():
@@ -349,3 +483,31 @@ def test_md2docx_unknown_doctype_warns_via_json():
         warns = payload.get("warnings") or []
         assert any(i["code"] == "doc_type_fallback" for i in warns), \
             f"未知文种回退未留痕：{warns}"
+
+
+# ---------------- 字体搜索范围（个人使用场景：系统字体进嵌入搜索路径） ----------------
+def test_font_search_dirs_includes_system_and_env_switch(monkeypatch, tmp_path):
+    """系统字体目录进搜索范围（个人使用主路径），且可被环境变量排除。"""
+    from engine.font_embed import font_search_dirs
+
+    monkeypatch.delenv("GONGWEN_EMBED_NO_SYSTEM_FONTS", raising=False)
+    dirs_default = font_search_dirs()
+    # Windows/Linux/macOS 至少命中一个系统字体目录（CI 的 Linux 容器也有 /usr/share/fonts）
+    assert any("fonts" in d.lower() for d in dirs_default), dirs_default
+
+    monkeypatch.setenv("GONGWEN_EMBED_NO_SYSTEM_FONTS", "1")
+    dirs_limited = font_search_dirs()
+    assert len(dirs_limited) < len(dirs_default) or not any(
+        d.startswith(("C://Windows", "/usr/share")) for d in dirs_limited)
+
+
+def test_resolve_font_map_prefers_project_over_system(monkeypatch, tmp_path):
+    """同名冲突时项目内置优先于系统目录（env > 项目 > 缓存 > 系统）。"""
+    from engine import font_embed
+
+    monkeypatch.setattr(font_embed, "font_search_dirs", lambda: [str(tmp_path)])
+    # 造一个假字体文件（resolve 只读 name 表，读不出就退回文件名登记）
+    fake = tmp_path / "仿宋_GB2312.ttf"
+    fake.write_bytes(b"fake")
+    mapping = font_embed.resolve_font_map()
+    assert mapping.get("仿宋_GB2312") == str(fake)

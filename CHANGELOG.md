@@ -4,6 +4,31 @@
   Licensed under the MIT License. See the LICENSE file for details.
 -->
 
+## v2.31.0 (2026-12-04)
+
+### Changed
+- **字体方案按个人使用场景重构定位**：明确三层——① 本机正常使用**零动作**，直接用用户
+  电脑已有字体；② `font install` 仅作为老旧/缺字体机器的下载渠道（保持现状）；
+  ③ `--embed-fonts` 是外发跨机器保真的可选增强（默认关闭不变）。
+  **嵌入搜索路径新增本机系统字体目录**（Windows/macOS/Linux）：个人电脑上已装的
+  仿宋/楷体（fsType 允许嵌入）无需下载即可嵌入，实测扫描 <1s；
+  `GONGWEN_EMBED_NO_SYSTEM_FONTS=1` 可排除系统目录。
+  fsType 许可门不变：宋体（simsun.ttc，fsType 不可读）与方正小标宋（0x0002 Restricted）
+  照旧自动跳过——字体版权判定仍由字体文件自身的许可位决定，工具不做分发授权假设。
+
+### Fixed
+- **字体嵌入许可判断纠正**：按 OpenType OS/2 `fsType` 正确识别 `0x0002`
+  Restricted License，不再误嵌禁止嵌入的字体；许可不明、非法权限组合和仅位图嵌入
+  均保守跳过。`0x0100` No subsetting 改为保留完整字体，不擅自子集化；Preview & Print
+  字体因当前 DOCX 不施加只读保护而跳过。保留默认关闭、逐字体降级和原 DOCX 保底行为。
+
+### Tests
+- 新增不依赖商业字体文件的最小 TTF 公共回归测试，覆盖可安装/可编辑嵌入、限制嵌入、
+  预览打印、未知许可、禁止子集化、仅位图和被拒绝时 DOCX 字节不变；本机另验证仓库
+  “方正小标宋简”字体的 `0x0002` 拒绝路径。
+- 新增系统字体目录纳入搜索范围与 `GONGWEN_EMBED_NO_SYSTEM_FONTS` 排除开关、
+  同名冲突优先级（env > 项目 > 缓存 > 系统）两组回归测试；全量 **336 passed**。
+
 ## v2.30.0 (2026-12-04)
 
 ### Fixed

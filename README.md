@@ -39,7 +39,7 @@ Licensed under the MIT License. See the LICENSE file for details.
 
 ```bash
 pip install gongwen-skill            # 最简：直接从 PyPI 装（Python 3.10+）
-python -m gongwen --version          # 验证，应显示 v2.30.0
+python -m gongwen --version          # 验证，应显示 v2.31.0
 python -m gongwen font install       # 装标准字体（方正小标宋/仿宋/楷体）
 ```
 
@@ -77,8 +77,8 @@ python -m gongwen font install       # 装标准字体（方正小标宋/仿宋/
 | 🔍 审稿生成 | `review` | 按五角色审稿机制生成审稿意见 |
 | 🧩 完整审校 | `full-review` | 修订+批注联合命令（句子级差异修订 + 分类批注） |
 | 🎨 样式学习 | `style-learn` / `style-list` | 上传标准文档学习 Run/段落/页面三级样式（字体/字号/字间距/行距/缩进/页边距），生成命名模板持久化，后续用 `optimize -t 模板名` 套用 |
-| 🔄 版本自检 | `check-update` | 版本自检（PyPI pip 包权威判定 + GitHub 备用，GitCode/AtomGit 作国内镜像提示；GitHub 不可达时自动做 DNS 污染诊断 + hosts 建议） |
-| 🩺 自我诊断 | `doctor` / `repair` | 全面诊断 23 项（Python/依赖/版本一致性/字体/DSH 文件/DSH 技能 frontmatter/代码风格/网络 DNS），自动修复常见问题；`--offline` 跳过网络检查 |
+| 🔄 检查更新 | `check-update` | 检查是否有新版本（PyPI 为准，GitHub 备用，支持国内镜像提示） |
+| 🩺 环境诊断 | `doctor` / `repair` | 检查运行环境（Python、依赖、字体、网络），自动修复常见问题 |
 | 🕵️ 文档审计 | `audit` | 检查删除线/加粗/AI 声明等痕迹 |
 | 🤝 会话交接 | `handoff` | 跨会话上下文传递（`--list` / `--latest` / Agent 长任务收尾必写） |
 | ⚙️ 规则管理 | `rule-export/import/list` | YAML 规则三层定制（官方/单位/用户） |
@@ -198,35 +198,33 @@ python -m gongwen optimize-content 原文.docx --changes 修订内容.json --app
 
 > 说明：GBK 乱码仅影响原生 cmd 的**交互显示**，不影响文件内容与 `--json` 的机器可解析性。
 
-### 🧭 确认你跑的是哪一份（多版本抢占排查）
+### 🧭 多版本共存注意事项
 
-`python -m gongwen` 的模块搜索路径**只含当前目录**，因此：
-
-| 你在哪执行 | 实际跑的是 |
-|---|---|
-| 项目根目录（有 `gongwen/` 的那层） | 仓库源码 |
-| 任意子目录（如 `.workbuddy/tmp`） | `site-packages` 里已安装的那份 |
-
-若本机既装了 `gongwen-skill` 又有源码仓库，两个目录跑出来的可能是**不同版本**，
-典型症状是「文档里写的参数不存在（`unrecognized arguments`）」「行为与 CHANGELOG 不符」。
-
-两条命令一眼定位：
+如果本机同时存在 pip 安装的 `gongwen-skill` 和源码仓库，`python -m gongwen` 在不同目录下可能调用到不同版本。遇到「参数不存在」「行为与文档不符」时，先确认当前调用的是哪一份：
 
 ```bash
-python -m gongwen --version      # 版本号 + 实际加载的包路径
-python -m gongwen doctor         # 诊断项「运行来源」会列出源码/副本及各自版本
+python -m gongwen --version      # 查看版本号与加载路径
 ```
 
-彻底消除歧义（任选其一）：
+统一版本（任选其一）：
 
 ```bash
-pip install -e .                 # 让已安装副本指向本仓库，任何目录都跑同一份源码
-pip uninstall gongwen-skill      # 或卸掉副本，只留源码
+pip install -e .                 # 让 pip 副本指向本仓库源码
+pip uninstall gongwen-skill      # 或卸载 pip 副本，只留源码
 ```
 
 ### 🔤 字体管理
 
-公文标准字体是 GB/T 9704 排版的关键。项目内置 3 个标准字体文件（`assets/fonts/`），支持自动安装：
+本工具面向**个人使用**：默认用你电脑上已有的字体排版，不需要装任何字体即可出标准公文
+（Word 会按文档里的字体名渲染，本机没有时才回退）。以下三项都是**可选增强**，按需使用：
+
+| 场景 | 用什么 | 说明 |
+|------|--------|------|
+| 本机正常用 | **什么都不用做** | 直接生成/排版，用本机字体 |
+| 老电脑/缺字体的机器 | `font install` | 从内置或 Release 下载安装 3 个标准字体（见下方） |
+| 文档要发给别人 | `--embed-fonts` | 把用到的字符子集嵌进 docx，收文方不装字体也不走样（见下方） |
+
+**标准字体**（GB/T 9704 排版所需，可选安装）：
 
 | 字体 | 用途 | TTF 大小 |
 |:-----|:-----|:---------|
@@ -234,7 +232,7 @@ pip uninstall gongwen-skill      # 或卸掉副本，只留源码
 | 仿宋_GB2312 | 正文 | 3.8 MB |
 | 楷体_GB2312 | 二级标题 | 3.9 MB |
 
-**安装方式**：
+**安装方式**（仅本机缺字体时需要）：
 - **git clone 用户**：字体文件在 `assets/fonts/` 中，直接安装
 - **pip / npm 用户**：字体不打包进 pip/npm 包（11 MB），`font install` 会自动从本项目 [Release 附件](https://github.com/linhut/gongwen-skill/releases)（`gongwen-fonts.zip`，主源 latest / 备源固定 tag）下载到 `~/.gongwen-skill/fonts/` 缓存并经 SHA256 供应链校验后安装
 - **内网 / 无外网用户**：把字体文件拷到任意目录，`font import --from <目录>` 导入缓存，之后 `install` 与 `--embed-fonts` 都能取到；也可直接从 [Releases](https://github.com/linhut/gongwen-skill/releases) 下载 `gongwen-fonts.zip` 解压后导入
@@ -247,7 +245,7 @@ python -m gongwen font import --from D:\内网共享\字体   # 从本地目录/
 
 > **v2.23 修复**：旧版 `font install` 把注册表值写成**相对文件名**，注册表有条目、文件也在，但 Word 的字体列表里根本看不到 → 公文照旧回退宋体。现在改为写绝对路径，并在 `install` 时自检修复历史上写坏的条目（会提示"已改为绝对路径"，重启 Word 生效）。
 
-**字体嵌入（`--embed-fonts`，v2.23 新增）**
+**字体嵌入（`--embed-fonts`，可选，默认关闭）**
 
 字体装了只是本机能看。文件发给别人、对方没装仿宋_GB2312 时，Word 会静默回退宋体，字号行距还在、字形字宽全变，版式就散了。`--embed-fonts` 把文档里**实际用到的字符**子集化后嵌进 docx（ECMA-376 ODTTF 标准做法，Word 原生识别）：
 
@@ -258,11 +256,14 @@ python -m gongwen draft 草稿.md --embed-fonts        # 成品阶段嵌入
 python -m gongwen template notice --embed-fonts
 ```
 
+- **无需先下载字体**：嵌入会依次搜索 环境变量目录 → 项目内置 → 导入缓存 → **本机系统字体**（Windows/macOS/Linux），个人电脑上已装的仿宋/楷体（fsType 允许嵌入）直接可用；设 `GONGWEN_EMBED_NO_SYSTEM_FONTS=1` 可排除系统目录
 - 需要 `fonttools`：`pip install "gongwen-skill[embed]"`；未安装时会提示并跳过，不影响出文档
 - 只嵌"文档真的用到"的字符，实测一篇 42 字的通知三套字体合计增加约 50 KB（全量嵌入要 11 MB）
-- 字体的 `fsType` 声明"禁止嵌入"时自动跳过并说明原因，不越权硬嵌
+- 按 OpenType `OS/2.fsType` 检查嵌入许可：`0x0002` Restricted License、许可不明和仅位图嵌入均跳过（如宋体 simsun.ttc 会自动跳过）；`0x0100` 禁止子集化时改为完整嵌入；`0x0004` Preview & Print 因当前不生成只读保护文档而跳过
 - 宋体/黑体/Times New Roman 等系统常见字体不嵌（对方一定已有），只提示不报错
 - 嵌入与不嵌入两个版本都保留同一个文件路径，**默认关闭**——按需开启，避免无谓增大体积
+- 嵌入只减少字体替换，不保证 Word / WPS / LibreOffice 的分页逐像素一致；只读外发与归档优先 PDF/OFD
+- 字体安装与字体嵌入是不同动作，`font install` 不受嵌入许可检查影响；字体文件的再分发授权需单独确认，项目 MIT 许可证不等同于字体授权
 
 ## ✍️ 内容优化（路径 B）核心能力
 
@@ -433,18 +434,6 @@ python -m gongwen rule-list --source all
 
 > 说明：DSH 的「预设」= 可切换的人格+工具+realm；Claude Code 的 subagent = 带独立上下文的专用助手；Cursor 的 rule = 按条件注入的提示片段。粒度不同，分别用各平台原生机制实现。
 
-### 🔄 版本追新（Agent 加载 skill 后必须执行）
-
-Agent 加载 skill 后**必须执行版本追新自检**，确保使用最新版本：
-
-1. **远程自检**（首选）：`python -m gongwen check-update`——以 **PyPI（pip 包发布源）为权威判定渠道**并发查询比对本地（pip install -U 即从 PyPI 拉取）；PyPI 不可达时回退 GitHub tag（备用渠道）。全部渠道不可达时明确告知"版本自检跳过"。GitHub 为海外渠道（国内常超时）采用短超时快速降级；GitHub 不可达时自动提示国内代码镜像（GitCode/AtomGit，与 GitHub 同源 tag）、GitHub520 hosts 加速方案，并自动做 **DNS 污染诊断**（对比系统解析与安全 DNS/DoH 真实 IP，输出可直接粘贴的 hosts 条目建议）
-2. **本地 git tag 对比**（补充）：对 skill 安装目录执行 `git -C "<skill安装目录>" describe --tags --abbrev=0`；若安装目录不在 git 管理下，应告知用户"无法执行版本对比，建议手动检查 GitHub 更新"
-3. **落后则警告**：发现本地版本落后于最新版本时，**必须在执行前警告用户**并提示更新——`check-update` 会按安装形态自动给出精准更新命令（pip 包安装：`pip install --upgrade gongwen-skill`；git/skill 目录安装：`cd <gongwen-skill目录> && git pull && git fetch --tags`），不得静默使用旧版本
-
-> 严禁只用本地 `git describe` 判断版本——它只读本地可达 tag，未 fetch 时会误判本地即最新。
-
-
-
 ## 🚀 DeepSeek Harness (DSH) 集成
 
 本 Skill 同时支持 [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness) 的**两种集成方式**——文件系统 **Skill**（轻量、跟随项目）与 **Cordis 插件 bundle**（包入 npm 通道、让 Web UI Toolkit 可调用），按你的部署需求选择。
@@ -455,7 +444,7 @@ DSH 采用 **Cordis 模块化微内核架构**：技能体系基于本地文件�
 
 ```bash
 pip install gongwen-skill
-python -m gongwen --version       # 检验：gongwen-skill v2.30.0
+python -m gongwen --version       # 检验：gongwen-skill v2.31.0
 ```
 
 ### 方式一：作为 DSH Skill 注册（基于本地文件系统）
@@ -504,7 +493,7 @@ pnpm add -w gongwen-skill
   "dependencies": {
     "@deepseek-ai/dsh-base": "...",
     "@deepseek-ai/dsh-web-app": "...",
-    "gongwen-skill": "^2.30.0"
+    "gongwen-skill": "^2.31.0"
   },
   "dsh": {
     "profile": {
@@ -539,7 +528,6 @@ DSH 0.2.x 把「模式」做成 **Agent 预设**（输入框旁边那个「标�
 > 预设的子插件（persona、tool-fs、tool-document…）由宿主提供，本插件不新增依赖，因此不会把 DSH 的版本钉死。DSH 0.2.3-alpha.2 起 `tool-office` 已更名为 `tool-document`（`@deepseek-ai/dsh-tool-document`），本插件已跟进。
 
 ### 方式三：本地源码链接（用于插件开发）
-
 
 如果你在本地开发 gongwen-skill 插件，可以用 link 方式让 DSH 直接加载仓库源码：
 
@@ -586,26 +574,7 @@ dsh --profile web
 
 > **自定义预设**：如需修改该预设，可在 DSH 预设列表把它复制为新预设后再编辑（插件升级会覆盖原预设文件）。预设 id 为 `gongwen-skill`，源码在仓库 `presets/`。
 
-### DSH 兼容性自查
-
-| 检查项 | 状态 |
-|:-------|:----:|
-| **DSH 宿主版本要求（≥ 0.1.2-rc.1；旧版宿主「installSettingsSection 时代」不兼容）** | ✅ 需 DSH ≥ 0.1.2-rc.1 |
-| Skill 体系：`SKILL.md` YAML frontmatter (`name + description + whenToUse`) | ✅ |
-| 技能名称规范 (`gongwen-skill`，长度 ≤ 30 字符) | ✅ |
-| 目录技能格式 (`.dsh/skills/gongwen-skill/SKILL.md`) | ✅ |
-| 单文件技能格式 (`.dsh/skills/gongwen-skill.md`) | ✅ 双格式兼容 |
-| Cordis 插件包：`package.json` + `dsh/` + `cordis.patch.yml` | ✅ |
-| 插件 bundle 声明：`dsh.bundle.patch`（官方「第三方插件」规范） | ✅ |
-| 客户端半侧声明：`dsh.client` + `exports["./client"]`（官方 Client 模块系统） | ✅ |
-| 模型工具注册：`ctx.tools.register(defineTool(...))`（官方 Registering Tools 规范） | ✅ `gongwen` 工具 |
-| 配置菜单：官方 `settings.section` 平级菜单（「文档样式配置」）+ `ctx.settingsScope`（官方 Client UI & Slots） | ✅ |
-| 系统提示注入：`ctx.systemPrompt.section`（官方 Host Services & Events） | ✅ |
-| 运行时技能：`ctx.skills.register`（官方 Skills 注册表） | ✅ |
-| CLI 独立可执行（`python -m gongwen <命令>`） | ✅ |
-| PyPI 上架（`pip install gongwen-skill`） | ✅ |
-| 零外部运行时依赖（仅 python-docx/pydantic/pyyaml） | ✅ |
-| DSH 配置化排版参数（页边距/行距/字体/默认公文类型/版头/版记/落款；配置文件 52 项，设置面板 18 项） | ✅ v2.6.0+ |
+> **DSH 版本要求**：需 DSH ≥ 0.1.2-rc.1。旧版宿主（无官方 `ctx.tools.register` / `settings.section` API 的版本）请升级 DSH，或改用方式一（Skill 文件系统）。
 
 ### DSH 插件配置化（v2.6.0+）
 
@@ -781,14 +750,9 @@ pip install -r requirements.txt
 ```
 用户：帮我优化这份会议通知的第二章节措辞
 
-Agent：📋 合规自检报告
-Skill 版本: v2.30.0（版本自检已确认最新）
-路径判定: B（内容优化）
-依据: 用户指定了已有文档，且要求"优化措辞"
-命令调用: 1. python -m gongwen optimize-content 会议通知.docx --changes changes.json --apply --paragraphs "5-8"
-是否绕过: 否
-交付物: 会议通知_庄重严谨_2026-08-01_v1.docx（Word 原生修订+批注版，位于原文档目录）
-质量验证: check 通过
+Agent：已判定为内容优化（路径 B），正在执行——
+python -m gongwen optimize-content 会议通知.docx --changes changes.json --apply --paragraphs "5-8"
+交付物：会议通知_庄重严谨_2026-08-01_v1.docx（Word 原生修订+批注版）
 ```
 
 ## 🔧 LLM 集成（可选）
@@ -831,50 +795,24 @@ v2.21 起表格解析、段落格式、文本聚合均改为 OOXML 直读：
 
 ---
 
-## 🌐 GitHub 不可达排查（安全 DNS / DoH）
+## 🌐 GitHub 不可达怎么办
 
-国内网络访问 GitHub 常遇「无法访问 / 超时」问题，常见原因之一是 **DNS 污染**——系统 DNS 返回的不是真实 IP，而是保留/Fake-IP 段（如 198.18.0.0/15、0.0.0.0），连接自然失败或超时。
+国内访问 GitHub 偶尔不稳定，本工具已内置自动兜底：下载字体、检查更新遇到网络问题时，会自动改用安全 DNS（DoH）直连重试，无需手动干预。如仍不可达，可：
 
-**快速诊断**：运行 python -m gongwen doctor（含网络/DNS 检查项），或 python -m gongwen check-update（GitHub 渠道不可达时自动诊断）。检测到疑似污染时，会输出系统解析 vs 安全 DNS 真实 IP 对比，以及可直接粘贴的 hosts 条目建议。
+1. 检查代理工具的 DNS 设置是否覆盖了 GitHub 域名
+2. 使用国内镜像仓库克隆/更新（见下方「镜像仓库」）
 
-**原理**：安全 DNS（DoH，DNS over HTTPS）通过加密 HTTP 查询 DNS，避免中间设备篡改解析结果，可拿到域名的真实 IP。本工具内置阿里（dns.alidns.com）、腾讯（doh.pub / 1.12.12.12）等国内公共 DoH 端点，多端点自动降级；可通过环境变量 GONGWEN_DOH 覆盖为自定义端点（如自建的 DoH 服务）。
+## 🔙 版本回退
 
-**自动兜底（v2.10.0）**：`font install` 下载字体、`check-update` 查 PyPI 时若常规请求失败（疑似 DNS 污染），自动用 DoH 真实 IP + TLS SNI 直连重试——TLS 证书仍按真实域名校验，安全不降级，用户零操作。
-
-**处置建议**（按推荐度）：
-1. 若使用了代理工具（Clash/V2Ray 等）且系统解析命中 198.18.x Fake-IP，优先检查其 DNS 模式的 fake-ip-filter 是否漏掉 GitHub 域名（比改 hosts 更治本）
-2. 将诊断输出的 hosts 条目写入 C:\Windows\System32\drivers\etc\hosts（需管理员权限），git / 浏览器即可直连真实 IP
-3. 或使用国内镜像仓库克隆/更新（见下方「镜像仓库」）
-
-> 诊断 + 自动兜底：本工具不写入 hosts、不修改系统配置；但 `font install` 下载字体、`check-update` 查询 PyPI 遇到 DNS 污染导致的失败时，会**自动用安全 DNS（DoH）真实 IP + TLS SNI 直连重试**（零操作，证书校验不降级）。DoH 查询经第三方公共 DNS 服务，仅在诊断/兜底失败时发起少量查询，隐私敏感者可设置 GONGWEN_DOH 指向自有端点。
-
-## 🔙 回退与应急开关
-
-新版本引入的改动如果在本单位环境里出问题，**先开开关、再考虑降版本**——不用改代码，也不用重装。
-
-| 环境变量 | 作用 | 典型场景 |
-|:---|:---|:---|
-| `GONGWEN_EMBED_FONTS=off` | 全局关闭字体嵌入（即使命令里传了 `--embed-fonts`） | 嵌入的文档打不开、体积异常增大、字体版权有争议 |
-| `GONGWEN_PPR_LEGACY=1` | 段落属性恢复 v2.22 的写入顺序（不按 schema 排序） | 某套旧模板依赖原来的 XML 顺序 |
-| `GONGWEN_FONT_REG_LEGACY=1` | `font install` 恢复旧的相对路径注册表写法 | 极少数系统只认相对路径 |
-
-```powershell
-$env:GONGWEN_EMBED_FONTS = "off"     # PowerShell
-set GONGWEN_EMBED_FONTS=off          # cmd
-export GONGWEN_EMBED_FONTS=off       # bash
-```
-
-**版本回退**（开关解决不了时）：
+新版本在你的环境里出问题时，可直接回退：
 
 ```bash
-pip install "gongwen-skill==2.30.0"     # Python CLI
-npm i -g gongwen-skill@2.30.0           # DSH 插件
-git checkout v2.30.0 && pip install -e . # 源码
+pip install "gongwen-skill==2.31.0"     # Python CLI
+npm i -g gongwen-skill@2.31.0           # DSH 插件
+git checkout v2.31.0 && pip install -e . # 源码
 ```
 
-**回退后必须验证**：`python -m gongwen --version` 版本正确 → `python -m gongwen doctor` 无新增 FAIL → 生成三份样例（`md2docx` / `optimize --layout` / `template`）→ Word 双击能打开、导出 PDF 后字体名是 `FangSong_GB2312`/`KaiTi_GB2312`（不出现 `MingLiU-ExtB`）。
-
-完整的触发条件、分级步骤、验证清单与"对症下药"矩阵见 **[ROLLBACK.md](ROLLBACK.md)**。
+回退后运行 `python -m gongwen --version` 确认版本，再生成一份样例文档验证即可。完整的触发条件与验证清单见 [ROLLBACK.md](ROLLBACK.md)。
 
 ## 📄 许可证与出处
 

@@ -17,8 +17,10 @@ Word 会静默回退成宋体，字号行距虽在、字形和字宽全变，版
   - ``[Content_Types].xml`` 注册 odttf 的 Default
   - ODTTF = 前 32 字节与 16 字节 GUID **逆序**循环异或（§17.8.1）
 
-字体的 ``OS/2`` 表 ``fsType`` 位必须允许嵌入（0x0002 可编辑嵌入 / 0x0000 无限制），
-声明为"不可嵌入"（0x000C 组合）的字体一律跳过并告警——不越权、不硬嵌。
+字体的 ``OS/2`` 表 ``fsType`` 位必须允许嵌入。可编辑 DOCX 只接受
+``0x0000``（可安装嵌入）和 ``0x0008``（可编辑嵌入）；``0x0002``
+（Restricted License）和许可不明的字体一律跳过并告警。``0x0100``
+禁止子集化时保留完整字体，不通过改许可位或强行子集化绕过限制。
 """
 from __future__ import annotations
 
@@ -62,6 +64,7 @@ def _quiet_fonttools():
 
 __all__ = [
     "FS_TYPE_NO_EMBED",
+    "font_embedding_policy",
     "BUILTIN_FONT_FILES",
     "BUILTIN_FONT_SHA256",
     "verify_font_sha256",
@@ -78,9 +81,13 @@ NS_R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 NS_PKG = "http://schemas.openxmlformats.org/package/2006/relationships"
 W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 
-# fsType 的"禁止嵌入"位：0x000C = 0x0004 | 0x0008
-FS_TYPE_NO_EMBED = 0x000C
-_FS_TYPE_RESTRICTED = 0x0002
+# OpenType OS/2 fsType：使用权限在低 4 位，0x0002 是 Restricted License。
+# 0x0004 是 Preview & Print（要求只读打开），0x0008 才是 Editable embedding。
+FS_TYPE_NO_EMBED = 0x0002
+_FS_TYPE_PREVIEW_PRINT = 0x0004
+_FS_TYPE_EDITABLE = 0x0008
+_FS_TYPE_NO_SUBSET = 0x0100
+_FS_TYPE_BITMAP_ONLY = 0x0200
 
 _TEXT_PART_RE = re.compile(
     r"word/(document|header\d*|footer\d*|footnotes|endnotes)\.xml$")
@@ -115,8 +122,48 @@ def probe_fs_type(font_path: str) -> Optional[int]:
             if len(os2) < 10:
                 return None
             return struct.unpack(">H", os2[8:10])[0]
-    except OSError:
+    except (OSError, struct.error):
         return None
+
+
+def font_embedding_policy(font_path: str) -> Dict[str, object]:
+    """返回字体能否嵌入当前可编辑 DOCX，以及是否允许子集化。
+
+    许可不明时保守拒绝。Preview & Print 字体要求接收方只读打开，当前流程
+    不生成只读保护文档，因此不把它冒充成可编辑嵌入。旧字体同时设置多个
+    权限位时也不猜测最宽松权限。
+    """
+    fs_type = probe_fs_type(font_path)
+    result: Dict[str, object] = {
+        "allowed": False,
+        "subset": False,
+        "fs_type": fs_type,
+        "reason": "",
+    }
+    if fs_type is None:
+        result["reason"] = "无法读取 OS/2 fsType，嵌入许可不明"
+        return result
+
+    permission = fs_type & 0x000F
+    if permission == FS_TYPE_NO_EMBED:
+        result["reason"] = "fsType=0x0002 为 Restricted License，未经许可禁止嵌入"
+        return result
+    if permission == _FS_TYPE_PREVIEW_PRINT:
+        result["reason"] = "fsType=0x0004 仅允许预览打印嵌入，当前可编辑 DOCX 不加只读保护"
+        return result
+    if permission not in (0x0000, _FS_TYPE_EDITABLE):
+        result["reason"] = "fsType=0x%04X 的使用权限位无效或许可不明" % fs_type
+        return result
+    if fs_type & _FS_TYPE_BITMAP_ONLY:
+        result["reason"] = "fsType=0x0200 仅允许位图嵌入，当前仅支持轮廓字体"
+        return result
+
+    result["allowed"] = True
+    if fs_type & _FS_TYPE_NO_SUBSET:
+        result["reason"] = "fsType=0x0100 禁止子集化，按许可嵌入完整字体"
+    else:
+        result["subset"] = True
+    return result
 
 
 @_quiet
@@ -318,7 +365,8 @@ def embed_fonts_in_docx(
     char_total = 0
 
     # 选出需要嵌入的字体
-    todo: List[Tuple[str, str, str]] = []   # (字体名, 字体路径, 字符集)
+    todo: List[Tuple[str, str, str, bool]] = []  # (字体名, 字体路径, 字符集, 可子集化)
+    notes: Dict[str, str] = {}
     for fname, chars in used.items():
         if not fname or fname in skip:
             continue
@@ -330,25 +378,28 @@ def embed_fonts_in_docx(
         if not os.path.exists(path):
             skipped[fname] = "字体文件不存在：%s" % ttf_name
             continue
-        fs_type = probe_fs_type(path)
-        if fs_type is not None and (fs_type & FS_TYPE_NO_EMBED):
-            skipped[fname] = "字体的 fsType=0x%04X 声明禁止嵌入" % fs_type
+        policy = font_embedding_policy(path)
+        if not policy["allowed"]:
+            skipped[fname] = str(policy["reason"])
             continue
         if not chars:
             skipped[fname] = "文档未使用该字体"
             continue
-        todo.append((fname, path, "".join(chars)))
+        can_subset = bool(policy["subset"])
+        todo.append((fname, path, "".join(chars), can_subset))
+        if policy["reason"]:
+            notes[fname] = str(policy["reason"])
         char_total += len(chars)
 
     # 没有显式 rFonts 的部件（页眉/页脚走样式默认）用到的字符，
     # 补进每个已在用的字体子集——少嵌一个字，收文方那边就回退一个字。
     orphan_chars = "".join(used.get("", []))
     if orphan_chars and todo:
-        todo = [(n, p, c + "".join(ch for ch in orphan_chars if ch not in c))
-                for n, p, c in todo]
+        todo = [(n, p, c + "".join(ch for ch in orphan_chars if ch not in c), s)
+                for n, p, c, s in todo]
 
     if not todo:
-        return {"embedded": embedded, "skipped": skipped,
+        return {"embedded": embedded, "skipped": skipped, "notes": notes,
                 "char_count": char_total, "size_delta": 0}
 
     before_size = os.path.getsize(docx_path)
@@ -374,10 +425,20 @@ def embed_fonts_in_docx(
 
         new_parts: Dict[str, bytes] = {}
         idx = 0
-        for fname, path, chars in todo:
-            raw = _subset_ttf(path, chars)
+        for fname, path, chars, can_subset in todo:
+            if can_subset:
+                raw = _subset_ttf(path, chars)
+            else:
+                try:
+                    with open(path, "rb") as fh:
+                        raw = fh.read()
+                except OSError as exc:
+                    skipped[fname] = "完整字体读取失败：%s" % exc
+                    notes.pop(fname, None)
+                    raw = None
             if not raw:
-                skipped[fname] = "子集化失败"
+                if fname not in skipped:
+                    skipped[fname] = "子集化失败" if can_subset else "完整字体为空或读取失败"
                 continue
             idx += 1
             guid = "{%s}" % str(uuid.uuid4()).upper()
@@ -422,7 +483,7 @@ def embed_fonts_in_docx(
                 ft = ft.replace("</w:fonts>", node + "</w:fonts>")
 
         if not embedded:
-            return {"embedded": {}, "skipped": skipped,
+            return {"embedded": {}, "skipped": skipped, "notes": notes,
                     "char_count": char_total, "size_delta": 0}
 
         # document.xml.rels 指向 fontTable
@@ -499,6 +560,7 @@ def embed_fonts_in_docx(
     return {
         "embedded": embedded,
         "skipped": skipped,
+        "notes": notes,
         "char_count": char_total,
         "size_delta": os.path.getsize(docx_path) - before_size,
     }
@@ -559,12 +621,42 @@ def verify_font_sha256(path: str) -> "tuple[bool, str]":
     return False, f"SHA256 不匹配（期望 {expected[:16]}…，实际 {actual[:16]}…）"
 
 
+def _system_font_dirs() -> List[str]:
+    """返回本机已安装字体的目录（按平台）。
+
+    个人使用场景下，用户电脑上通常已装仿宋/楷体等可嵌入字体（fsType 允许时），
+    直接读取系统字体即可嵌入，**不必先下载**。宋体（simsun.ttc）等 fsType
+    读不到的字体由 font_embedding_policy 的许可门自动跳过，不会误嵌。
+    设 ``GONGWEN_EMBED_NO_SYSTEM_FONTS=1`` 可排除系统目录（只认项目内置与导入缓存）。
+    """
+    import sys as _sys
+    dirs: List[str] = []
+    if _sys.platform == "win32":
+        localappdata = os.environ.get("LOCALAPPDATA", "")
+        if localappdata:
+            dirs.append(os.path.join(localappdata, "Microsoft", "Windows", "Fonts"))
+        dirs.append(os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts"))
+    elif _sys.platform == "darwin":
+        home = os.path.expanduser("~")
+        dirs.append(os.path.join(home, "Library", "Fonts"))
+        dirs.append("/System/Library/Fonts")
+    else:
+        home = os.path.expanduser("~")
+        dirs.append(os.path.join(home, ".local", "share", "fonts"))
+        dirs.append("/usr/share/fonts")
+        dirs.append("/usr/local/share/fonts")
+    return [d for d in dirs if d and os.path.isdir(d)]
+
+
 def font_search_dirs() -> List[str]:
     """按优先级返回字体搜索目录。
 
     1. ``GONGWEN_FONTS_DIR`` 环境变量（内网共享目录常用）
     2. 项目内 ``assets/fonts/``（git 克隆 / DSH 插件副本）
     3. 用户缓存目录 ``<APP_DATA_DIR>/fonts``（``font import`` 导入到这里）
+    4. 本机系统字体目录（Windows/macOS/Linux，个人使用的主路径——
+       用户电脑上已装的可嵌入字体直接可用，无需下载；
+       ``GONGWEN_EMBED_NO_SYSTEM_FONTS=1`` 排除）
     """
     dirs: List[str] = []
     env = os.environ.get("GONGWEN_FONTS_DIR", "").strip()
@@ -577,6 +669,10 @@ def font_search_dirs() -> List[str]:
         dirs.append(os.path.join(str(APP_DATA_DIR), "fonts"))
     except Exception:  # noqa: BLE001 - 配置模块不可用不影响解析
         dirs.append(os.path.join(os.path.expanduser("~"), ".gongwen-skill", "fonts"))
+    no_system = os.environ.get("GONGWEN_EMBED_NO_SYSTEM_FONTS", "").strip().lower() in (
+        "1", "true", "yes", "on")
+    if not no_system:
+        dirs.extend(_system_font_dirs())
     out: List[str] = []
     for d in dirs:
         if d and os.path.isdir(d) and d not in out:
@@ -617,11 +713,23 @@ def _font_family_names(font_path: str) -> List[str]:
 def resolve_font_map() -> Dict[str, str]:
     """扫描所有字体目录，返回 ``{字体名: 字体文件绝对路径}``。
 
-    同名冲突时**先扫到的目录优先**（环境变量 > 项目内置 > 用户缓存）。
+    同名冲突时**先扫到的目录优先**（环境变量 > 项目内置 > 用户缓存 > 系统目录）。
+    系统字体目录文件多（Windows 可达数百个），做两级限速：
+    只收顶层与一层子目录、跳过明确的系统核心字体（宋体/黑体等，fsType 多数
+    不可嵌入或本就无需嵌入），控制整次扫描在秒级。
     """
     mapping: Dict[str, str] = {}
     for root in font_search_dirs():
+        is_system = root.replace("/", "\\").lower().endswith(
+            ("\\fonts", "fonts")) and "gongwen" not in root.lower() \
+            and "assets" not in root.lower() and ".gongwen-skill" not in root.lower()
         for dirpath, _dirnames, filenames in os.walk(root):
+            if is_system:
+                # 系统目录只扫两层，避免遍历上百文件拖慢嵌入
+                rel_depth = os.path.relpath(dirpath, root).count(os.sep)
+                if rel_depth >= 2:
+                    _dirnames[:] = []
+                    continue
             for fn in filenames:
                 if os.path.splitext(fn)[1].lower() not in (".ttf", ".otf", ".ttc"):
                     continue
@@ -709,6 +817,10 @@ def embed_for_output(
                 "%s(%.0fKB)" % (k, v / 1024) for k, v in emb.items()))
         if skp:
             print("  ⏭  未嵌入: " + "；".join("%s（%s）" % (k, v) for k, v in skp.items()))
+        notes = res.get("notes")
+        if isinstance(notes, dict):
+            for _fname, _why in notes.items():
+                print("  ℹ 字体嵌入说明：%s（%s）" % (_fname, _why))
     # skipped 无论 quiet 与否都进 diagnostics——--json 消费方必须能看到部分降级
     _skipped_raw = res.get("skipped")
     for _fname, _why in (_skipped_raw if isinstance(_skipped_raw, dict) else {}).items():
