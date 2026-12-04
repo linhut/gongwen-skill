@@ -38,8 +38,8 @@
   法定公文（楷体小标题 + 仿宋正文）拆分后可清晰区分。
 - md2docx / draft / optimize 三条路径实测：起领句均为 run0=楷体_GB2312 小标题 +
   run1=仿宋_GB2312 正文；已有整段楷体的旧文档经 `optimize --apply` 也能自动分离。
-- 新增回归测试 `tests/test_leadin_heading_font_v2271.py` 10 例；全量 `pytest tests/` **323 passed**；
-  pycodestyle 0 违规。
+- 新增回归测试 `tests/test_leadin_heading_font_v2271.py` 11 例；全量 `pytest tests/` **324 passed**；
+  pycodestyle 0 违规；pyright 错误数维持基线 29（未新增）。
 
 ## v2.27.0 (2026-12-04)
 

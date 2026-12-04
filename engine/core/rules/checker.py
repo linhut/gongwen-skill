@@ -373,9 +373,10 @@ def _heading_runs(para) -> list:
     runs = [r for r in (para.runs or []) if r.text]
     if not runs:
         return runs
-    if not _LEADIN_HEAD_RE.match((para.text or "").strip()):
+    m = _LEADIN_HEAD_RE.match((para.text or "").strip())
+    if m is None:
         return runs
-    head_len = _LEADIN_HEAD_RE.match((para.text or "").strip()).end()
+    head_len = m.end()
     picked, acc = [], 0
     for r in runs:
         if acc >= head_len:

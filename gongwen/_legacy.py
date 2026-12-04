@@ -488,6 +488,9 @@ _MD_SALUTATION_EXCLUDE_WORDS = (
     '为做好', '为进一步', '为持续', '为扎实', '为全力', '为加快', '为加强',
     '为规范', '为提升',
 )
+# 以"…如下："结尾的短段必是导语（"现将有关事项通知如下："），绝不可能是主送机关
+# （与 md2docx_render._SALUTATION_LEADIN_END_RE 同步）
+_MD_SALUTATION_LEADIN_END_RE = re.compile(r'(如下|如下事项|下列事项)[：:]\s*$')
 _MD_BOLD_LEADIN = {
     # P2-18：领句段字体保持仿宋_GB2312（正文字体）仅加粗——用楷体会触发
     # parser 楷体标题判定 / CHK-C004 正文字体误报
@@ -641,11 +644,11 @@ def _md2docx_ensure_title(model, typo):
         _t = para.text.strip()
         # 主送机关/称呼段：短、以全角或半角冒号结尾、且不是导语
         if (len(_t) <= 50 and _t.endswith(('：', ':'))
-                and not _SALUTATION_EXCLUDE_RE.match(_t)
-                and not _SALUTATION_LEADIN_END_RE.search(_t)):
+                and not _t.startswith(_MD_SALUTATION_EXCLUDE_WORDS)
+                and not _MD_SALUTATION_LEADIN_END_RE.search(_t)):
             continue
         # 导语段：以"根据/按照/为…"开头，结尾常为"…如下："
-        if _SALUTATION_EXCLUDE_RE.match(_t):
+        if _t.startswith(_MD_SALUTATION_EXCLUDE_WORDS):
             continue
         # 明显是正文句子（较长或带句末标点）也不当标题
         if len(_t) > 50 or _t.endswith(('。', '；', '！', '？', '.', ';')):
