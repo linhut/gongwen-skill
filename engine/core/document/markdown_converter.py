@@ -15,6 +15,10 @@ try:
     from engine.core.document.models import DocumentModel, Paragraph, Run, RunFormat, ParagraphFormat, Table, TableCell
 except ImportError:
     from .models import DocumentModel, Paragraph, Run, RunFormat, ParagraphFormat, Table, TableCell
+try:
+    from engine.utils.parse import parse_indent
+except ImportError:
+    from ...utils.parse import parse_indent  # type: ignore[no-redef]
 
 logger = logging.getLogger(__name__)
 
@@ -126,6 +130,18 @@ def convert_markdown(model: DocumentModel, rules: dict | None = None) -> int:
 
     def _line_of(key: str) -> float:
         return _pt((_RULES.get(key) or {}).get("line_spacing"), 30.0)
+
+    def _indent_of(key: str, size: float) -> float | None:
+        """按规则配置解析标题首行缩进：'2em' → 2×字号；0 → 顶格。
+
+        不同基座口径不同：_common（法定公文）heading_1.first_line_indent=2em；
+        _longdoc（非公文长文档）为 0。这里按 rules 取值，绝不硬编码顶格。
+        rules 缺该键时回退法定公文常规 2em。
+        """
+        raw = (_RULES.get(key) or {}).get("first_line_indent")
+        if raw is None:
+            return round(2.0 * size, 2)
+        return parse_indent(raw, size)
 
     _t_font, _t_size = _sec("doc_title", 22)
     _h1_font, _h1_size = _sec("heading_1", 16)
@@ -252,25 +268,25 @@ def convert_markdown(model: DocumentModel, rules: dict | None = None) -> int:
                 para.role = 'title'
                 _apply_heading_format(para, content,
                                       font=_t_font or '方正小标宋简体', size=_t_size, align='center', bold=False,
-                                      line=_line_of("doc_title"))
+                                      line=_line_of("doc_title"), indent_pt=0.0)
             elif level == 2:
                 para.is_heading = True
                 para.heading_level = 1
                 _apply_heading_format(para, content,
                                       font=_h1_font or '黑体', size=_h1_size, align='left', bold=False,
-                                      line=_line_of("heading_1"))
+                                      line=_line_of("heading_1"), indent_pt=_indent_of("heading_1", _h1_size))
             elif level == 3:
                 para.is_heading = True
                 para.heading_level = 2
                 _apply_heading_format(para, content,
                                       font=_h2_font or '楷体_GB2312', size=_h2_size, align='left', bold=False,
-                                      line=_line_of("heading_2"))
+                                      line=_line_of("heading_2"), indent_pt=_indent_of("heading_2", _h2_size))
             elif level >= 4:
                 para.is_heading = True
                 para.heading_level = 3
                 _apply_heading_format(para, content,
                                       font=_h3_font or '仿宋_GB2312', size=_h3_size, align='left', bold=True,
-                                      line=_line_of("heading_3"))
+                                      line=_line_of("heading_3"), indent_pt=_indent_of("heading_3", _h3_size))
 
             changes += 1
 
@@ -542,11 +558,18 @@ def _detect_md_table_regions(paragraphs: list) -> list[dict]:
 
 
 def _apply_heading_format(para, text: str, font: str, size: int,
-                          align: str, bold: bool, line: float | None = None) -> None:
-    """给段落应用标题格式（line：标题行距，取规则对应层级的 line_spacing）。"""
+                          align: str, bold: bool, line: float | None = None,
+                          indent_pt: float | None = 0.0) -> None:
+    """给段落应用标题格式（line：标题行距；indent_pt：首行缩进，按规则文种取值）。
+
+    v2.26.2 修复：此前标题一律写 first_line_indent_pt=0（顶格），导致 optimize 的
+    convert_markdown 路径把「## 一、」写成顶格，而 FIX 规则又把同级另一条修成 2em，
+    出现同级标题缩进不一致。现由调用方按 rules 的 heading_N.first_line_indent 传入：
+    法定公文 2em、非公文长文档 0，均自动跟随规则。
+    """
     para.text = text
     para.format.alignment = align
-    para.format.first_line_indent_pt = 0
+    para.format.first_line_indent_pt = indent_pt
     if line:
         para.format.line_spacing_pt = float(line)
     if para.runs:

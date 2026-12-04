@@ -62,6 +62,10 @@ _HEADING_FONT_MAP = {
     "KaiTi": 2,
 }
 
+# 导语段结尾（"…如下：""…函复如下："）——以冒号结尾但属于正文，不是主送机关。
+# 与 gongwen/md2docx_render.py 的 _SALUTATION_LEADIN_END_RE 同口径。
+_LEADIN_END_RE = re.compile(r'(如下|如下事项|下列事项)[：:]\s*$')
+
 # 一级标题序号模式（"一、""二、"等）
 _H1_PATTERN = re.compile(r'^[一二三四五六七八九十]+、')
 # 二级标题序号模式（"（一）""（二）"等）
@@ -484,7 +488,13 @@ def _roles_speaker_signature(non_empty: list) -> None:
         second_idx, second_para = non_empty[1]
         st = second_para.text.strip()
         # 第二段是署名的条件：非recipient（不以冒号结尾）、短文本、不含标题信号
-        if not second_para.role and len(st) < 20 and not st.endswith(('：', ':')):
+        # v2.26.2：markdown 标题行（"## 一、"）与公文层次标题（"一、"）不是署名，
+        # 否则会被 FIX-C013 按 signature 规则设为顶格，覆盖标题缩进修复。
+        _looks_like_heading = (st.startswith('#')
+                               or bool(_H1_PATTERN.match(st))
+                               or bool(_H2_PATTERN.match(st)))
+        if (not second_para.role and len(st) < 20 and not st.endswith(('：', ':'))
+                and not _looks_like_heading):
             if not (second_para.is_heading and second_para.heading_level is not None):
                 second_para.role = 'signature'
                 signature_idx = second_idx
@@ -559,6 +569,11 @@ def _roles_signature_blocks(paragraphs: list[Paragraph], non_empty: list) -> Non
         # 附件说明/附件标题（"附件："开头）不是落款
         if text.startswith(('附件', '附：')):
             break
+        # v2.26.2：markdown 标题行（"## 一、"）与公文层次标题（"一、"）不是落款单位。
+        # 旧逻辑仅凭"短文本"把它们收进 signature，随后 FIX-C013 会把 first_line_indent
+        # 设为 0（顶格），覆盖标题缩进修复，造成同级标题缩进不一致。
+        if text.startswith('#') or _H1_PATTERN.match(text) or _H2_PATTERN.match(text):
+            break
         is_sig = False
         if len(text) < 20:
             is_sig = True
@@ -586,7 +601,13 @@ def _roles_signature_blocks(paragraphs: list[Paragraph], non_empty: list) -> Non
 
 
 def _roles_recipient(non_empty: list) -> None:
-    """主送机关：标题后第一段以冒号结尾（v2.18：不再限定"第二段"，红头文件标题前有版头区）。"""
+    """主送机关：标题后第一段以冒号结尾（v2.18：不再限定"第二段"，红头文件标题前有版头区）。
+
+    v2.26.2 修复：导语段（"现函复如下：""现将有关事项通知如下："）也以冒号结尾，
+    旧逻辑会把它误判成 recipient，进而被设为左对齐、无首行缩进（顶格）。
+    与 gongwen/md2docx_render.py 的 _SALUTATION_LEADIN_END_RE 保持同一口径：
+    "…如下："结尾的短段绝不可能是主送机关。
+    """
     _title_pos = next((i for i, (idx, p) in enumerate(non_empty) if p.role == 'title'), -1)
     if _title_pos >= 0:
         for pos in range(_title_pos + 1, min(_title_pos + 3, len(non_empty))):
@@ -594,16 +615,20 @@ def _roles_recipient(non_empty: list) -> None:
             if para.role:
                 continue
             text = para.text.strip()
-            if text.endswith(('：', ':')) and len(text) < 80:
+            if (text.endswith(('：', ':')) and len(text) < 80
+                    and not _LEADIN_END_RE.search(text)):
                 para.role = 'recipient'
             break
     elif len(non_empty) >= 2:
         second_idx, second_para = non_empty[1]
         if not second_para.role:
             text = second_para.text.strip()
-            if text.endswith(('：', ':')) and len(text) < 50:
+            if (text.endswith(('：', ':')) and len(text) < 50
+                    and not _LEADIN_END_RE.search(text)):
                 second_para.role = 'recipient'
-            elif any(kw in text for kw in _RECIPIENT_KEYWORDS) and text.endswith(('：', ':')):
+            elif (any(kw in text for kw in _RECIPIENT_KEYWORDS)
+                  and text.endswith(('：', ':'))
+                  and not _LEADIN_END_RE.search(text)):
                 second_para.role = 'recipient'
 
 

@@ -4,16 +4,42 @@
   Licensed under the MIT License. See the LICENSE file for details.
 -->
 
-## Unreleased
+## v2.27.0 (2026-12-04)
 
-### Fixed（函件标题缩进与要素自检，2026-12-04 用户反馈驱动）
+### Added
+- **生成后要素完整性自检（md2docx/draft）**：函号占位（〔〕/含 X 占位）与
+  答复函（含"收悉…函复"）缺完整来文字号时输出显式提示；
+  `--json` 新增 `element_check` 字段，draft 链路自动继承。
+
+### Changed
+- **文档口径按文种分类统一**：README/SKILL 的 GB/T 9704 基准与 path-c C10
+  「会议方案（以函发出）」改为「首行缩进2字符」；C6 党组会议汇报材料、
+  非公文长文档（`_longdoc`，`heading_1.first_line_indent: 0`）保留顶格并
+  加适用类别说明，不做全局替换。对应 GB/T 9704—2012 §7.3.3「每个自然段
+  左空二字，回行顶格」——层次标题属正文自然段，顶格仅适用于主送机关。
+- **DSH 0.2.3-alpha.2 工具更名跟进**：公文写作模式预设中的 `tool-office`
+  （`@deepseek-ai/dsh-tool-office`）更名为 `tool-document`
+  （`@deepseek-ai/dsh-tool-document`），README 同步；低版本宿主不受影响。
+- **规则去重**：移除 `_common.yaml` 中与 FIX-C021/FIX-C034 重复的
+  FIX-C022/FIX-C036（ID 与 heading_3 规则撞车），保留原有有效规则。
+
+### Fixed
 - **一级/二级标题顶格漏报修复**：`checker._check_heading_level` 的
   `first_line_indent` 检查此前只在"有缩进但值不对"时才报，`None`（完全顶格）
   静默跳过——CHK-C022/C036「一级/二级标题左空二字」对顶格标题失效。
   补 None 分支（与正文版 `_check_body` 对齐），顶格"一、二、"现在能检出。
-- **标题缩进自动修复补全**：`_common.yaml` 新增 FIX-C022/FIX-C036
-  （`set_first_line_indent` → `heading_1`/`heading_2`，2em）——此前这两条
-  检查规则只有检查没有修复，检得出修不了。
+- **顶格标题可自动修复**：检出的顶格标题由既有 FIX-C021/FIX-C034
+  （`set_first_line_indent` → `heading_1`/`heading_2`，2em）自动修复。
+  核对确认这两条 FIX 在 v2.26.1 已存在，真正缺口只是检查器漏报。
+- **markdown 路径标题缩进按文种规则取值**：`convert_markdown._apply_heading_format`
+  此前硬编码 `first_line_indent_pt=0`，optimize 的 `convert_markdown` 路径会把
+  「## 一、」写成顶格；现按 `rules.heading_N.first_line_indent` 取值
+  （法定公文 2em、非公文长文档 0，自动跟随基座）。
+- **标题行/导语段角色误判修复**：`parser` 的 `_roles_speaker_signature`
+  （短文本即署名）与 `_roles_recipient`（以冒号结尾即主送机关）会把
+  「## 一、」「…现函复如下：」误判为 signature / recipient，随后 FIX-C013/C041
+  把首行缩进按回 0。现排除 markdown 标题行、层次序号标题与「…如下：」结尾段。
+  （此前同级「一、」「二、」一个顶格一个 2 字符的根因。）
 - **letter 模板示例补一级标题**：函件示例原来只有"（具体内容）"，现补
   "一、XXX事项 / 二、XXX事项"分条示例（首行缩进 2 字符，与其他文种一致）。
 - **导语段误判称呼段修复**：md2docx 导语排除词补"为做好/为进一步"等
@@ -23,11 +49,10 @@
   与 template/generator 管线对齐，Word 属性显示"2 字符"而非固定磅值。
 - **front matter 支持 `type:` 别名**：`type: letter` 此前被静默忽略回退
   notice，现与 `doc_type` 等价。
-
-### Added
-- **生成后要素完整性自检（md2docx/draft）**：函号占位（〔〕/含 X 占位）与
-  答复函（含"收悉…函复"）缺完整来文字号时输出显式提示；
-  `--json` 新增 `element_check` 字段，draft 链路自动继承。
+- **验证**：新增 3 个行为锁（`test_letter_heading_indent_v2262.py`，9 passed）；
+  全量 `pytest tests/ -q` **313 passed**；pycodestyle 0 违规；端到端实测
+  `letter`→32pt、`technical_proposal`→0pt，函件三条生成路径与 check/optimize
+  闭环均为 `firstLineChars=200`。
 
 ## v2.26.1 (2026-12-03)
 

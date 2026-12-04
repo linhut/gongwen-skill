@@ -375,7 +375,7 @@ python -m gongwen wizard --answers 答案.json --dry-run  # 只打印将执行�
 | 元素 | 字体 | 字号 | 对齐 |
 |------|------|:----:|:----:|
 | **公文标题** | 方正小标宋简体 | 二号（22pt） | 居中 |
-| **一级标题**（一、二、三） | 黑体 | 三号（16pt） | 顶格 |
+| **一级标题**（一、二、三） | 黑体 | 三号（16pt） | 首行缩进2字符 |
 | **二级标题**（（一）（二）） | 楷体_GB2312 | 三号（16pt） | 首行缩进2字符 |
 | **三级标题**（1. 2.） | 仿宋_GB2312 **加粗** | 三号（16pt） | 首行缩进2字符 |
 | **正文** | 仿宋_GB2312 | 三号（16pt） | 首行缩进2字符 |
@@ -454,7 +454,7 @@ DSH 采用 **Cordis 模块化微内核架构**：技能体系基于本地文件�
 git clone https://github.com/linhut/gongwen-skill.git
 cd gongwen-skill
 pip install -r requirements.txt   # 或 pip install gongwen-skill（已上 PyPI）
-python -m gongwen --version       # 检验：gongwen-skill v2.18.0
+python -m gongwen --version       # 检验：gongwen-skill v2.27.0
 ```
 
 ### 方式一：作为 DSH Skill 注册（基于本地文件系统）
@@ -510,7 +510,7 @@ pnpm add -w gongwen-skill
   "dependencies": {
     "@deepseek-ai/dsh-base": "...",
     "@deepseek-ai/dsh-web-app": "...",
-    "gongwen-skill": "^2.18.0"
+    "gongwen-skill": "^2.27.0"
   },
   "dsh": {
     "profile": {
@@ -541,7 +541,7 @@ DSH 0.2.x 把「模式」做成 **Agent 预设**（输入框旁边那个「标�
 - **兼容**：预设走运行时 `agentPresets.register()`，0.2 以下宿主没有该服务时自动跳过，其他能力不受影响。
   `gongwen` 工具本身在 profile 作用域全局注册，因此**标准模式里同样可用**，写作模式只是更聚焦的入口。
 
-> 预设的子插件（persona、tool-fs、tool-office…）由宿主提供，本插件不新增依赖，因此不会把 DSH 的版本钉死。
+> 预设的子插件（persona、tool-fs、tool-document…）由宿主提供，本插件不新增依赖，因此不会把 DSH 的版本钉死。DSH 0.2.3-alpha.2 起 `tool-office` 已更名为 `tool-document`（`@deepseek-ai/dsh-tool-document`），本插件已跟进。
 
 ### 方式三：本地源码链接（用于插件开发）
 
@@ -768,7 +768,7 @@ pip install -r requirements.txt
 用户：帮我优化这份会议通知的第二章节措辞
 
 Agent：📋 合规自检报告
-Skill 版本: v2.18.0（版本自检已确认最新）
+Skill 版本: v2.27.0（版本自检已确认最新）
 路径判定: B（内容优化）
 依据: 用户指定了已有文档，且要求"优化措辞"
 命令调用: 1. python -m gongwen optimize-content 会议通知.docx --changes changes.json --apply --paragraphs "5-8"
@@ -853,9 +853,9 @@ export GONGWEN_EMBED_FONTS=off       # bash
 **版本回退**（开关解决不了时）：
 
 ```bash
-pip install "gongwen-skill==2.22.2"     # Python CLI
-npm i -g gongwen-skill@2.22.2           # DSH 插件
-git checkout v2.22.2 && pip install -e . # 源码
+pip install "gongwen-skill==2.27.0"     # Python CLI
+npm i -g gongwen-skill@2.27.0           # DSH 插件
+git checkout v2.27.0 && pip install -e . # 源码
 ```
 
 **回退后必须验证**：`python -m gongwen --version` 版本正确 → `python -m gongwen doctor` 无新增 FAIL → 生成三份样例（`md2docx` / `optimize --layout` / `template`）→ Word 双击能打开、导出 PDF 后字体名是 `FangSong_GB2312`/`KaiTi_GB2312`（不出现 `MingLiU-ExtB`）。
