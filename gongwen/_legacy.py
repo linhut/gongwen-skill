@@ -16,7 +16,7 @@ from gongwen.cli.helpers import (
     parse_config_overrides as _parse_config_overrides,
     load_rules_with_overrides as _load_rules_with_overrides,
 )
-__version__ = "2.27.0"
+__version__ = "2.28.0"
 # 版本号应与 gongwen/__init__.py 保持一致，每次发版同步更新
 """
 中文公文全流程处理专家 —— 基于 GB/T 9704《党政机关公文格式》国家标准。
@@ -517,6 +517,7 @@ def _md2docx_frontmatter(text, args, doc_type):
     signer = args.signer or ""
     doc_date = args.date or ""
     attachments = args.attachments or []
+    fm_title = ""
     lines = text.split("\n")
     if lines and lines[0].strip() == "---":
         end_idx = None
@@ -538,7 +539,8 @@ def _md2docx_frontmatter(text, args, doc_type):
             signer = front_matter.get("signer", signer)
             doc_date = front_matter.get("date", doc_date)
             attachments = front_matter.get("attachments", attachments)
-    return lines, doc_type, recipients, signer, doc_date, attachments
+            fm_title = front_matter.get("title") or front_matter.get("doc_title") or ""
+    return lines, doc_type, recipients, signer, doc_date, attachments, fm_title
 
 
 def _md2docx_typography(rules):
@@ -588,23 +590,75 @@ def _md2docx_body_paragraphs(model, lines, typo):
         ))
 
 
+def _md2docx_apply_frontmatter_title(model, title_text, typo):
+    """front matter 的 `title:` 作为公文标题落盘（此前该字段被读取后从未使用）。
+
+    Markdown 正文里常不写 `# 标题`（或正文首段就是主送机关），此时标题只能来自
+    front matter。此处把 title 写入文档：若正文已有 level=0 标题则不改（以正文为准），
+    否则在首个正文段之前插入居中大标题段。
+    """
+    from engine.core.document.models import Paragraph, ParagraphFormat, Run, RunFormat
+    _title = (title_text or "").strip()
+    if not _title:
+        return
+    if any(getattr(p, 'is_heading', False) and p.heading_level == 0
+           for p in model.paragraphs):
+        return
+    _pos = next((i for i, p in enumerate(model.paragraphs) if (p.text or "").strip()),
+                len(model.paragraphs))
+    for _t in model.tables:
+        if getattr(_t, 'insert_after_index', -1) >= _pos:
+            _t.insert_after_index += 1
+    model.paragraphs.insert(_pos, Paragraph(
+        index=_pos, text=_title, role="title", is_heading=True, heading_level=0,
+        runs=[Run(index=0, text=_title,
+                  format=RunFormat(font_name="方正小标宋简体",
+                                   font_size_pt=typo.title_pt))],
+        format=ParagraphFormat(alignment="center", first_line_indent_pt=0,
+                               line_spacing_pt=typo.line),
+    ))
+    for _i, _p in enumerate(model.paragraphs):
+        _p.index = _i
+
+
 def _md2docx_ensure_title(model, typo):
-    """Markdown 未用 # 标记标题时，自动将首个正文段落设为标题。"""
+    """Markdown 未用 # 标记标题时，自动将首个正文段落设为标题。
+
+    V2.3 修复：首个正文段可能是主送机关（"市发展改革委："）或导语，不能一律当标题。
+    此前把主送机关提成 22pt 方正小标宋居中，导致正文里出现反常的大字号标题行，
+    用户感知为"字体混乱"。现按以下顺序处理：
+      1) 跳过主送机关/称呼段候选（冒号结尾短段、非导语）；
+      2) 跳过导语段（"按照/根据/为贯彻…"开头）；
+      3) 仍无标题时，才取第一个满足标题特征的段落（有实质长度、不带句末标点）。
+    """
     has_title = any(getattr(p, 'is_heading', False) and p.heading_level == 0
                     for p in model.paragraphs)
     if has_title:
         return
     for para in model.paragraphs:
-        if para.text.strip() and getattr(para, 'role', None) == 'body':
-            para.role = 'title'
-            para.is_heading = True
-            para.heading_level = 0
-            # 设置物理格式，确保 round-trip 后能被解析器正确识别
-            para.format.alignment = 'center'
-            for r in para.runs:
-                r.format.font_name = '方正小标宋简体'
-                r.format.font_size_pt = typo.title_pt
-            break
+        if not para.text.strip() or getattr(para, 'role', None) != 'body':
+            continue
+        _t = para.text.strip()
+        # 主送机关/称呼段：短、以全角或半角冒号结尾、且不是导语
+        if (len(_t) <= 50 and _t.endswith(('：', ':'))
+                and not _SALUTATION_EXCLUDE_RE.match(_t)
+                and not _SALUTATION_LEADIN_END_RE.search(_t)):
+            continue
+        # 导语段：以"根据/按照/为…"开头，结尾常为"…如下："
+        if _SALUTATION_EXCLUDE_RE.match(_t):
+            continue
+        # 明显是正文句子（较长或带句末标点）也不当标题
+        if len(_t) > 50 or _t.endswith(('。', '；', '！', '？', '.', ';')):
+            continue
+        para.role = 'title'
+        para.is_heading = True
+        para.heading_level = 0
+        # 设置物理格式，确保 round-trip 后能被解析器正确识别
+        para.format.alignment = 'center'
+        for r in para.runs:
+            r.format.font_name = '方正小标宋简体'
+            r.format.font_size_pt = typo.title_pt
+        break
 
 
 def _md2docx_insert_recipient(model, rcp_text, typo):
@@ -990,7 +1044,7 @@ def cmd_md2docx(args):
 
     # 读取输入 + 解析 Front Matter（FIX-C001 剥 BOM；拆分见上方 _md2docx_* 子函数）
     text, source_desc = _md2docx_read_input(args)
-    lines, doc_type, recipients, signer, doc_date, attachments = \
+    lines, doc_type, recipients, signer, doc_date, attachments, fm_title = \
         _md2docx_frontmatter(text, args, doc_type)
     # v2.18 修复：Front Matter 的 doc_type 在规则加载之后才解析，此前被静默忽略
     # （`doc_type: speech` 仍按 notice 排版，朗读件大字号失效）→ 类型变化即重载规则
@@ -1029,6 +1083,7 @@ def cmd_md2docx(args):
     rcp_text = _md2docx_recipient_text(recipients)
     _md2docx_body_paragraphs(model, lines, typo)
     changes = convert_markdown(model, rules)
+    _md2docx_apply_frontmatter_title(model, fm_title, typo)
     _md2docx_ensure_title(model, typo)
     _md2docx_insert_recipient(model, rcp_text, typo)
     _md2docx_bold_leadins(model, typo)

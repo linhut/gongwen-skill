@@ -32,6 +32,33 @@ from engine.utils.logger import logger
 #  Target selector: 根据 target 字符串选中段落
 # ---------------------------------------------------------------------------
 
+# 起领句式小标题：「（一）小标题。正文……」——句号前是标题片段，句号后是本段正文。
+# GB/T 9704 §7.3.3 规定二级标题用楷体、正文用仿宋；两者同段时字体必须分开。
+_LEADIN_HEAD_RE = re.compile(
+    r'^\s*(?:（[一二三四五六七八九十]+）|[一二三四五六七八九十]+、|\d+[.、]|（\d+）)'
+    r'[^。！？；]{1,30}。'
+)
+
+
+def _leadin_heading_runs(para: Paragraph):
+    """若段落是「序次语+小标题。正文…」的起领句，返回句号前的标题 run 列表；否则 None。
+
+    返回 None 表示"整段都是标题/正文"，调用方按原逻辑处理全部 run。
+    """
+    text = (para.text or "").strip()
+    m = _LEADIN_HEAD_RE.match(text)
+    if not m:
+        return None
+    head_len = m.end()
+    picked, acc = [], 0
+    for run in para.runs:
+        if acc >= head_len:
+            break
+        picked.append(run)
+        acc += len(run.text or "")
+    return picked or None
+
+
 def _select_paragraphs(model: DocumentModel, target: str) -> list[Paragraph]:
     """
     根据 target 字符串返回需要修改的段落列表。
@@ -124,11 +151,18 @@ def modify_font(model: DocumentModel, target: str, font_name: str) -> None:
     """
     修改指定段落的字体名称。
     无论当前值是否为 None，统一设置为目标字体。
+
+    v2.27.1：起领句式小标题（"（一）小标题。正文……"）只改句号前的标题 run，
+    句号后的正文保留正文字体——否则 FIX-C010 会把整段刷成楷体，
+    把小标题与正文混成一种字体（用户反馈"分不出小标题和正文"）。
     """
     if not font_name:
         return
     for para in _select_paragraphs(model, target):
+        _head_runs = _leadin_heading_runs(para)
         for run in para.runs:
+            if _head_runs is not None and run not in _head_runs:
+                continue
             if run.format.font_name != font_name:
                 run.format.font_name = font_name
 
@@ -169,11 +203,18 @@ def unify_text_color(model: DocumentModel, color: str = "000000") -> int:
 
 
 def modify_size(model: DocumentModel, target: str, size_pt: float | None) -> None:
-    """修改指定段落的字号。无论当前值是否为 None，统一设置为目标字号。"""
+    """修改指定段落的字号。无论当前值是否为 None，统一设置为目标字号。
+
+    v2.27.1：同 modify_font——起领句式小标题只改句号前的标题 run，
+    句号后的正文保留正文字号。
+    """
     if size_pt is None:
         return
     for para in _select_paragraphs(model, target):
+        _head_runs = _leadin_heading_runs(para)
         for run in para.runs:
+            if _head_runs is not None and run not in _head_runs:
+                continue
             if run.format.font_size_pt is None or abs(run.format.font_size_pt - size_pt) > 0.5:
                 run.format.font_size_pt = size_pt
 

@@ -355,6 +355,36 @@ def _match_any(actual: float, allowed: list[float], tol: float) -> bool:
     return any(abs(actual - v) <= tol for v in allowed)
 
 
+# 起领句式小标题：「（一）小标题。正文……」——句号前是标题，句号后是本段正文。
+# 此类段落在样例里被识别为 heading（is_heading=True），但正文部分必须用正文字体，
+# 检查标题字体/字号时不能把句号后的正文 run 也算进去，否则会误报 CHK-C010
+# （实际是正确排版），并由 FIX 把整段刷成标题字体，反而破坏分段。
+_LEADIN_HEAD_RE = re.compile(
+    r'^\s*(?:（[一二三四五六七八九十]+）|[一二三四五六七八九十]+、|\d+[.、]|（\d+）)'
+    r'[^。！？；]{1,30}。'
+)
+
+
+def _heading_runs(para) -> list:
+    """取标题段中应参与标题字体/字号检查的 run。
+
+    普通标题段：全部 run；起领句式小标题（"（一）xxx。正文…"）：只取句号之前的标题 run。
+    """
+    runs = [r for r in (para.runs or []) if r.text]
+    if not runs:
+        return runs
+    if not _LEADIN_HEAD_RE.match((para.text or "").strip()):
+        return runs
+    head_len = _LEADIN_HEAD_RE.match((para.text or "").strip()).end()
+    picked, acc = [], 0
+    for r in runs:
+        if acc >= head_len:
+            break
+        picked.append(r)
+        acc += len(r.text or "")
+    return picked or runs
+
+
 def _check_heading_level(model, rule_id, severity, name, field_path, expected, message, level: int,
                          heading_scheme: str = "gongwen", em_base: float = EM_TO_PT) -> list[CheckIssue]:
     """
@@ -403,7 +433,7 @@ def _check_heading_level(model, rule_id, severity, name, field_path, expected, m
     for title_para in headings:
 
         if sub_field == "font":
-            for run in title_para.runs:
+            for run in _heading_runs(title_para):
                 if not _has_cjk(run.text):
                     continue
                 if run.format.font_name is None or run.format.font_name not in fonts:
@@ -415,7 +445,7 @@ def _check_heading_level(model, rule_id, severity, name, field_path, expected, m
                     ))
                     break
         elif sub_field == "size":
-            for run in title_para.runs:
+            for run in _heading_runs(title_para):
                 if run.format.font_size_pt and allowed and not _match_any(run.format.font_size_pt, allowed, 0.5):
                     issues.append(CheckIssue(
                         rule_id=rule_id, check_type="format", severity=severity,

@@ -86,15 +86,51 @@ _H3_RE = re.compile(r"^\d+[.、].{0,40}$")
 _H4_RE = re.compile(r"^（\d+）.{0,40}$")
 
 
+# 「序次语 + 小标题 + 句号 + 正文」的起领句形态：句号前是小标题，句号后是本段正文。
+# GB/T 9704 §7.3.3 只规定序次语层级对应的字体（一、黑体 /（一）楷体 / 1. 仿宋），
+# 而实务中大量公文把二级标题写成"（一）机构设置情况。我单位内设科室12个……"这种
+# 同段起领句。此时序次语与小标题用楷体，句号之后的正文必须回到仿宋，不能整段楷体
+# （整段楷体等于把小标题与正文混为一谈，视觉上"分不出标题和内容"）。
+_LEADIN_HEADING_RE = re.compile(
+    r'^\s*(（[一二三四五六七八九十]+）|[一二三四五六七八九十]+、|\d+[.、]|（\d+）)'
+    r'([^。！？；]{1,30})[。]'
+)
+
+
+def _split_leadin_sentence(text: str) -> tuple[str, str] | None:
+    """把「（一）小标题。正文……」拆成 (小标题部分, 正文部分)。
+
+    仅当段落确实呈"序次语 + 小标题 + 句号 + 后接正文"形态时返回拆分明细；
+    纯小标题段（无句号或句号后无内容）返回 None，仍按整段标题排版。
+    """
+    t = (text or "").strip()
+    if not t:
+        return None
+    m = _LEADIN_HEADING_RE.match(t)
+    if not m:
+        return None
+    head_end = m.end()          # 含句号
+    head = t[:head_end]
+    rest = t[head_end:].strip()
+    if not rest:
+        return None
+    return head, rest
+
+
 def _detect_heading_level(text: str) -> int | None:
     """对未用 # 标记的正文段落做标题层级内容检测。
 
     返回 1/2/3/4 标题层级；若文本过长或不像标题则返回 None。
     与 parser._detect_heading_heuristic 的"内容信号"路径保持一致，
     使 md2docx 初稿即使不写 # 也能套用黑体/楷体等标题格式。
+
+    注意：带句号后接正文的起领句（"（一）xxx。正文……"）不算整段标题，
+    否则整段会被套成楷体。此类段落由 _apply_leadin_runs 按两段式排版。
     """
     t = (text or "").strip()
     if not t or len(t) > 40:
+        return None
+    if _split_leadin_sentence(t) is not None:
         return None
     if _H1_RE.match(t):
         return 1
@@ -402,6 +438,35 @@ def _add_paragraph(doc: Document, para, rules: dict):
 
     # runs
     runs = para.runs if para.runs else []
+    _is_single_run_body = (
+        not getattr(para, "is_heading", False)
+        and para.role in (None, "body")
+        and len([r for r in runs if r.text]) <= 1
+        and not _is_salutation
+    )
+    _leadin = _split_leadin_sentence(para.text) if _is_single_run_body else None
+    if _leadin is not None:
+        # 起领句（"（一）机构设置情况。我单位……"）拆成两段 run：
+        # 序次语+小标题按该层级标题字体（楷体等），句号后的正文按正文字体（仿宋）。
+        # 只改字体不拆段——GB/T 9704 与实务口径都要求起领句连续行文。
+        _head, _rest = _leadin
+        _lvl = None
+        for _pat, _l in ((_H1_RE, 1), (_H2_RE, 2), (_H3_RE, 3), (_H4_RE, 4)):
+            if _pat.match(_head.strip()):
+                _lvl = _l
+                break
+        _hc = (rules or {}).get(f"heading_{_lvl or 2}", {})
+        _head_font = _hc.get("font", "楷体_GB2312" if (_lvl or 2) == 2 else "仿宋_GB2312")
+        _head_bold = bool(_hc.get("bold", (_lvl or 2) == 3))
+        _run1 = p.add_run(_head)
+        set_run_font(_run1, _head_font)
+        _run1.font.size = Pt(style["size"])
+        if _head_bold:
+            _run1.font.bold = True
+        _run2 = p.add_run(_rest)
+        set_run_font(_run2, style["font"])
+        _run2.font.size = Pt(style["size"])
+        return p
     if not runs and para.text:
         # 无 run 时按段落默认创建单 run
         run = p.add_run(para.text)

@@ -4,6 +4,43 @@
   Licensed under the MIT License. See the LICENSE file for details.
 -->
 
+## v2.28.0 (2026-12-04)
+
+### Fixed
+- **段内小标题与正文同字体（"（一）小标题。正文……"整段楷体）**：用户反馈生成的
+  函出现"宋体/楷体"混排，二级小标题后面直接接正文，整段都是楷体，分不出哪里
+  是小标题、哪里是内容。根因有三层：
+  1. `md2docx_render._detect_heading_level` 把带句号后接正文的起领句
+     （"（一）机构设置情况。我单位内设科室12个……"）整段判为二级标题，
+     渲染时整段套楷体。现新增 `_split_leadin_sentence()`，起领句不再算整段标题，
+     渲染时拆成两段 run：序次语+小标题用该层级标题字体（楷体），句号后的正文
+     用正文字体（仿宋）。只拆 run 不拆段——GB/T 9704 与实务口径均要求起领句连续行文。
+  2. `checker._check_heading_level` 的字体/字号检查把句号后的正文 run 也算作标题 run，
+     对已正确分离的段落误报 CHK-C010。现经 `_heading_runs()` 只比对句号前的标题 run。
+  3. `modifier.modify_font` / `modify_size` 按 target 整段刷字体/字号，
+     FIX-C010 会把渲染层已正确分离的段落又刷回整段楷体（draft/optimize 反向覆盖）。
+     现经 `_leadin_heading_runs()` 只改标题 run，正文 run 保留正文字体与字号。
+- **主送机关被套成 22pt 大标题**：front matter 未提供 `# 标题` 且正文首段是主送机关
+  时，`_md2docx_ensure_title` 把"市发展改革委："提成 22pt 方正小标宋居中，正文里
+  出现反常的大字号行，用户感知为"字体混乱"。现在只把真正的标题段提为 title，
+  跳过主送机关/称呼段候选与导语段、跳过带句末标点的正文句。
+- **front matter `title:` 字段此前被读取后从未使用**：现新增
+  `_md2docx_apply_frontmatter_title()`，正文无 `# 标题` 时用 front matter 的
+  `title`/`doc_title` 落盘为居中二号小标宋标题。
+
+### Changed
+- **文档口径补齐起领句说明**：README/SKILL 的二级标题行注明「若写成"（一）小标题。
+  正文……"的起领句，句号后正文必须回仿宋」，避免生成提示词继续产出整段楷体。
+
+### Verified
+- 正文中不再出现宋体：字体普查确认宋体仅用于页脚页码（GB/T 9704 页码四号宋体）。
+- 非法定公文长文档（`_longdoc`，标题与正文同为宋体）拆分后视觉无差异，无副作用；
+  法定公文（楷体小标题 + 仿宋正文）拆分后可清晰区分。
+- md2docx / draft / optimize 三条路径实测：起领句均为 run0=楷体_GB2312 小标题 +
+  run1=仿宋_GB2312 正文；已有整段楷体的旧文档经 `optimize --apply` 也能自动分离。
+- 新增回归测试 `tests/test_leadin_heading_font_v2271.py` 10 例；全量 `pytest tests/` **323 passed**；
+  pycodestyle 0 违规。
+
 ## v2.27.0 (2026-12-04)
 
 ### Added
