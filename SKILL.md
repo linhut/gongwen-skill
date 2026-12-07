@@ -953,4 +953,4 @@ python -m gongwen layout 公文.docx --no-settings --org-name "XX单位" --cc "�
 
 ---
 
-**版权**：(c) 2026 Jose AI（https://www.linhut.cn），MIT 许可证。完整命令速查见本文件「附录：全部命令速查」；各路径详细操作手册与附录见 `references/`。
+**版权**：(c) 2026 Jose AI（<https://www.linhut.cn>），MIT 许可证。完整命令速查见本文件「附录：全部命令速查」；各路径详细操作手册与附录见 `references/`。

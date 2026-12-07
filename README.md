@@ -688,7 +688,7 @@ python -m gongwen optimize input.docx -o output.docx --apply \
 
 把下面这句话直接发给 Agent，它会自动判断你的环境并执行：
 
-> **帮我安装 gongwen-skill（https://github.com/linhut/gongwen-skill），装成你当前环境的 Skill，装完用 `--version` 验证。**
+> **帮我安装 gongwen-skill（<https://github.com/linhut/gongwen-skill>），装成你当前环境的 Skill，装完用 `--version` 验证。**
 
 想让 Agent 少做选择题，可以在一句话里说清三件事：**装哪个包、装到哪、怎么验证**。例如：
 

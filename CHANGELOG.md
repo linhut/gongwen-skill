@@ -920,7 +920,7 @@
 ## v1.12.74 (2026-08-20)
 
 ### Changed
-- DSH 插件规范严格遵守官方文档（https://dsh.hicyou.com/zh/docs/user-guide/plugins）
+- DSH 插件规范严格遵守官方文档（<https://dsh.hicyou.com/zh/docs/user-guide/plugins>）
   - `dsh` 字段仅保留 `dsh.bundle.patch`，移除不合规的 `dsh.client` 声明
   - `exports` 新增 `"./cordis.patch.yml"` 导出，使 bundle patch 文件可通过模块解析访问（与官方 `dsh-base` 一致）
   - `dsh.bundle` 声明保持 `./cordis.patch.yml`，`cordis.patch.yml` 已列入 npm 包 files 白名单

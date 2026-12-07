@@ -90,4 +90,4 @@ Agent: 是否需要对此对比文档走格式优化，生成排版合规的无�
 - **本 Skill**（精简 CLI 版）：嵌入在 `document-skills/gongwen-skill/` 目录
 - 引擎核心目录：`engine/core/document/`（parser / generator / modifier / models / font_utils）
 
-**版权**：(c) 2026 Jose AI（https://www.linhut.cn），MIT 许可证。完整命令与架构见 `REFERENCE.md`。
+**版权**：(c) 2026 Jose AI（<https://www.linhut.cn>），MIT 许可证。完整命令与架构见 `REFERENCE.md`。
