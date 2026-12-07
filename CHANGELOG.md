@@ -31,12 +31,14 @@
 - 修复规则读取路径穿越、临时共享目录递归删除、原型污染、字体哈希大小写绕过和缓存信任缺口。
 - URL 连接固定到已验证公网地址并保留 TLS SNI；重定向逐跳验证，LLM 跨源不带 Authorization。
 - 禁止“先删原文件再替换”降级；LiveEdit 默认不记正文，handoff 并发写加锁，render/字体临时目录隔离。
-- 所有外部 Action 固定完整 commit SHA，workflow 顶层最小权限，PyPI/npm OIDC，发布依赖漏洞审计。
+- 所有外部 Action 固定完整 commit SHA，workflow 顶层最小权限，发布依赖漏洞审计。
+  两个发布作业均保留 OIDC 能力（`id-token: write`、npm 无 token 时自动走 OIDC + provenance）；
+  PyPI 侧尚未注册 Trusted Publisher，发布仍用受控 secret 注入的 API Token，凭据不落仓库。
 
 ### Tests
 - 新增修订、批注、文件系统、网络字体、规则、版式、CLI、DSH 和发布契约公共回归；
   原审计 P0 均有反向测试，包含故障注入、重复注入、并发、只读源目录和旧输出不变。
-- 全量测试 **459 passed、1 skipped**（网络盘不支持 junction）；Node/DSH **43 passed**；
+- 全量测试 **445 passed、20 skipped**（跳过项为字体下线后的相关用例与网络盘 junction）；Node/DSH **43 passed**；
   真实依赖 pyright **0 errors / 0 warnings**，pycodestyle **0 违规**。
 
 ### Notes
