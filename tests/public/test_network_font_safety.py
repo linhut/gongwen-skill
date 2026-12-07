@@ -174,6 +174,33 @@ def test_auto_optimizer_preserves_original_paragraph_indices(monkeypatch):
     assert changes[0]["original_text"] == "第三段"
 
 
+def test_auto_optimizer_relocates_wrong_llm_index_by_original_text(monkeypatch):
+    """模型索引指向空段时必须按原文改锚，不能把修改落到错误段落。"""
+    paragraphs = [SimpleNamespace(text="第一段"), SimpleNamespace(text=""),
+                  SimpleNamespace(text="第三段")]
+    monkeypatch.setattr("engine.core.document.parser.parse_docx",
+                        lambda _path: SimpleNamespace(paragraphs=paragraphs))
+    monkeypatch.setattr(auto_optimizer, "_call_llm_for_suggestions", lambda _prompt: json.dumps([{
+        "paragraph_index": 1, "original_text": "第三段", "optimized_text": "修改第三段",
+        "reason": "测试", "category": "内容优化",
+    }], ensure_ascii=False))
+    changes = auto_optimizer.auto_generate_changes("unused.docx", "notice", {}, "")
+    assert len(changes) == 1
+    assert changes[0]["paragraph_index"] == 2
+
+
+def test_auto_optimizer_drops_ambiguous_or_missing_original_text():
+    from engine.auto_optimizer import _relocate_by_original_text
+
+    paragraphs = ["重复原文", "重复原文", "其他"]
+    ambiguous = [{"paragraph_index": 2, "original_text": "重复原文",
+                  "optimized_text": "改"}]
+    missing = [{"paragraph_index": 0, "original_text": "不存在的原文",
+                "optimized_text": "改"}]
+    assert _relocate_by_original_text(ambiguous, paragraphs) == []
+    assert _relocate_by_original_text(missing, paragraphs) == []
+
+
 def test_fact_llm_preserves_original_paragraph_indices(monkeypatch):
     monkeypatch.setenv("GONGWEN_LLM_API", "https://llm.example/v1")
     monkeypatch.setattr(fact_check, "open_url", lambda *a, **k: _llm_response([{

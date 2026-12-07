@@ -137,6 +137,33 @@ def _call_llm_for_suggestions(prompt: str) -> Optional[str]:
         return None
 
 
+def _relocate_by_original_text(changes: List[dict], paragraphs: list) -> List[dict]:
+    """按 original_text 校正 LLM 返回的段落索引。
+
+    模型给的 paragraph_index 可能指向空段或错段（审计 P0）。此处以原文为准：
+    索引段已包含原文则保留；否则在全文唯一匹配处改锚；无匹配或多处匹配则丢弃，
+    宁可少改也不改错段落。
+    """
+    texts = [str(p or "").strip() for p in paragraphs]
+    relocated: List[dict] = []
+    for change in changes:
+        index = change.get("paragraph_index")
+        original = str(change.get("original_text", "")).strip()
+        if not original or not isinstance(index, int) or not 0 <= index < len(texts):
+            continue
+        if original in texts[index]:
+            relocated.append(change)
+            continue
+        hits = [i for i, text in enumerate(texts) if original in text]
+        if len(hits) != 1:
+            logger.warning(
+                "丢弃无法定位的优化建议：index=%s, 原文=%r, 匹配数=%s",
+                index, original[:30], len(hits))
+            continue
+        relocated.append(dict(change, paragraph_index=hits[0]))
+    return relocated
+
+
 def _parse_llm_suggestions(raw: str, paragraphs: list) -> List[dict]:
     """解析 LLM 返回的 JSON 为 changes 格式（与 changes.json 兼容）。"""
     if not raw:
@@ -173,7 +200,7 @@ def _parse_llm_suggestions(raw: str, paragraphs: list) -> List[dict]:
             "style": str(it.get("style", "庄重严谨")),
             "reference": str(it.get("reference", "")),
         })
-    return changes
+    return _relocate_by_original_text(changes, paragraphs)
 
 
 # S3-A 修复：reason 关键词 → 语义类别推断表
@@ -288,7 +315,7 @@ def style_enhance_changes(doc_paragraphs: List[str], style_prompt: str,
             "style": "庄重严谨",
             "reference": "风格增强（style-prompts.md）",
         })
-    return style_changes
+    return _relocate_by_original_text(style_changes, doc_paragraphs)
 
 
 def auto_generate_changes(input_path: str, doc_type: str,
