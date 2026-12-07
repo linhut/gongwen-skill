@@ -39,7 +39,7 @@ Licensed under the MIT License. See the LICENSE file for details.
 
 ```bash
 pip install gongwen-skill            # 最简：直接从 PyPI 装（Python 3.10+）
-python -m gongwen --version          # 验证，应显示 v2.32.0
+python -m gongwen --version          # 验证，应显示 v2.32.1
 python -m gongwen font install       # 装标准字体（方正小标宋/仿宋/楷体）
 ```
 
@@ -445,7 +445,7 @@ DSH 采用 **Cordis 模块化微内核架构**：技能体系基于本地文件�
 
 ```bash
 pip install gongwen-skill
-python -m gongwen --version       # 检验：gongwen-skill v2.32.0
+python -m gongwen --version       # 检验：gongwen-skill v2.32.1
 ```
 
 ### 方式一：作为 DSH Skill 注册（基于本地文件系统）
@@ -494,7 +494,7 @@ pnpm add -w gongwen-skill
   "dependencies": {
     "@deepseek-ai/dsh-base": "...",
     "@deepseek-ai/dsh-web-app": "...",
-    "gongwen-skill": "^2.32.0"
+    "gongwen-skill": "^2.32.1"
   },
   "dsh": {
     "profile": {
@@ -808,9 +808,9 @@ v2.21 起表格解析、段落格式、文本聚合均改为 OOXML 直读：
 新版本在你的环境里出问题时，可直接回退：
 
 ```bash
-pip install "gongwen-skill==2.32.0"     # Python CLI
-npm i -g gongwen-skill@2.32.0           # DSH 插件
-git checkout v2.32.0 && pip install -e . # 源码
+pip install "gongwen-skill==2.32.1"     # Python CLI
+npm i -g gongwen-skill@2.32.1           # DSH 插件
+git checkout v2.32.1 && pip install -e . # 源码
 ```
 
 回退后运行 `python -m gongwen --version` 确认版本，再生成一份样例文档验证即可。完整的触发条件与验证清单见 [ROLLBACK.md](ROLLBACK.md)。

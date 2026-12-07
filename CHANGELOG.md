@@ -4,6 +4,25 @@
   Licensed under the MIT License. See the LICENSE file for details.
 -->
 
+## v2.32.1 (2026-12-07)
+
+### Fixed
+- **版权头仓库地址写坏**：`engine/diagnostics.py`、`scripts/pyright_baseline_check.py`、
+  `tests/public/test_core_public.py` 三处写成 `https://github.com/linhut.cn`
+  （缺 `/gongwen-skill`，`.cn` 粘到了用户名后），已统一为 `https://github.com/linhut/gongwen-skill`。
+- **网址吞并后续正文**：`SKILL.md` 与 `references/appendices.md` 的版权行写作
+  `（https://www.linhut.cn），MIT 许可证`，链接化后会被吞成 `https://www.linhut.cn），MIT`；
+  改为尖括号自动链接 `<https://www.linhut.cn>`。`README.md` 安装提示示例、
+  `CHANGELOG.md` 官方文档链接同类写法一并修正。
+
+### Added
+- **文档链接完整性回归测试** `tests/public/test_docs_links.py`（4 项）：
+  链接目标含异常字符、网址吞并后文、正文网址后紧跟全角标点、仓库地址写坏变体；
+  遍历时剪枝跳过 `node_modules`/`.workbuddy` 等目录（4 项合计 0.5 秒）。
+
+### Tests
+- 全量 **449 passed、20 skipped**；pycodestyle 0 违规。
+
 ## v2.32.0 (2026-12-07)
 
 ### Added

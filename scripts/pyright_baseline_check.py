@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 #
 # (c) 2026 Jose AI (https://www.linhut.cn)
-# https://github.com/linhut.cn
+# https://github.com/linhut/gongwen-skill
 # Licensed under the MIT License. See the LICENSE file for details.
 """pyright 基线对比（审计 P2-A：冻结类型错误增量，不追究存量）。
 

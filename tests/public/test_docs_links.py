@@ -1,16 +1,14 @@
 # -*- coding: utf-8 -*-
 # (c) 2026 Jose AI (https://www.linhut.cn)
-# https://github.com/linhut/gongwen-skill
 # Licensed under the MIT License. See the LICENSE file for details.
-"""文档链接完整性：防止「正文被当成链接目标」这类坏链回归。
+"""文档链接与仓库地址完整性：防止「正文被当成链接」「地址被写坏」回归。
 
-典型坏形态（审计要求排查）：
-    [Jose AI](https://www.linhut.cn),mit/   →  目标被吞入 ",mit/"
-    https://www.linhut.cn), MIT             →  网址后粘连正文
-只做静态扫描，不联网。
+只做静态扫描，不联网。规则只作用于会参与渲染的正文：
+围栏代码块与行内代码里的示例不参与判定。
 """
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
@@ -19,23 +17,42 @@ SKIP_PARTS = {"node_modules", ".git", ".research", ".workbuddy", "dist", "build"
               ".dist", ".pytest_cache", "__pycache__", "site-packages", "docs"}
 
 MD_LINK = re.compile(r"\[[^\]]*\]\((?P<dest>[^)]*)\)")
-# 链接目标里不该出现的字符：右括号、逗号、分号、空白、中文标点
 BAD_IN_DEST = re.compile(r"[)）,，;；、\s。！!？?]")
-# 括号后紧接逗号 + 路径片段，说明网址把后文吞了
 SWALLOWED = re.compile(r"https?://[^\s<>\"]*\),\s*[A-Za-z0-9/_.-]+")
+INLINE_CODE = re.compile(r"`[^`]*`")
+URL_BEFORE_FULLWIDTH = re.compile(r"https?://[^\s<>()\[\]`]*[）」，；、]")
+# 写坏的仓库地址：缺 /gongwen-skill 而把 .cn 粘到用户名后，或仓库名后又粘域名后缀
+BAD_REPO_URL = re.compile(
+    r"(?:github\.com/linhut\.cn\b"
+    r"|github\.com/linhut/gongwen-skill\.(?:cn|com|net|org)\b)"
+)
+HEADER_SUFFIXES = {".py", ".js", ".mjs", ".md", ".json", ".yml", ".yaml", ".toml", ".in", ".mdc"}
+
+
+def _walk(suffixes: set[str]) -> list[Path]:
+    """遍历仓库文件，进入目录前剪掉跳过项（rglob 会先走进去再过滤，慢几十倍）。"""
+    found: list[Path] = []
+    for current, dirnames, filenames in os.walk(ROOT):
+        dirnames[:] = [name for name in dirnames if name not in SKIP_PARTS]
+        for name in filenames:
+            path = Path(current) / name
+            if path.suffix.lower() in suffixes:
+                found.append(path)
+    return found
+
+
+_MD_FILES: list[Path] | None = None
 
 
 def _markdown_files() -> list[Path]:
-    files = []
-    for path in ROOT.rglob("*.md"):
-        if any(part in SKIP_PARTS for part in path.relative_to(ROOT).parts):
-            continue
-        files.append(path)
-    return files
+    global _MD_FILES
+    if _MD_FILES is None:
+        _MD_FILES = _walk({".md"})
+    return _MD_FILES
 
 
-def _iter_lines(path: Path):
-    """跳过围栏代码块，避免把示例代码当正文。"""
+def _renderable_lines(path: Path):
+    """产出 (行号, 去掉行内代码后的正文行)，跳过围栏代码块。"""
     in_fence = False
     text = path.read_text(encoding="utf-8", errors="replace")
     for lineno, line in enumerate(text.splitlines(), 1):
@@ -43,14 +60,15 @@ def _iter_lines(path: Path):
         if stripped.startswith(("```", "~~~")):
             in_fence = not in_fence
             continue
-        if not in_fence:
-            yield lineno, line
+        if in_fence:
+            continue
+        yield lineno, INLINE_CODE.sub("", line)
 
 
 def test_no_markdown_link_swallows_trailing_text():
     problems: list[str] = []
     for path in _markdown_files():
-        for lineno, line in _iter_lines(path):
+        for lineno, line in _renderable_lines(path):
             for match in MD_LINK.finditer(line):
                 dest = match.group("dest").strip()
                 if BAD_IN_DEST.search(dest):
@@ -61,31 +79,35 @@ def test_no_markdown_link_swallows_trailing_text():
 
 
 def test_license_header_urls_are_not_glued_to_punctuation():
-    """许可证头里的官网地址必须是干净的，不得粘连「），MIT」等后续正文。
-
-    允许两种写法：裸链接 https://www.linhut.cn，或尖括号自动链接 <https://www.linhut.cn>。
-    """
+    """版权行里的官网地址必须干净（裸链或 <> 自动链接），不得粘连后续正文。"""
     bad: list[str] = []
     for path in _markdown_files():
-        for lineno, line in _iter_lines(path):
+        for lineno, line in _renderable_lines(path):
             for match in re.finditer(r"https?://www\.linhut\.cn[^\s<>()\[\]，。；、]*", line):
-                url = match.group(0)
-                if url != "https://www.linhut.cn":
-                    bad.append(f"{path.relative_to(ROOT)}:{lineno} {url}")
+                if match.group(0) != "https://www.linhut.cn":
+                    bad.append(f"{path.relative_to(ROOT)}:{lineno} {match.group(0)}")
     assert bad == [], "官网地址被污染：\n" + "\n".join(bad)
 
 
-# 行内代码里的 URL 不参与链接渲染，先剥离再判断
-INLINE_CODE = re.compile(r"`[^`]*`")
-URL_BEFORE_FULLWIDTH = re.compile(r"https?://[^\s<>()\[\]`]*[）」，；、]")
-
-
 def test_urls_not_glued_to_fullwidth_punctuation():
-    """正文里的网址后不得直接紧跟全角括号/逗号——链接化时会把后文吞进 URL。"""
+    """正文网址后不得紧跟全角括号/逗号——链接化时会把后文吞进 URL。"""
     bad: list[str] = []
     for path in _markdown_files():
-        for lineno, line in _iter_lines(path):
-            stripped = INLINE_CODE.sub("", line)
-            for match in URL_BEFORE_FULLWIDTH.finditer(stripped):
+        for lineno, line in _renderable_lines(path):
+            for match in URL_BEFORE_FULLWIDTH.finditer(line):
                 bad.append(f"{path.relative_to(ROOT)}:{lineno} {match.group(0)[:100]}")
     assert bad == [], "网址后粘连全角标点：\n" + "\n".join(bad)
+
+
+def test_repository_url_is_never_mangled():
+    """全仓禁止出现写坏的仓库地址（版权头、清单、脚本注释都要干净）。"""
+    bad: list[str] = []
+    self_path = Path(__file__).resolve()
+    for path in _walk(HEADER_SUFFIXES):
+        if path.resolve() == self_path:
+            continue
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        for lineno, line in enumerate(text.splitlines(), 1):
+            for match in BAD_REPO_URL.finditer(INLINE_CODE.sub("", line)):
+                bad.append(f"{path.relative_to(ROOT)}:{lineno} {match.group(0)}")
+    assert bad == [], "仓库地址写法有误：\n" + "\n".join(bad)
