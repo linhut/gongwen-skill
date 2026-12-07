@@ -20,6 +20,7 @@ import json
 import os
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 
@@ -71,7 +72,15 @@ def cmd_layout(args):
 
     out = Path(args.output) if getattr(args, "output", None) else src
     if out != src:
-        shutil.copy2(src, out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(dir=out.parent, prefix=".gongwen_layout_", suffix=".docx")
+        os.close(fd)
+        try:
+            shutil.copy2(src, tmp_name)
+            os.replace(tmp_name, out)
+        finally:
+            if os.path.exists(tmp_name):
+                os.unlink(tmp_name)
 
     settings = {} if getattr(args, "no_settings", False) else load_layout_settings()
     header_set = _group(settings, "header")
@@ -132,8 +141,10 @@ def cmd_layout(args):
         except Exception as exc:                                   # noqa: BLE001
             warnings.append(f"页码注入失败：{exc}")
 
+    failed = any("失败" in warning for warning in warnings)
     if getattr(args, "json", False):
-        print(json.dumps({"file": str(out), "injected": injected, "warnings": warnings},
+        print(json.dumps({"success": not failed, "file": str(out),
+                          "injected": injected, "warnings": warnings},
                          ensure_ascii=False, indent=2))
     else:
         if injected:
@@ -142,3 +153,4 @@ def cmd_layout(args):
             print("未注入任何内容（版头与版记均无可注入信息）")
         for warn in warnings:
             print(f"[警告] {warn}", file=sys.stderr)
+    return 1 if failed else 0

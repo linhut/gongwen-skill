@@ -25,15 +25,18 @@ from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Optional
 
-from lxml import etree
+import lxml.etree as etree
 from engine.utils.logger import logger
+from engine.core.document.annotator import (
+    _append_comments_xml,
+    _append_modern_comment_parts,
+    _merge_people_xml,
+    _register_comment_parts,
+)
 
 W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
 R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
-CT = 'http://schemas.openxmlformats.org/package/2006/content-types'
-PC = 'http://schemas.openxmlformats.org/package/2006/relationships'
 W15 = 'http://schemas.microsoft.com/office/word/2012/wordml'
-W16 = 'http://schemas.microsoft.com/office/word/2018/wordml'  # T1 修复：W16 命名空间缺失
 
 XML_SPACE = '{http://www.w3.org/XML/1998/namespace}space'
 
@@ -227,10 +230,18 @@ def inject_tracked_change_granular(para_node, old_text: str, new_text: str,
     if not ops:
         return True
 
-    # 保留非 run 子元素
-    non_run_children = [child for child in para_node if child.tag != f'{{{W}}}r']
-    for r in para_node.findall(f'{{{W}}}r'):
-        para_node.remove(r)
+    # 保留既有批注 Range/Reference；Reference 虽位于 w:r 中，也不是正文 run。
+    # 后缀节点在新修订内容之后恢复，避免旧 commentRangeStart 被挪到文本之后。
+    suffix_children = []
+    seen_text_run = False
+    for child in list(para_node):
+        is_reference_run = child.find(f'{{{W}}}commentReference') is not None
+        if child.tag == f'{{{W}}}r' and not is_reference_run:
+            seen_text_run = True
+            para_node.remove(child)
+        elif seen_text_run and child.tag != f'{{{W}}}pPr':
+            suffix_children.append(child)
+            para_node.remove(child)
 
     # 源格式模板（第一个有文本 run 的 rPr）
     source_rPr = None
@@ -299,8 +310,8 @@ def inject_tracked_change_granular(para_node, old_text: str, new_text: str,
                 ins_el.set(f'{{{W}}}date', now)
                 ins_el.append(_cloned_run(opt_all))
 
-    # 恢复非 run 子元素
-    for child in non_run_children:
+    # 恢复旧 commentRangeEnd/commentReference 等后缀锚点。
+    for child in suffix_children:
         para_node.append(child)
     return True
 
@@ -374,28 +385,8 @@ def _anchor_comment(p, cid: int) -> bool:
 
 
 def _build_comments_xml(suggestions: list, id_offset: int = 0) -> etree._Element:
-    """构建 comments.xml（批注 ID 从 id_offset 开始，避免与修订 ID 碰撞，D3 修复）。"""
-    root = etree.Element(f'{{{W}}}comments', nsmap={'w': W, 'w15': W15})
-    for i, sug in enumerate(suggestions, start=1):
-        cid = id_offset + i
-        c = etree.SubElement(root, f'{{{W}}}comment')
-        c.set(f'{{{W}}}id', str(cid))
-        c.set(f'{{{W}}}author', sug.author)
-        c.set(f'{{{W}}}date', datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'))
-        p = etree.SubElement(c, f'{{{W}}}p')
-        p.set(f'{{{W15}}}paraId', f'{cid:08X}')
-        p.set(f'{{{W15}}}textId', '77777777')
-        r = etree.SubElement(p, f'{{{W}}}r')
-        t = etree.SubElement(r, f'{{{W}}}t')
-        t.text = sug.comment_text
-        # N4 + P2 修复：仅语义类别追加到正文；R4 修复：author 已是该类别时不追加冗余标签
-        if getattr(sug, 'category', ''):
-            from engine.core.document.reviewer_comments import SEMANTIC_CATEGORIES
-            if sug.category in SEMANTIC_CATEGORIES and sug.author != sug.category:
-                r2 = etree.SubElement(p, f'{{{W}}}r')
-                t2 = etree.SubElement(r2, f'{{{W}}}t')
-                t2.text = f'（修改类别：{sug.category}）'
-    return root
+    """兼容旧调用方；正式注入使用保留旧批注的合并路径。"""
+    return etree.fromstring(_append_comments_xml(None, suggestions, id_offset)[0])
 
 
 def _accept_revisions_in_para(para_node) -> None:
@@ -577,6 +568,21 @@ def inject_tracked_with_comments(
     body = root.find(f'{{{W}}}body')
     para_nodes = _collect_para_nodes(body)
 
+    comments_xml, identities = _append_comments_xml(
+        entries.get('word/comments.xml'), suggestions, id_offset)
+    # 在产生任何输出前严格校验索引与目标段落；禁止内容索引/原始索引混用及邻段回退。
+    for suggestion, identity in zip(suggestions, identities):
+        cid = identity['id']
+        if not (0 <= suggestion.para_index < len(para_nodes)):
+            raise ValueError(f'批注 #{cid} 段落索引越界: {suggestion.para_index}，不生成输出文档')
+        target = para_nodes[suggestion.para_index]
+        has_text = any(
+            (node.text or '') for tag in ('t', 'delText')
+            for node in target.iter(f'{{{W}}}{tag}')
+        )
+        if not has_text:
+            raise ValueError(f'批注 #{cid} 目标段落 {suggestion.para_index} 为空，拒绝挪动锚点')
+
     import random
     rsid = f"{random.randint(0, 0xFFFFFFFF):08X}"
 
@@ -659,88 +665,20 @@ def inject_tracked_with_comments(
                     if inject_tracked_change_granular(para, current_text, target_text, rsid, a):
                         applied += len(a_changes)
 
-    # 2. 批注锚定（在修订后的段落上）
-    # FIX-A002：建立内容段落映射（跳过无文本 run 的空段/格式段），
-    # 使 sug.para_index 与 XML 段落节点正确对齐
-    def _build_content_para_map(para_nodes):
-        """返回 {content_index: para_node}，仅包含有文本 run 的段落。"""
-        mapping = {}
-        content_idx = 0
-        for node in para_nodes:
-            has_text = False
-            for r in node.iter(f'{{{W}}}r'):
-                for t in r.findall(f'{{{W}}}t'):
-                    if t.text:
-                        has_text = True
-                        break
-                if not has_text:
-                    for dt in r.findall(f'{{{W}}}delText'):
-                        if dt.text:
-                            has_text = True
-                            break
-                if has_text:
-                    break
-            if has_text:
-                mapping[content_idx] = node
-                content_idx += 1
-        return mapping
-
-    content_map = _build_content_para_map(para_nodes)
-    for i, sug in enumerate(suggestions, start=1):
-        # FIX-A002：优先用内容段落映射，回退到原始索引
-        target_node = content_map.get(sug.para_index)
-        if target_node is None:
-            if 0 <= sug.para_index < len(para_nodes):
-                target_node = para_nodes[sug.para_index]
-            else:
-                continue
-        anchored = _anchor_comment(target_node, id_offset + i)
+    # 2. 批注锚定（在修订后的原始索引段落上）
+    for sug, identity in zip(suggestions, identities):
+        cid = int(identity['id'])
+        anchored = _anchor_comment(para_nodes[sug.para_index], cid)
         if not anchored:
-            for delta in (1, -1):
-                alt_idx = sug.para_index + delta
-                alt_node = content_map.get(alt_idx)
-                if alt_node is not None and _anchor_comment(alt_node, id_offset + i):
-                    try:
-                        logger.warning(f"批注 #{id_offset + i} 保底锚定到相邻段落 {alt_idx}（原 {sug.para_index}）")
-                    except Exception as e:
-                        logger.warning(f"记录相邻段落锚定日志出错: {e}")
-                    break
+            raise ValueError(f'批注 #{cid} 锚定失败，不生成输出文档')
 
     # S6 修复：AI 声明在第一次序列化前追加（消除 document.xml 二次序列化）
     _append_ai_disclaimer(root, skill_name="GongWen-Skill")
     entries['word/document.xml'] = etree.tostring(
         root, xml_declaration=True, encoding='UTF-8', standalone=True)
 
-    # 3. comments.xml
-    comments_xml = _build_comments_xml(suggestions, id_offset)
-    entries['word/comments.xml'] = etree.tostring(
-        comments_xml, xml_declaration=True, encoding='UTF-8', standalone=True)
-
-    # 4. Content-Type
-    ct_key = '[Content_Types].xml'
-    if ct_key in entries:
-        ct_root = etree.fromstring(entries[ct_key])
-        if not any(ov.get('PartName') == '/word/comments.xml' for ov in ct_root):
-            ov = etree.SubElement(ct_root, f'{{{CT}}}Override')
-            ov.set('PartName', '/word/comments.xml')
-            ov.set('ContentType', 'application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml')
-        entries[ct_key] = etree.tostring(ct_root, xml_declaration=True, encoding='UTF-8', standalone=True)
-
-    # 5. 关系
-    rels_key = 'word/_rels/document.xml.rels'
-    if rels_key in entries:
-        rels_root = etree.fromstring(entries[rels_key])
-        if not any(r.get('Type', '').endswith('/comments') for r in rels_root):
-            existing_ids = {r.get('Id', '') for r in rels_root}
-            max_num = 0
-            for rid in existing_ids:
-                if rid.startswith('rId') and rid[3:].isdigit():
-                    max_num = max(max_num, int(rid[3:]))
-            rel = etree.SubElement(rels_root, f'{{{PC}}}Relationship')
-            rel.set('Id', f'rId{max_num + 1}')
-            rel.set('Type', 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments')
-            rel.set('Target', 'comments.xml')
-        entries[rels_key] = etree.tostring(rels_root, xml_declaration=True, encoding='UTF-8', standalone=True)
+    # 3. comments.xml（保留旧批注及旧锚点 ID）
+    entries['word/comments.xml'] = comments_xml
 
     # 6. settings.xml rsids（G4）
     settings_key = 'word/settings.xml'
@@ -756,83 +694,18 @@ def inject_tracked_with_comments(
         except Exception as e:
             logger.warning(f"settings.xml 解析失败: {e}")
 
-    # S1-C + S4-A：people.xml + comments 扩展注册内联进一次 ZIP（消除外部二次打开覆盖 comments.xml）
-    try:
-        from engine.core.document.reviewer_comments import REVIEWER_MAP
-        from engine.utils.zip_utils import register_content_type, register_relationship
+    # 保留旧线程与人员，只追加缺失的新 ID/paraId/作者；注册失败不得静默降级。
+    from engine.core.document.reviewer_comments import REVIEWER_MAP
+    comments_root = etree.fromstring(comments_xml)
+    authors = {cfg['author'] for cfg in REVIEWER_MAP.values()}
+    authors.update(
+        comment.get(f'{{{W}}}author', '') for comment in comments_root.findall(f'{{{W}}}comment'))
+    authors.add(author)
+    entries['word/people.xml'] = _merge_people_xml(entries.get('word/people.xml'), authors)
+    _append_modern_comment_parts(entries)
+    _register_comment_parts(entries, modern=True, people=True)
 
-        # people.xml（7 角色：6 批注角色 + 修订作者）
-        people = etree.Element(f'{{{W15}}}people', nsmap={'w15': W15})
-        for role, cfg in REVIEWER_MAP.items():
-            person = etree.SubElement(people, f'{{{W15}}}person')
-            person.set(f'{{{W15}}}author', cfg["author"])
-            person.set(f'{{{W15}}}preserve', '1')
-            etree.SubElement(person, f'{{{W15}}}presenceInfo')
-            nm = etree.SubElement(person, f'{{{W15}}}name')
-            nm.set(f'{{{W15}}}val', cfg["author"])
-            em = etree.SubElement(person, f'{{{W15}}}email')
-            em.set(f'{{{W15}}}val', '')
-            im = etree.SubElement(person, f'{{{W15}}}img')
-            im.set(f'{{{W15}}}val', '')
-        # 修订作者
-        rev_p = etree.SubElement(people, f'{{{W15}}}person')
-        rev_p.set(f'{{{W15}}}author', author)
-        rev_p.set(f'{{{W15}}}preserve', '1')
-        etree.SubElement(rev_p, f'{{{W15}}}presenceInfo')
-        rn = etree.SubElement(rev_p, f'{{{W15}}}name')
-        rn.set(f'{{{W15}}}val', author)
-        entries['word/people.xml'] = etree.tostring(
-            people, xml_declaration=True, encoding='UTF-8', standalone=True)
-
-        # commentsExtended.xml / commentsIds.xml / commentsExtensible.xml
-        n_comments = len(suggestions)
-        ext = etree.Element(f'{{{W15}}}commentsEx', nsmap={'w15': W15})
-        for i in range(1, n_comments + 1):
-            cex = etree.SubElement(ext, f'{{{W15}}}commentEx')
-            cex.set(f'{{{W15}}}paraId', f'{i:08X}')
-            cex.set(f'{{{W15}}}done', '0')
-        entries['word/commentsExtended.xml'] = etree.tostring(
-            ext, xml_declaration=True, encoding='UTF-8', standalone=True)
-
-        ids = etree.Element(f'{{{W15}}}commentsIds', nsmap={'w15': W15})
-        for i in range(1, n_comments + 1):
-            cid = etree.SubElement(ids, f'{{{W15}}}commentId')
-            cid.set(f'{{{W15}}}id', str(i))
-            cid.set(f'{{{W15}}}paraId', f'{i:08X}')
-        entries['word/commentsIds.xml'] = etree.tostring(
-            ids, xml_declaration=True, encoding='UTF-8', standalone=True)
-
-        ext2 = etree.Element(f'{{{W16}}}commentsExtensible', nsmap={'w16': W16})
-        entries['word/commentsExtensible.xml'] = etree.tostring(
-            ext2, xml_declaration=True, encoding='UTF-8', standalone=True)
-
-        # Content-Type 注册（含 people/comments 扩展）
-        if ct_key in entries:
-            ct_root = etree.fromstring(entries[ct_key])
-            for part, ctype in (
-                ('/word/people.xml', 'application/vnd.openxmlformats-officedocument.wordprocessingml.people+xml'),
-                ('/word/commentsExtended.xml', 'application/vnd.openxmlformats-officedocument.wordprocessingml.commentsExtended+xml'),  # noqa: E501
-                ('/word/commentsIds.xml', 'application/vnd.openxmlformats-officedocument.wordprocessingml.commentsIds+xml'),  # noqa: E501
-                ('/word/commentsExtensible.xml', 'application/vnd.openxmlformats-officedocument.wordprocessingml.commentsExtensible+xml'),  # noqa: E501
-            ):
-                entries[ct_key] = register_content_type(entries[ct_key], part, ctype)
-        # 关系注册（people + comments 扩展）
-        if rels_key in entries:
-            for rel_type, target in (
-                ('http://schemas.openxmlformats.org/officeDocument/2006/relationships/people', 'people.xml'),
-                ('http://schemas.openxmlformats.org/officeDocument/2006/relationships/commentsExtended', 'commentsExtended.xml'),  # noqa: E501
-                ('http://schemas.openxmlformats.org/officeDocument/2006/relationships/commentsIds', 'commentsIds.xml'),
-                ('http://schemas.openxmlformats.org/officeDocument/2006/relationships/commentsExtensible', 'commentsExtensible.xml'),  # noqa: E501
-            ):
-                entries[rels_key] = register_relationship(entries[rels_key], rel_type, target)
-    except Exception as e:
-        import traceback as _tb
-        _tb.print_exc()
-        print(f"  ⚠️ people/comments 扩展内联注册失败: {type(e).__name__}: {e}")
-
-    # 8. 一次打包
-    out.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
-        for name, data in entries.items():
-            z.writestr(name, data)
+    # 8. zip_utils 临时文件 + os.replace 原子打包，无删除目标降级。
+    from engine.utils.zip_utils import atomic_write_zip
+    atomic_write_zip(out, entries)
     return out

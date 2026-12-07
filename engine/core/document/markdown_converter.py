@@ -557,7 +557,7 @@ def _detect_md_table_regions(paragraphs: list) -> list[dict]:
     return regions
 
 
-def _apply_heading_format(para, text: str, font: str, size: int,
+def _apply_heading_format(para, text: str, font: str, size: float,
                           align: str, bold: bool, line: float | None = None,
                           indent_pt: float | None = 0.0) -> None:
     """给段落应用标题格式（line：标题行距；indent_pt：首行缩进，按规则文种取值）。

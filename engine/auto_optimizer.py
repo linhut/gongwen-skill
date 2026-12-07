@@ -21,7 +21,7 @@ import re
 from typing import List, Optional
 
 from engine.utils.logger import logger
-from engine.net import TIMEOUT_LLM
+from engine.net import MAX_RESPONSE_BYTES, TIMEOUT_LLM, open_url, read_response_limited
 
 
 def get_llm_config() -> tuple[str, str, str]:
@@ -112,7 +112,6 @@ def _build_auto_optimize_prompt(paragraphs: list, content_rules: dict,
 
 def _call_llm_for_suggestions(prompt: str) -> Optional[str]:
     """调用 LLM API 获取优化建议（OpenAI 兼容接口）。"""
-    import urllib.request
     api_url, api_key, model = get_llm_config()
     if not api_url:
         return None
@@ -122,16 +121,16 @@ def _call_llm_for_suggestions(prompt: str) -> Optional[str]:
         "temperature": 0.3,
     }
     try:
-        req = urllib.request.Request(
-            api_url.rstrip("/") + "/chat/completions",
-            data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json",
-                     **({"Authorization": f"Bearer {api_key}"} if api_key else {})},
-            method="POST",
-        )
+        if "://" not in api_url:
+            api_url = "https://" + api_url
         # 审计 M-6：原 60s 在内网无外网时卡满一分钟才降级，收紧到分级表 TIMEOUT_LLM(30s)
-        with urllib.request.urlopen(req, timeout=TIMEOUT_LLM) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        with open_url(
+                api_url.rstrip("/") + "/chat/completions", timeout=TIMEOUT_LLM,
+                method="POST", body=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json",
+                         **({"Authorization": f"Bearer {api_key}"} if api_key else {})},
+                same_origin=True, allow_private=True, http_loopback_only=True) as resp:
+            data = json.loads(read_response_limited(resp, MAX_RESPONSE_BYTES).decode("utf-8"))
         return data["choices"][0]["message"]["content"]
     except Exception as e:
         logger.warning(f"LLM 优化建议调用失败: {e}")
@@ -306,7 +305,8 @@ def auto_generate_changes(input_path: str, doc_type: str,
     """
     from engine.core.document.parser import parse_docx
     model = parse_docx(input_path)
-    paragraphs = [p.text for p in model.paragraphs if p.text and p.text.strip()]
+    # 保留原始段索引：过滤空段会让 LLM 返回的 paragraph_index 写回错误段落。
+    paragraphs = [p.text for p in model.paragraphs]
 
     prompt = _build_auto_optimize_prompt(paragraphs, content_rules, style_prompt, doc_type)
     raw = _call_llm_for_suggestions(prompt)

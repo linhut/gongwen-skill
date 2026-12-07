@@ -80,7 +80,12 @@ def check_document(model: DocumentModel, rules: dict[str, Any]) -> list[CheckIss
         # 避免两套路径逻辑不一致导致同一规则重复/漏报
         # 规则字段 → 检查函数的公共实参（v2.21：收敛成一行为下方分发复用）
         _args = (model, rule_id, severity, name, field_path, expected, message)
-        if field_path.startswith(("heading_0.", "doc_title.", "title.")):
+        if field_path == "title.size" and str(expected).lower() == "dynamic":
+            issues.extend(_check_dynamic_title_size(model, rules, rule_id, severity, name, message))
+        elif field_path in ("title.pattern", "title.style", "title.max_length"):
+            issues.extend(_check_title_declared(model, rule_id, severity, name, field_path,
+                                                expected, message))
+        elif field_path.startswith(("heading_0.", "doc_title.", "title.")):
             issues.extend(_check_heading_level(*_args, level=0, em_base=em_base))
         elif field_path.startswith("heading_1."):
             issues.extend(_check_heading_level(*_args, level=1,
@@ -104,6 +109,11 @@ def check_document(model: DocumentModel, rules: dict[str, Any]) -> list[CheckIss
             issues.extend(_check_page_setup(model, rule_id, severity, name, field_path, expected, message))
         elif field_path.startswith("signature.") or field_path.startswith("date."):
             issues.extend(_check_signature_area(model, rule_id, severity, name, field_path, expected, message, rules))
+        elif field_path == "salutation.check":
+            issues.extend(_check_salutation_declared(model, rule_id, severity, name,
+                                                     expected, message))
+        elif field_path == "font.name":
+            issues.extend(_check_declared_font(model, rule_id, severity, name, expected, message))
         elif _is_paragraph_type_field(field_path):
             # P2-20/P2-21 修复：recipient/attachment/cc 及 salutation/introduction/transition/
             # meeting_date/numbered_body 等段落类型字段此前无处理分支（规则永不触发），
@@ -148,15 +158,14 @@ def check_document(model: DocumentModel, rules: dict[str, Any]) -> list[CheckIss
                                                     expected, message,
                                                     optional=bool(rule.get("optional"))))
         elif field_path.startswith("language."):
-            # 整改补强：CHK-L003（language.formal 语言规范）等语义类规则——
-            # 语言是否规范/得体/简明属人工或 LLM 审校范畴（optimize-content/review 覆盖），
-            # 规则引擎无法机械判定；保留规则定义（文档意图），静默跳过避免告警噪音
-            logger.debug("check_document: 语义类检查字段 '%s'（rule %s）由人工/LLM 审校覆盖，跳过",
-                         field_path, rule_id)
+            issues.append(_unexecutable_issue(
+                rule_id, severity, name, field_path,
+                "无法判定：语言规范需人工或 LLM 审校，本结果不构成国标合规认证"))
         else:
             # P1-6 修复：删除 generic else 中的硬编码索引逻辑（model.paragraphs[0]/[1]
             # 不一定是标题/正文，检查结果会指向错误段落），未识别的 field 直接 skip + warning
-            logger.warning(f"check_document: 未支持的检查字段 '{field_path}'（rule {rule_id}），跳过")
+            logger.warning(f"check_document: 未支持的检查字段 '{field_path}'（rule {rule_id}）")
+            issues.append(_unexecutable_issue(rule_id, severity, name, field_path))
 
     # Additional heuristic checks (not from YAML)
     # v2.20：启发式检查改为规则驱动——rules.heuristics 打开/关闭各项，
@@ -204,6 +213,106 @@ def _dedup_issues(issues: list[CheckIssue], max_per_rule: int = 3) -> list[Check
                 reason=f"同规则共 {total} 处违例，仅显示前 {reported} 处，其余已折叠",
             ))
     return result
+
+
+def _unexecutable_issue(rule_id: str, severity: str, name: str, field_path: str,
+                        detail: str = "") -> CheckIssue:
+    """不可执行声明必须显式出现在结果里，不能静默形成“零问题”假象。"""
+    return CheckIssue(
+        rule_id=rule_id, check_type="unsupported", severity=severity,
+        name=f"{name or field_path}（无法判定）", location=f"rule:{field_path}",
+        original_text=field_path, suggested_fix="改用可执行字段或转人工/LLM 审校",
+        reason=detail or f"无法判定：规则字段 {field_path!r} 没有可执行检查器；不构成国标合规认证",
+    )
+
+
+def _title_paragraphs(model: DocumentModel) -> list:
+    titled = [p for p in model.paragraphs if p.role == "title" and p.text.strip()]
+    if titled:
+        return titled
+    return [p for p in model.paragraphs
+            if p.is_heading and p.heading_level == 0 and p.text.strip()]
+
+
+def _check_title_declared(model, rule_id, severity, name, field_path,
+                          expected, message) -> list[CheckIssue]:
+    """标题 pattern/style/max_length 的实际检查；风格判断明确标为启发式。"""
+    issues: list[CheckIssue] = []
+    for para in _title_paragraphs(model):
+        text = para.text.strip()
+        failed = False
+        suffix = ""
+        if field_path == "title.max_length":
+            try:
+                failed = len(text) > int(expected)
+            except (TypeError, ValueError):
+                return [_unexecutable_issue(rule_id, severity, name, field_path,
+                                            f"无法判定：max_length 期望值非法: {expected!r}")]
+        elif field_path == "title.pattern":
+            required = re.findall(r'["“]([^"”]+)["”]', str(expected))
+            failed = any(token not in text for token in required)
+        elif field_path == "title.style":
+            if str(expected) == "event_statement":
+                failed = bool(re.match(r"^关于.+的(?:通知|报告|请示|通报|意见|决定)$", text))
+                suffix = "（启发式，仅识别事由+文种式标题，不作语义认证）"
+            else:
+                return [_unexecutable_issue(rule_id, severity, name, field_path)]
+        if failed:
+            issues.append(CheckIssue(
+                rule_id=rule_id, check_type="content", severity=severity, name=name,
+                location=f"paragraph:{para.index}", original_text=text[:100],
+                suggested_fix=str(expected), reason=(message or "标题不符合声明规则") + suffix,
+            ))
+    return issues
+
+
+def _check_salutation_declared(model, rule_id, severity, name,
+                               expected, message) -> list[CheckIssue]:
+    """函件称谓只能可靠检查“是否存在”；全称/简称规范化不作自动认证。"""
+    recipients = [p for p in model.paragraphs
+                  if p.role in ("recipient", "salutation") and p.text.strip()]
+    if recipients:
+        return []
+    return [CheckIssue(
+        rule_id=rule_id, check_type="content", severity=severity, name=name,
+        location="文档开头", original_text="", suggested_fix=str(expected),
+        reason=(message or "未检测到称谓") + "（启发式：仅检查称谓是否存在，全称/简称需人工复核）",
+    )]
+
+
+def _check_declared_font(model, rule_id, severity, name, expected, message) -> list[CheckIssue]:
+    """font.name：检查标题承载文字的实际字体（座签规则使用）。"""
+    for para in _title_paragraphs(model):
+        for run in para.runs:
+            if run.text.strip() and run.format.font_name != expected:
+                return [CheckIssue(
+                    rule_id=rule_id, check_type="format", severity=severity, name=name,
+                    location=f"paragraph:{para.index}", original_text=run.format.font_name or "",
+                    suggested_fix=str(expected), reason=message,
+                )]
+    return []
+
+
+def _check_dynamic_title_size(model, rules, rule_id, severity, name, message) -> list[CheckIssue]:
+    table = rules.get("font_size_table")
+    if not isinstance(table, dict) or not table:
+        return [_unexecutable_issue(rule_id, severity, name, "title.size",
+                                    "无法判定：动态字号缺少 font_size_table")]
+    sizes = {int(k): float(str(v).replace("pt", "")) for k, v in table.items()}
+    issues = []
+    for para in _title_paragraphs(model):
+        expected_size = sizes.get(len("".join(para.text.split())), sizes[max(sizes)])
+        for run in para.runs:
+            if run.text.strip() and (run.format.font_size_pt is None
+                                     or abs(run.format.font_size_pt - expected_size) > 0.5):
+                issues.append(CheckIssue(
+                    rule_id=rule_id, check_type="format", severity=severity, name=name,
+                    location=f"paragraph:{para.index}",
+                    original_text=str(run.format.font_size_pt), suggested_fix=f"{expected_size}pt",
+                    reason=message,
+                ))
+                break
+    return issues
 
 
 # ---------------------------------------------------------------------------
@@ -465,6 +574,16 @@ def _check_heading_level(model, rule_id, severity, name, field_path, expected, m
                     original_text=actual, suggested_fix=_fmt_expected(expected),
                     reason=message,
                 ))
+        elif sub_field == "bold":
+            for run in _heading_runs(title_para):
+                if run.format.bold is not None and bool(run.format.bold) != bool(expected):
+                    issues.append(CheckIssue(
+                        rule_id=rule_id, check_type="format", severity=severity,
+                        name=name, location=f"paragraph:{title_para.index}",
+                        original_text=str(bool(run.format.bold)), suggested_fix=str(expected),
+                        reason=message,
+                    ))
+                    break
         elif sub_field == "first_line_indent":
             if allowed:
                 if title_para.format.first_line_indent_pt is None:
@@ -751,6 +870,22 @@ def _check_page_setup(model, rule_id, severity, name, field_path, expected, mess
                     original_text=f"{actual}mm", suggested_fix=str(expected),
                     reason=message,
                 ))
+    elif sub_field == "paper_size":
+        wanted = str(expected).strip().upper()
+        dimensions = {"A4": (210.0, 297.0)}
+        if wanted not in dimensions:
+            return [_unexecutable_issue(rule_id, severity, name, field_path,
+                                        f"无法判定：未知纸张规格 {expected!r}")]
+        width, height = dimensions[wanted]
+        actual = (ps.paper_width_mm, ps.paper_height_mm)
+        if actual[0] is not None and actual[1] is not None and (
+                abs(actual[0] - width) > 2 or abs(actual[1] - height) > 2):
+            issues.append(CheckIssue(
+                rule_id=rule_id, check_type="format", severity=severity,
+                name=name, location="page_setup",
+                original_text=f"{actual[0]}mm × {actual[1]}mm", suggested_fix=wanted,
+                reason=message,
+            ))
 
     return issues
 
@@ -779,6 +914,13 @@ def _check_signature_area(model, rule_id, severity, name, field_path, expected, 
     else:
         target = [p for p in paras if p.role == 'signature']
     if not target:
+        if sub_field == "signer":
+            return [CheckIssue(
+                rule_id=rule_id, check_type="content", severity=severity, name=name,
+                location="落款区", original_text="", suggested_fix=str(expected),
+                reason=((message or "未检测到签署信息")
+                        + "（启发式：仅检查签署段是否存在，签署人职权需人工复核）"),
+            )]
         return issues
 
     for para in target:
@@ -790,6 +932,28 @@ def _check_signature_area(model, rule_id, severity, name, field_path, expected, 
                     original_text=para.format.alignment, suggested_fix=str(expected),
                     reason=message,
                 ))
+        elif sub_field == "font":
+            for run in para.runs:
+                if run.text.strip() and run.format.font_name != expected:
+                    issues.append(CheckIssue(
+                        rule_id=rule_id, check_type="format", severity=severity,
+                        name=name, location=f"paragraph:{para.index}",
+                        original_text=run.format.font_name or "", suggested_fix=str(expected),
+                        reason=message,
+                    ))
+                    break
+        elif sub_field == "size":
+            allowed = _parse_expected_values(expected, "size")
+            for run in para.runs:
+                if run.text.strip() and run.format.font_size_pt is not None and allowed \
+                        and not _match_any(run.format.font_size_pt, allowed, 0.5):
+                    issues.append(CheckIssue(
+                        rule_id=rule_id, check_type="format", severity=severity,
+                        name=name, location=f"paragraph:{para.index}",
+                        original_text=f"{run.format.font_size_pt}pt", suggested_fix=str(expected),
+                        reason=message,
+                    ))
+                    break
 
     return issues
 
@@ -1021,6 +1185,7 @@ _CONTENT_FIELD_KEYWORDS = {
     "items":            ["事项", "内容", "如下", "包括", "如下"],
     "legal_basis":      ["依据", "根据", "依照", "按照", "法规", "条例"],
     "decision_items":   ["决定", "如下", "事项", "内容"],
+    "decisions":        ["议定", "会议明确", "会议要求", "决定", "责任人", "完成时限"],
     "clauses":          ["条", "款", "项", "规定", "如下"],
     "structure":        ["结构", "如下", "部分", "章节"],
     "data":             ["数据", "统计", "指标", "数字", "情况"],
@@ -1028,7 +1193,6 @@ _CONTENT_FIELD_KEYWORDS = {
     "report_items":     ["情况", "报告", "如下", "内容"],
     "reply_to":         ["关于", "收悉", "来函", "贵", "你"],
     "attitude":         ["同意", "不同意", "原则同意", "批准"],
-    "single_topic":     ["一", "单一", "专项"],
     "resolution_items": ["决定", "如下", "事项"],
     "procedure":        ["程序", "步骤", "按照", "流程"],
     "background":       ["背景", "概述", "现状", "问题"],
@@ -1043,7 +1207,14 @@ _CONTENT_FIELD_KEYWORDS = {
     # v2.19：实施方案/技术方案的附件与进度要素
     "attachment_table": ["附件", "进度", "分工", "计划表", "时刻表", "时间表"],
     "references":       ["引用文件", "规范性引用", "参考文件", "标准", "依据文件"],
+    "security":         ["安全", "等保", "等级保护", "密码", "加密", "防护", "备份"],
+    "budget":           ["投资", "估算", "预算", "造价", "万元", "费用", "资金"],
 }
+
+_MULTI_REQUEST_RE = re.compile(
+    r"^(?:[一二三四五六七八九十]+、|（[一二三四五六七八九十]+）|\d+[.、])"
+    r"\s*(?:申请|请示|请求|恳请|拟请)"
+)
 
 
 def _check_content_field(model, rule_id: str, severity: str, name: str,
@@ -1058,9 +1229,23 @@ def _check_content_field(model, rule_id: str, severity: str, name: str,
     """
     issues = []
     field_name = field_path.split(".", 1)[1] if "." in field_path else ""
+    if field_name == "single_topic":
+        # 不能用“一/单一/专项”任一命中即通过：几乎每篇请示都含“一”。
+        # 仅在出现两个以上显式编号且带请示动词的独立事项时提示，其余情况无法机械判定。
+        requests = [p for p in model.paragraphs
+                    if _MULTI_REQUEST_RE.match((p.text or "").strip())]
+        if len(requests) >= 2:
+            return [CheckIssue(
+                rule_id=rule_id, check_type="content", severity=severity, name=name,
+                location=f"paragraph:{requests[1].index}",
+                original_text="；".join(p.text.strip()[:40] for p in requests[:3]),
+                suggested_fix=str(expected),
+                reason=(message or "疑似一文多事") + "（启发式：命中多个显式编号请示事项，请人工复核）",
+            )]
+        return issues
     keywords = keywords or _CONTENT_FIELD_KEYWORDS.get(field_name)
     if not keywords:
-        return issues
+        return [_unexecutable_issue(rule_id, severity, name, field_path)]
 
     try:
         # 收集正文文本（排除标题/落款/日期/批注/称呼段）
@@ -1088,7 +1273,7 @@ def _check_content_field(model, rule_id: str, severity: str, name: str,
                 location="正文",
                 original_text=joined[-80:] if joined else "",
                 suggested_fix=expected,
-                reason=message or f"文档正文缺少相关要素（期望: {expected}）",
+                reason="启发式：" + (message or f"文档正文缺少相关要素（期望: {expected}）"),
             ))
     except Exception as e:
         logger.warning(f"_check_content_field 检查失败: {e}")
@@ -1412,7 +1597,7 @@ def _check_header_field(model, rule_id: str, severity: str, name: str,
                     suggested_fix="仅保留一个主送机关",
                     reason="请示一般只写一个主送机关（发现多个主送机关段）",
                 ))
-            elif re.search(r'[、，,]{2,}', first.strip().rstrip('：:')) and len(first.strip().rstrip('：:')) > 5:
+            elif re.search(r'[、，,;；]\s*[^、，,;；：:]+', first.strip().rstrip('：:')):
                 issues.append(CheckIssue(
                     rule_id=rule_id, check_type="content", severity=severity,
                     name=name, location=f"paragraph:{recips[0].index}",

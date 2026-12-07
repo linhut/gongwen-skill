@@ -34,16 +34,20 @@ def setup_logger(name: str = "official_doc_ai", level: int = logging.INFO) -> lo
     logger.addHandler(console)
 
     # File handler — 使用 RotatingFileHandler 防止日志文件无限增长
-    log_dir = APP_DATA_DIR / "logs"
-    log_dir.mkdir(parents=True, exist_ok=True)
-    file_handler = RotatingFileHandler(
-        log_dir / "app.log",
-        maxBytes=10 * 1024 * 1024,  # 10MB
-        backupCount=5,  # 保留5个备份
-        encoding="utf-8"
-    )
-    file_handler.setFormatter(fmt)
-    logger.addHandler(file_handler)
+    try:
+        log_dir = APP_DATA_DIR / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        file_handler = RotatingFileHandler(
+            log_dir / "app.log",
+            maxBytes=10 * 1024 * 1024,  # 10MB
+            backupCount=5,  # 保留5个备份
+            encoding="utf-8"
+        )
+        file_handler.setFormatter(fmt)
+        logger.addHandler(file_handler)
+    except (OSError, ValueError) as exc:
+        # HOME/数据目录只读不应阻断业务；已安装的 stderr handler 继续工作。
+        logger.warning("日志文件不可用，已降级为仅 stderr 输出: %s", exc)
 
     return logger
 

@@ -4,7 +4,7 @@
 
 // 打包前清理 __pycache__ 目录（prepack 钩子使用）
 // 单独文件避免 package.json 内联转义问题
-import { readdirSync, rmSync, statSync, existsSync } from "node:fs";
+import { readdirSync, rmSync, lstatSync } from "node:fs";
 import { join } from "node:path";
 
 function clean(dir) {
@@ -18,8 +18,12 @@ function clean(dir) {
     const p = join(dir, name);
     let st;
     try {
-      st = statSync(p);
+      // lstat 不跟随符号链接；链接（含 junction）一律跳过，避免递归或删除到仓库外。
+      st = lstatSync(p);
     } catch {
+      continue;
+    }
+    if (st.isSymbolicLink()) {
       continue;
     }
     if (st.isDirectory()) {

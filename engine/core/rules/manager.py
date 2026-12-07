@@ -20,30 +20,80 @@ from engine.utils.logger import logger
 # Rule source directories
 OFFICIAL_RULES_DIR = RULES_DIR  # rules/official（只读，捆绑在安装目录）
 
-# ---- O5：进程级规则缓存（跨命令/跨 RuleEngine 实例共享，mtime 自动失效） ----
-# 缓存键：doc_type；缓存值：(最新规则文件 mtime, 合并后规则字典)
+# ---- O5：进程级规则缓存（跨命令/跨 RuleEngine 实例共享，文件指纹自动失效） ----
+# 缓存键：doc_type；缓存值：(三层目录完整文件指纹, 合并后规则字典)
 # 注意：返回时必须 deepcopy——调用方（apply_config_overrides / _extract_content_rules /
 # apply_fixes 等）会就地修改返回的规则字典，直接返回缓存对象会污染缓存。
-_RULES_CACHE: dict[str, tuple[float, dict]] = {}
+_RULES_CACHE: dict[str, tuple[tuple, dict]] = {}
+
+_RULE_KEY_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+_BASE_RULE_NAMES = {"_common", "_longdoc"}
+_RULE_SOURCES = ("official", "custom", "user")
+_EXECUTABLE_FIX_ACTIONS = {
+    "set_font", "set_size", "set_size_dynamic", "set_bold", "set_alignment", "set_align",
+    "set_line_spacing", "set_line_spacing_multiple", "set_first_line_indent", "set_indent",
+    "set_margins", "set_page_margins", "set_paper_size", "set_table_style",
+    "remove_extra_spaces", "remove_extra_blank_lines", "strip_markdown", "convert_markdown",
+    "fix_bold_range", "normalize_punctuation", "normalize_headings", "set_page_number",
+    "fix_paragraph_type", "set_color", "unify_color",
+}
 
 
-def _rules_mtime() -> float:
-    """扫描三层规则目录所有 yaml 的最新 mtime（缓存失效依据）。
+def _validate_rule_key(key: str) -> str:
+    """规则名只能是单个安全路径分量；非法名称明确报错，不拼接路径。"""
+    if not isinstance(key, str) or not _RULE_KEY_RE.fullmatch(key):
+        raise ValueError(f"非法规则名称: {key!r}")
+    return key
 
-    与 RuleEngine.load_rules 的失效策略一致：official + custom + user 三层。
+
+def _rule_file(directory: Path, key: str) -> Path:
+    """构造并验证规则路径，符号链接也不得越出对应规则目录。"""
+    _validate_rule_key(key)
+    root = directory.resolve()
+    path = (root / f"{key}.yaml").resolve()
+    try:
+        path.relative_to(root)
+    except ValueError as exc:
+        raise ValueError(f"规则路径越界: {key!r}") from exc
+    return path
+
+
+def _available_rule_names() -> set[str]:
+    names: set[str] = set()
+    for directory in (OFFICIAL_RULES_DIR, CUSTOM_RULES_DIR, USER_RULES_DIR):
+        for path in directory.glob("*.yaml"):
+            if not path.stem.startswith("_") and _RULE_KEY_RE.fullmatch(path.stem):
+                names.add(path.stem)
+    return names
+
+
+def _validate_doc_type(doc_type: str) -> str:
+    """空串表示仅加载基座；非空文种必须真实存在于三层规则库。"""
+    if doc_type == "":
+        return doc_type
+    _validate_rule_key(doc_type)
+    if doc_type not in _available_rule_names():
+        raise ValueError(f"未知公文/规则类型: {doc_type!r}")
+    return doc_type
+
+
+def rules_fingerprint() -> tuple[tuple[str, int, int], ...]:
+    """三层 YAML 的完整指纹：路径 + size + mtime_ns。
+
+    完整路径集合使删除文件也改变指纹；纳秒时间戳与大小共同识别内容回滚。
     """
-    newest = 0.0
+    entries: list[tuple[str, int, int]] = []
     for d in (OFFICIAL_RULES_DIR, CUSTOM_RULES_DIR, USER_RULES_DIR):
         try:
             for p in d.glob("*.yaml"):
                 try:
-                    if p.stat().st_size > 0:
-                        newest = max(newest, p.stat().st_mtime)
+                    stat = p.stat()
+                    entries.append((str(p.resolve()), stat.st_size, stat.st_mtime_ns))
                 except OSError:
                     continue
-        except Exception:
+        except OSError:
             continue
-    return newest
+    return tuple(sorted(entries))
 
 
 def clear_rules_cache() -> None:
@@ -89,16 +139,20 @@ def _resolve_extends(doc_type: str) -> str:
     `_longdoc.yaml`，从机制上不再继承公文规格（不再靠"覆盖 + 停用清单"打补丁）。
     优先级：user > custom > official，取第一个存在的文种文件里声明的 extends。
     """
+    _validate_doc_type(doc_type)
     if not doc_type:
         return "_common"
     for d in (USER_RULES_DIR, CUSTOM_RULES_DIR, OFFICIAL_RULES_DIR):
-        f = d / f"{doc_type}.yaml"
+        f = _rule_file(d, doc_type)
         if not f.exists():
             continue
         data = _load_yaml(f)
         ext = data.get("extends")
         if isinstance(ext, str) and ext.strip():
-            return ext.strip()
+            base = ext.strip()
+            if base not in _BASE_RULE_NAMES:
+                raise ValueError(f"规则 {doc_type!r} 声明了非法 extends: {base!r}")
+            return base
         return "_common"
     return "_common"
 
@@ -111,6 +165,7 @@ def _load_merged_uncached(doc_type: str = "") -> dict[str, Any]:
     每层先加载该文种的基座（_common 公文 / _longdoc 非公文长文档），再叠加文种差异。
     """
     _ensure_dirs()
+    _validate_doc_type(doc_type)
     merged: dict[str, Any] = {}
     base_name = _resolve_extends(doc_type)
 
@@ -121,15 +176,15 @@ def _load_merged_uncached(doc_type: str = "") -> dict[str, Any]:
     ]
     for _source, dir_path in layers:
         # Load base（默认公文基座 _common；文种可用 extends: _longdoc 切换）
-        base_file = dir_path / f"{base_name}.yaml"
+        base_file = _rule_file(dir_path, base_name)
         if not base_file.exists() and base_name != "_common":
-            base_file = dir_path / "_common.yaml"      # 该层未提供同基座时回退
+            base_file = _rule_file(dir_path, "_common")
         if base_file.exists():
             _deep_merge(merged, _load_yaml(base_file))
 
         # Load type-specific
         if doc_type:
-            type_file = dir_path / f"{doc_type}.yaml"
+            type_file = _rule_file(dir_path, doc_type)
             if type_file.exists():
                 data = _load_yaml(type_file)
                 data.pop("extends", None)      # 继承声明本身不进规则字典
@@ -150,25 +205,29 @@ def load_rules_merged(doc_type: str = "") -> dict[str, Any]:
     official < custom < user.
 
     O5：进程级缓存——同一 doc_type 的重复加载直接命中（YAML 解析 + 深合并
-    只执行一次）；规则文件 mtime 变化时自动失效重载。返回深拷贝，
+    只执行一次）；完整文件指纹变化时自动失效重载。返回深拷贝，
     调用方就地修改（apply_config_overrides / 规则提取等）不会污染缓存。
     """
     _ensure_dirs()
-    newest = _rules_mtime()
+    _validate_doc_type(doc_type)
+    fingerprint = rules_fingerprint()
     cached = _RULES_CACHE.get(doc_type)
-    if cached is None or cached[0] < newest:
+    if cached is None or cached[0] != fingerprint:
         merged = _load_merged_uncached(doc_type)
-        _RULES_CACHE[doc_type] = (newest, merged)
+        _RULES_CACHE[doc_type] = (fingerprint, merged)
     return copy.deepcopy(_RULES_CACHE[doc_type][1])
 
 
 def _load_yaml(path: Path) -> dict:
     try:
         with open(path, "r", encoding="utf-8") as fh:
-            return yaml.safe_load(fh) or {}
+            data = yaml.safe_load(fh) or {}
+            if not isinstance(data, dict):
+                raise ValueError("规则 YAML 顶层必须是映射")
+            return data
     except Exception as exc:
         logger.error(f"Failed to load rule {path}: {exc}")
-        return {}
+        raise ValueError(f"无法读取规则 {path}: {exc}") from exc
 
 
 def _deep_merge(base: dict, overlay: dict) -> None:
@@ -331,8 +390,11 @@ def save_rule(key: str, content: dict, source_type: str = "user") -> bool:
     _ensure_dirs()
 
     # 验证key只包含安全字符
-    if not re.match(r'^[a-zA-Z0-9_-]+$', key):
+    if not isinstance(key, str) or not _RULE_KEY_RE.fullmatch(key):
         logger.error(f"Invalid rule key: {key}")
+        return False
+    if source_type not in ("custom", "user"):
+        logger.error(f"Invalid rule source: {source_type}")
         return False
 
     if source_type == "custom":
@@ -351,6 +413,7 @@ def save_rule(key: str, content: dict, source_type: str = "user") -> bool:
     try:
         with open(file_path, "w", encoding="utf-8") as fh:
             yaml.dump(content, fh, allow_unicode=True, default_flow_style=False)
+        clear_rules_cache()
         logger.info(f"Rule saved: {file_path}")
         return True
     except Exception as exc:
@@ -366,8 +429,11 @@ def delete_rule(key: str, source_type: str = "user") -> bool:
     _ensure_dirs()
 
     # 验证key只包含安全字符
-    if not re.match(r'^[a-zA-Z0-9_-]+$', key):
+    if not isinstance(key, str) or not _RULE_KEY_RE.fullmatch(key):
         logger.error(f"Invalid rule key: {key}")
+        return False
+    if source_type not in ("custom", "user"):
+        logger.error(f"Invalid rule source: {source_type}")
         return False
 
     if source_type == "custom":
@@ -386,6 +452,7 @@ def delete_rule(key: str, source_type: str = "user") -> bool:
     try:
         if file_path.exists():
             file_path.unlink()
+            clear_rules_cache()
             logger.info(f"Rule deleted: {file_path}")
             return True
         return False
@@ -397,6 +464,9 @@ def delete_rule(key: str, source_type: str = "user") -> bool:
 def get_rule_content(key: str, source_type: str = "all") -> dict | None:
     """Get full content of a rule by key."""
     _ensure_dirs()
+    _validate_rule_key(key)
+    if source_type not in (*_RULE_SOURCES, "all"):
+        raise ValueError(f"未知规则来源: {source_type!r}")
     dirs = {
         "official": OFFICIAL_RULES_DIR,
         "custom": CUSTOM_RULES_DIR,
@@ -405,7 +475,7 @@ def get_rule_content(key: str, source_type: str = "all") -> dict | None:
     for st, d in dirs.items():
         if source_type != "all" and source_type != st:
             continue
-        f = d / f"{key}.yaml"
+        f = _rule_file(d, key)
         if f.exists():
             return {
                 "key": key,
@@ -475,6 +545,8 @@ def validate_rule(rule: dict) -> None:
             raise ValueError("Each fix_rule must be a dict")
         if "action" not in fr:
             raise ValueError(f"Each fix_rule must have an 'action', got: {fr}")
+        if fr["action"] not in _EXECUTABLE_FIX_ACTIONS:
+            raise ValueError(f"Unknown executable fix action: {fr['action']!r}")
         # P3-8 修复：校验 fix_rule 必须有 target（缺失会导致修复找不到目标段落）
         if "target" not in fr:
             raise ValueError(f"fix_rule '{fr.get('id', '?')}' must have 'target'")

@@ -19,13 +19,17 @@ REVIEWER_MAP 定义五种审校角色 → Word 批注作者名 + 颜色。
   ], "审稿版.docx")
 """
 from __future__ import annotations
-import logging
 from pathlib import Path
 from typing import List
 
-from engine.core.document.annotator import GongwenAnnotator, CommentSuggestion
-
-_logger = logging.getLogger(__name__)
+from engine.core.document.annotator import (
+    CommentSuggestion,
+    GongwenAnnotator,
+    W,
+    _append_modern_comment_parts,
+    _merge_people_xml,
+    _register_comment_parts,
+)
 
 # 六角色 → Word 批注作者名 + 颜色（A4 修复：统一 7 色方案，法规色提亮，新增事实核验员）
 REVIEWER_MAP = {
@@ -140,99 +144,14 @@ def _register_comments_infrastructure(doc_path: str | Path, comment_count: int) 
 
     这三个文件是 Word 2019+ 批注"标记为已完成 / 回复 / 批注线程"功能的配套部分。
     """
-    import zipfile
-    from lxml import etree
-    from pathlib import Path
-
-    W15 = 'http://schemas.microsoft.com/office/word/2012/wordml'
-    W16 = 'http://schemas.microsoft.com/office/word/2018/wordml'
-
     p = Path(doc_path)
     if not p.exists():
-        return
-
-    with zipfile.ZipFile(p) as z:
-        entries = {n: z.read(n) for n in z.namelist()}
-        infos = {n: z.getinfo(n) for n in z.namelist()}
-
-    # 1. commentsExtended.xml —— 每条批注的 paraId/textId/dateUtc（支持线程与已完成标记）
-    ext = etree.Element(f'{{{W15}}}commentsEx', nsmap={'w15': W15})
-    for i in range(1, comment_count + 1):
-        cex = etree.SubElement(ext, f'{{{W15}}}commentEx')
-        cex.set(f'{{{W15}}}paraId', f'{i:08X}')
-        cex.set(f'{{{W15}}}done', '0')
-    ext_bytes = etree.tostring(ext, xml_declaration=True, encoding='UTF-8', standalone=True)
-
-    # 2. commentsIds.xml —— 批注 ID 映射
-    ids = etree.Element(f'{{{W15}}}commentsIds', nsmap={'w15': W15})
-    for i in range(1, comment_count + 1):
-        cid = etree.SubElement(ids, f'{{{W15}}}commentId')
-        cid.set(f'{{{W15}}}id', str(i))
-        cid.set(f'{{{W15}}}paraId', f'{i:08X}')
-    ids_bytes = etree.tostring(ids, xml_declaration=True, encoding='UTF-8', standalone=True)
-
-    # 3. commentsExtensible.xml —— 可扩展批注元数据
-    ext2 = etree.Element(f'{{{W16}}}commentsExtensible', nsmap={'w16': W16})
-    ext2_bytes = etree.tostring(ext2, xml_declaration=True, encoding='UTF-8', standalone=True)
-
-    # 注册 Content-Type（三个文件）
-    ct_key = '[Content_Types].xml'
-    if ct_key in entries:
-        ct_root = etree.fromstring(entries[ct_key])
-        for part, ctype in (
-            ('/word/commentsExtended.xml', 'application/vnd.openxmlformats-officedocument.wordprocessingml.commentsExtended+xml'),  # noqa: E501
-            ('/word/commentsIds.xml', 'application/vnd.openxmlformats-officedocument.wordprocessingml.commentsIds+xml'),
-            ('/word/commentsExtensible.xml', 'application/vnd.openxmlformats-officedocument.wordprocessingml.commentsExtensible+xml'),  # noqa: E501
-        ):
-            if not any(ov.get('PartName') == part for ov in ct_root):
-                ov = etree.SubElement(ct_root, '{%s}Override' %
-                                      'http://schemas.openxmlformats.org/package/2006/content-types')
-                ov.set('PartName', part)
-                ov.set('ContentType', ctype)
-        entries[ct_key] = etree.tostring(ct_root, xml_declaration=True, encoding='UTF-8', standalone=True)
-
-    # 注册关系（document.xml.rels）
-    rels_key = 'word/_rels/document.xml.rels'
-    if rels_key in entries:
-        rels_root = etree.fromstring(entries[rels_key])
-        existing_ids = {r.get('Id', '') for r in rels_root}
-        max_num = 0
-        for rid in existing_ids:
-            if rid.startswith('rId') and rid[3:].isdigit():
-                max_num = max(max_num, int(rid[3:]))
-        PC = 'http://schemas.openxmlformats.org/package/2006/relationships'
-        for target in ('commentsExtended.xml', 'commentsIds.xml', 'commentsExtensible.xml'):
-            if any(r.get('Target', '') == target for r in rels_root):
-                continue
-            max_num += 1
-            rel = etree.SubElement(rels_root, f'{{{PC}}}Relationship')
-            rel.set('Id', f'rId{max_num}')
-            rel.set('Type', f'http://schemas.openxmlformats.org/officeDocument/2006/relationships/{target[:-4]}')
-            rel.set('Target', target)
-        entries[rels_key] = etree.tostring(rels_root, xml_declaration=True, encoding='UTF-8', standalone=True)
-
-    # 写回 ZIP（原子写入）
-    entries['word/commentsExtended.xml'] = ext_bytes
-    entries['word/commentsIds.xml'] = ids_bytes
-    entries['word/commentsExtensible.xml'] = ext2_bytes
-    import tempfile
-    import os as _os
-    tmp_fd, tmp_path = tempfile.mkstemp(dir=str(p.parent), suffix='.tmp', prefix='.gongwen_cmt_')
-    _os.close(tmp_fd)
-    try:
-        with zipfile.ZipFile(tmp_path, 'w', zipfile.ZIP_DEFLATED) as z:
-            for name in infos:
-                z.writestr(name, entries.get(name, b''))
-            for name in ('word/commentsExtended.xml', 'word/commentsIds.xml', 'word/commentsExtensible.xml'):
-                if name not in infos:
-                    z.writestr(name, entries[name])
-        _os.replace(tmp_path, p)
-    except Exception:
-        try:
-            _os.unlink(tmp_path)
-        except Exception as e:
-            _logger.warning(f"临时文件清理失败: {e}")
-        raise
+        raise FileNotFoundError(p)
+    from engine.utils.zip_utils import atomic_write_zip, read_zip_entries
+    entries = read_zip_entries(p)
+    _append_modern_comment_parts(entries)
+    _register_comment_parts(entries, modern=True)
+    atomic_write_zip(p, entries)
 
 
 def _register_persons_xml(doc_path: str | Path) -> None:
@@ -240,140 +159,23 @@ def _register_persons_xml(doc_path: str | Path) -> None:
 
     persons.xml 为各审校作者设定固定颜色，Word「审阅→显示批注→按审阅者」可区分五角色。
     """
-    import zipfile
-    from lxml import etree
-    from pathlib import Path
-
-    CT = 'http://schemas.openxmlformats.org/package/2006/content-types'
-    PC = 'http://schemas.openxmlformats.org/package/2006/relationships'
+    import lxml.etree as etree
 
     p = Path(doc_path)
     if not p.exists():
-        return
-
-    # 读取全部条目
-    with zipfile.ZipFile(p) as z:
-        entries = {n: z.read(n) for n in z.namelist()}
-        infos = {n: z.getinfo(n) for n in z.namelist()}
-
-    # 构建 people.xml（模块3.2，I4 修复：w:persons 旧标准 → w15:people 微软官方格式）
-    # 官方命名空间：http://schemas.microsoft.com/office/word/2012/wordml
-    W15 = 'http://schemas.microsoft.com/office/word/2012/wordml'
-    people = etree.Element(f'{{{W15}}}people', nsmap={'w15': W15})
+        raise FileNotFoundError(p)
+    from engine.utils.zip_utils import atomic_write_zip, read_zip_entries
+    entries = read_zip_entries(p)
 
     # A4 修复：色值唯一性检查（避免未来新增角色时色值重复）
     _colors = [cfg["color"] for cfg in REVIEWER_MAP.values()]
     assert len(set(_colors)) == len(_colors), f"REVIEWER_MAP 存在重复色值: {_colors}"
 
-    # 批注角色（六角色）
-    for role, cfg in REVIEWER_MAP.items():
-        author = cfg["author"]
-        _ = cfg["color"]  # noqa: F841
-        person = etree.SubElement(people, f'{{{W15}}}person')
-        person.set(f'{{{W15}}}author', author)
-        person.set(f'{{{W15}}}preserve', '1')
-        # presenceInfo 子元素（w15 官方结构要求）
-        etree.SubElement(person, f'{{{W15}}}presenceInfo')
-        name = etree.SubElement(person, f'{{{W15}}}name')
-        name.set(f'{{{W15}}}val', author)
-        # 邮箱/头像占位（官方结构要求，可空）
-        email = etree.SubElement(person, f'{{{W15}}}email')
-        email.set(f'{{{W15}}}val', '')
-        img = etree.SubElement(person, f'{{{W15}}}img')
-        img.set(f'{{{W15}}}val', '')
-
-    # A4 修复：修订作者注册到 persons.xml（稳定玫红色显示修订标记）
-    rev_person = etree.SubElement(people, f'{{{W15}}}person')
-    rev_person.set(f'{{{W15}}}author', "GongWen-Skill修订")
-    rev_person.set(f'{{{W15}}}preserve', '1')
-    etree.SubElement(rev_person, f'{{{W15}}}presenceInfo')
-    rev_name = etree.SubElement(rev_person, f'{{{W15}}}name')
-    rev_name.set(f'{{{W15}}}val', "GongWen-Skill修订")
-    rev_email = etree.SubElement(rev_person, f'{{{W15}}}email')
-    rev_email.set(f'{{{W15}}}val', '')
-    rev_img = etree.SubElement(rev_person, f'{{{W15}}}img')
-    rev_img.set(f'{{{W15}}}val', '')
-
-    persons_bytes = etree.tostring(people, xml_declaration=True, encoding='UTF-8', standalone=True)
-
-    # 注册 Content-Type（people+xml）
-    ct_key = '[Content_Types].xml'
-    if ct_key in entries:
-        ct_root = etree.fromstring(entries[ct_key])
-        exists = False
-        for ov in ct_root:
-            if ov.get('PartName') == '/word/people.xml':
-                exists = True
-                break
-        if not exists:
-            ov = etree.SubElement(ct_root, f'{{{CT}}}Override')
-            ov.set('PartName', '/word/people.xml')
-            ov.set('ContentType', 'application/vnd.openxmlformats-officedocument.wordprocessingml.people+xml')
-        entries[ct_key] = etree.tostring(ct_root, xml_declaration=True, encoding='UTF-8', standalone=True)
-
-    # 注册关系（NEW-I4/NEW-I7 修复：扫描全部已有 rId 后从最大编号+1 分配，并去重）
-    rels_key = 'word/_rels/document.xml.rels'
-    if rels_key in entries:
-        rels_root = etree.fromstring(entries[rels_key])
-        # NEW-I7：按 Type+Target 双重去重，避免重复注册（模块3.2：people.xml）
-        has_people = any(
-            r.get('Type', '').endswith('/people') and r.get('Target', '') == 'people.xml'
-            for r in rels_root
-        )
-        if not has_people:
-            # NEW-I4：收集全部已有 rId（含非数字后缀如 rIdFtrEven），从最大数字编号+1 分配
-            existing_ids = {r.get('Id', '') for r in rels_root}
-            max_num = 0
-            for rid in existing_ids:
-                if rid.startswith('rId') and rid[3:].isdigit():
-                    max_num = max(max_num, int(rid[3:]))
-            new_rid = f'rId{max_num + 1}'
-            while new_rid in existing_ids:  # 防御：极端情况下仍有冲突则递增
-                max_num += 1
-                new_rid = f'rId{max_num + 1}'
-            rel = etree.SubElement(rels_root, f'{{{PC}}}Relationship')
-            rel.set('Id', new_rid)
-            rel.set('Type', 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/people')
-            rel.set('Target', 'people.xml')
-        entries[rels_key] = etree.tostring(rels_root, xml_declaration=True, encoding='UTF-8', standalone=True)
-
-    # 写入 people.xml 并回写 ZIP（NI6 修复：原子写入；M1 修复：权限失败重试+降级）
-    entries['word/people.xml'] = persons_bytes
-    import tempfile
-    import os as _os
-    import time as _time
-    tmp_fd, tmp_path = tempfile.mkstemp(dir=str(p.parent), suffix='.tmp', prefix='.gongwen_people_')
-    _os.close(tmp_fd)
-    try:
-        with zipfile.ZipFile(tmp_path, 'w', zipfile.ZIP_DEFLATED) as z:
-            for name in infos:
-                z.writestr(name, entries.get(name, b''))
-            # 新条目
-            for name in ('word/people.xml',):
-                if name not in infos:
-                    z.writestr(name, entries[name])
-
-        # M1 修复：原子替换失败（文件被占用 WinError 5）时重试 3 次，仍失败降级为先删后写
-        max_retries = 3
-        last_err = None
-        for attempt in range(max_retries):
-            try:
-                _os.replace(tmp_path, p)
-                break
-            except PermissionError as e:
-                last_err = e
-                if attempt < max_retries - 1:
-                    _time.sleep(0.2)
-        else:
-            # 降级：先删后写（文件被其他进程占用时强制替换）
-            try:
-                _os.unlink(p)
-                _os.replace(tmp_path, p)
-            except Exception as e2:
-                raise OSError(f"文件写入失败（已重试{max_retries}次+降级）: {e2}") from last_err
-    except Exception:
-        try:
-            _os.unlink(tmp_path)
-        except Exception as e:
-            _logger.warning(f"临时文件清理失败: {e}")
-        raise
+    authors = {cfg['author'] for cfg in REVIEWER_MAP.values()}
+    authors.add("GongWen-Skill修订")
+    comments = etree.fromstring(entries['word/comments.xml'])
+    authors.update(
+        comment.get(f'{{{W}}}author', '') for comment in comments.findall(f'{{{W}}}comment'))
+    entries['word/people.xml'] = _merge_people_xml(entries.get('word/people.xml'), authors)
+    _register_comment_parts(entries, people=True)
+    atomic_write_zip(p, entries)

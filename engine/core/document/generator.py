@@ -14,11 +14,13 @@ Document generator: converts DocumentModel back into a .docx file.
 from __future__ import annotations
 from pathlib import Path
 import io
-from typing import Any
+from typing import Any, cast
 from docx import Document
+from docx.document import Document as DocumentObject
 from docx.shared import Pt, Mm, Cm
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
+import lxml.etree as etree
 
 from engine.core.document.models import DocumentModel, Paragraph, HeaderFooter
 from engine.core.document.font_utils import (
@@ -39,58 +41,38 @@ except ImportError:
         _update_pPr, _add_runs_to_paragraph, _apply_paragraph_format)
 
 
-def _accept_all_revisions(body_elem) -> int:
-    """接受文档中的所有修订（tracked changes），产出干净文档（P3）。
-
-    1. 删除所有 <w:del> 元素及其内容（被删除的文本直接移除）
-    2. 将 <w:ins> 子元素提升为正式内容（解包，其内 <w:r> 上移为父级直接子元素）
-    3. 清理 <w:rPrChange>/<w:pPrChange> 等修订属性元素
-
-    Args:
-        body_elem: 文档 body 元素（doc.element.body）
-
-    Returns:
-        处理的修订元素数量
-    """
-    if body_elem is None:
-        return 0
-    ns = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
-    count = 0
-
-    # 1. 删除 <w:del>（含 <w:delText>，即已删除内容，接受修订=最终删除）
-    for del_elem in body_elem.findall(f'.//{ns}del'):
-        parent = del_elem.getparent()
-        if parent is not None:
-            parent.remove(del_elem)
-            count += 1
-
-    # 2. 解包 <w:ins>：将其子元素按原顺序提升到父级（接受修订=保留插入内容）
-    for ins_elem in body_elem.findall(f'.//{ns}ins'):
-        parent = ins_elem.getparent()
-        if parent is not None:
-            idx = list(parent).index(ins_elem)
-            for child in list(ins_elem):
-                ins_elem.remove(child)
-                parent.insert(idx, child)
-                idx += 1
-            parent.remove(ins_elem)
-            count += 1
-
-    # 3. 清理修订属性元素（属性级修订，接受=保留新值删除旧记录）
-    for change_elem in (body_elem.findall(f'.//{ns}rPrChange')
-                        + body_elem.findall(f'.//{ns}pPrChange')):
-        parent = change_elem.getparent()
-        if parent is not None:
-            parent.remove(change_elem)
-            count += 1
-
-    if count:
-        logger.info(f"_accept_all_revisions: cleaned {count} tracked-change elements")
-    return count
+_REVISION_TAGS = (
+    'ins', 'del', 'moveFrom', 'moveTo',
+    'moveFromRangeStart', 'moveFromRangeEnd',
+    'moveToRangeStart', 'moveToRangeEnd',
+    'rPrChange', 'pPrChange', 'tblPrChange', 'trPrChange',
+    'tcPrChange', 'sectPrChange', 'numberingChange',
+)
 
 
-def generate_docx(model: DocumentModel, output_path: Path | str | "io.BytesIO",
-                  no_ai_declaration: bool = False) -> Path | "io.BytesIO":
+def _reject_existing_revisions(doc: DocumentObject) -> None:
+    """拒绝自动改写含既有修订的源文档，避免静默接受或丢失正文。"""
+    package = doc.part.package
+    assert package is not None
+    for part in package.parts:
+        partname = str(part.partname)
+        if not partname.endswith('.xml'):
+            continue
+        try:
+            root = etree.fromstring(part.blob)
+        except etree.XMLSyntaxError as e:
+            raise ValueError(f"源文档 XML 部件无法解析，已中止生成：{partname}: {e}") from e
+        found = [name for name in _REVISION_TAGS if root.find(f'.//{qn("w:" + name)}') is not None]
+        if found:
+            names = ', '.join(f'w:{name}' for name in found)
+            raise ValueError(
+                f"源文档包含既有修订（{partname}: {names}），"
+                "默认拒绝自动改写；请先在 Word/WPS 中明确接受或拒绝修订后重试"
+            )
+
+
+def generate_docx(model: DocumentModel, output_path: Path | str | io.BytesIO,
+                  no_ai_declaration: bool = False) -> Path | io.BytesIO:
     """
     Generate a .docx file from a DocumentModel.
 
@@ -111,8 +93,22 @@ def generate_docx(model: DocumentModel, output_path: Path | str | "io.BytesIO",
     Returns:
         Path to the generated file（或 BytesIO 对象）
     """
-    import io
     is_fileobj = isinstance(output_path, io.BytesIO)
+
+    # 只要模型声明了源文档，重新加载失败就必须中止，禁止退化为空文档。
+    source_path = model.source_path
+    if source_path:
+        try:
+            doc = Document(str(source_path))
+            logger.debug(f"Loaded source document: {source_path}")
+        except Exception as e:
+            raise RuntimeError(
+                f"源文档重新加载失败，已中止生成且未写出输出：{source_path}: {e}"
+            ) from e
+        _reject_existing_revisions(doc)
+    else:
+        doc = Document()
+        logger.debug("No source document, created new Document()")
 
     if is_fileobj:
         out_obj = output_path
@@ -123,24 +119,6 @@ def generate_docx(model: DocumentModel, output_path: Path | str | "io.BytesIO",
 
     logger.info(f"Generating document: {out_obj if is_fileobj else output_path}")
 
-    # 决定源文档：优先使用源文件，若不可用则创建新文档
-    source_path = model.source_path
-    if source_path and Path(source_path).exists():
-        try:
-            doc = Document(str(source_path))
-            logger.debug(f"Loaded source document: {source_path}")
-        except Exception as e:
-            # S8 修复：明确告知源文档加载失败将导致未建模内容（图片/分节符等）丢失
-            logger.warning(
-                f"源文档加载失败（{e}），将创建空文档——原文档中的图片/嵌入对象/"
-                f"分节符等未建模内容将无法保留。如确认源文件损坏，请检查 {source_path}",
-                exc_info=True,
-            )
-            doc = Document()
-    else:
-        doc = Document()
-        logger.debug("No source document, created new Document()")
-
     # 0. Apply document-level font defaults (prevents Word from using MS Gothic)
     _apply_document_defaults(doc)
 
@@ -149,10 +127,6 @@ def generate_docx(model: DocumentModel, output_path: Path | str | "io.BytesIO",
 
     # 1. Apply page setup
     _apply_page_setup(doc, model)
-
-    # 1.5 P0-2: 保存前先接受所有修订（tracked changes）——必须在段落替换之前执行，
-    # 否则段落替换写入的新 run 可能被残余 <w:ins> 包裹，解包后新内容被意外提升/移除
-    _accept_all_revisions(doc.element.body)
 
     # 2. Replace paragraphs in-place (preserving table positions)
     _replace_paragraphs(doc, model)
@@ -185,14 +159,14 @@ def generate_docx(model: DocumentModel, output_path: Path | str | "io.BytesIO",
     _clear_paragraph_index(doc)
     logger.info(f"Document saved: {out_obj if is_fileobj else output_path} (font issues: {len(font_issues)})")
 
-    return output_path if not is_fileobj else out_obj
+    return cast(Path | io.BytesIO, output_path if not is_fileobj else out_obj)
 
 
 # ---------------------------------------------------------------------------
 #  AI Declaration（P3-5：从 generate_docx 提取，独立函数）
 # ---------------------------------------------------------------------------
 
-def _apply_ai_declaration(doc: Document, no_ai_declaration: bool) -> None:
+def _apply_ai_declaration(doc: DocumentObject, no_ai_declaration: bool) -> None:
     """文末 AI 声明归一化（委托 identity 模块，唯一事实来源）。
 
     - Agent 平台（WorkBuddy/CodeBuddy/Claude 等）写入的通用声明 → 改写为本 skill 声明
@@ -216,7 +190,7 @@ def _apply_ai_declaration(doc: Document, no_ai_declaration: bool) -> None:
 #  Document Defaults & Page Setup
 # ---------------------------------------------------------------------------
 
-def _auto_fix_fonts(doc: Document, font_issues: list[dict]):
+def _auto_fix_fonts(doc: DocumentObject, font_issues: list[dict]):
     """自动替换检测到的无效字体（MS Gothic 等）为合规字体。"""
     from engine.core.document.font_utils import FONT_FALLBACK_MAP
 
@@ -258,7 +232,7 @@ def _auto_fix_fonts(doc: Document, font_issues: list[dict]):
         logger.info(f"Auto-fixed {fixed_count} runs with invalid fonts")
 
 
-def _apply_document_defaults(doc: Document):
+def _apply_document_defaults(doc: DocumentObject):
     """
     设置文档级别的默认字体。
     通过在 styles.xml 中设置 docDefaults，确保即使某个 run 没有显式设置字体，
@@ -296,7 +270,7 @@ def _apply_document_defaults(doc: Document):
         logger.warning(f"Failed to set document default fonts: {e}")
 
 
-def _apply_page_setup(doc: Document, model: DocumentModel):
+def _apply_page_setup(doc: DocumentObject, model: DocumentModel):
     """Apply page setup to the document."""
     if not doc.sections:
         return
@@ -363,7 +337,7 @@ def _pick_source_paragraph(src_p: list, para_model, used: set) -> object:
     return p_elem
 
 
-def _replace_paragraphs(doc: Document, model: DocumentModel):
+def _replace_paragraphs(doc: DocumentObject, model: DocumentModel):
     """
     按模型布局重建 body 中的段落与表格序列。
 
@@ -438,7 +412,7 @@ def _replace_paragraphs(doc: Document, model: DocumentModel):
                  f"{len(seq)} body elements in model order")
 
 
-def _replace_paragraph_content(doc: Document, p_element, para_model: Paragraph):
+def _replace_paragraph_content(doc: DocumentObject, p_element, para_model: Paragraph):
     """
     替换一个 <w:p> 元素的内容（清除旧文本 runs，写入新 runs），保留段落属性和图片。
     """
@@ -476,7 +450,7 @@ def _replace_paragraph_content(doc: Document, p_element, para_model: Paragraph):
 _paragraph_index_cache: dict[int, dict[int, Any]] = {}
 
 
-def _build_paragraph_index(doc: Document) -> dict[int, Any]:
+def _build_paragraph_index(doc: DocumentObject) -> dict[int, Any]:
     """为 doc 对象构建 XML 元素 id → Paragraph 对象的哈希索引（O(N) 一次性构建）。"""
     cache_key = id(doc)
     if cache_key in _paragraph_index_cache:
@@ -492,12 +466,12 @@ def _build_paragraph_index(doc: Document) -> dict[int, Any]:
     return idx
 
 
-def _clear_paragraph_index(doc: Document) -> None:
+def _clear_paragraph_index(doc: DocumentObject) -> None:
     """清除缓存索引（在段落数量变化后调用）。"""
     _paragraph_index_cache.pop(id(doc), None)
 
 
-def _find_paragraph_object(doc: Document, p_element):
+def _find_paragraph_object(doc: DocumentObject, p_element):
     """通过 XML 元素找到对应的 python-docx Paragraph 对象（O(1) 哈希查找）。"""
     idx = _build_paragraph_index(doc)
     return idx.get(id(p_element))
@@ -558,7 +532,7 @@ def _add_runs_via_xml(p_element, para_model: Paragraph):
 #  Table Writing
 # ---------------------------------------------------------------------------
 
-def _update_tables(doc: Document, model: DocumentModel):
+def _update_tables(doc: DocumentObject, model: DocumentModel):
     """
     更新文档中的表格内容。
     如果源文档有表格，更新其单元格内容。
@@ -612,13 +586,13 @@ def _clear_hf_paragraph(para) -> None:
             p_el.remove(child)
 
 
-def _update_headers_footers(doc: Document, model: DocumentModel):
+def _update_headers_footers(doc: DocumentObject, model: DocumentModel):
     """更新页眉和页脚内容。"""
     _update_hf_list(doc, model.headers, "header")
     _update_hf_list(doc, model.footers, "footer")
 
 
-def _update_hf_list(doc: Document, hf_models: list[HeaderFooter], hf_type: str):
+def _update_hf_list(doc: DocumentObject, hf_models: list[HeaderFooter], hf_type: str):
     """更新一组页眉或页脚。"""
     for hf_model in hf_models:
         try:
@@ -669,7 +643,7 @@ def _update_hf_list(doc: Document, hf_models: list[HeaderFooter], hf_type: str):
 #  Metadata
 # ---------------------------------------------------------------------------
 
-def _update_metadata(doc: Document, model: DocumentModel):
+def _update_metadata(doc: DocumentObject, model: DocumentModel):
     """更新文档核心属性（元数据）。"""
     try:
         meta = model.metadata

@@ -4,6 +4,45 @@
   Licensed under the MIT License. See the LICENSE file for details.
 -->
 
+## v2.32.0 (2026-12-07)
+
+### Added
+- **数据保真硬门禁**：含既有修订的文档默认拒绝自动接受/改写；源文档加载失败直接终止；
+  内容写回前强制原索引+原文校验，复杂/未知 OOXML 结构 fail-closed。
+- **文件与输入安全基础设施**：ZIP 条目/单项/累计解压/压缩比预算，安全 XML 解析，
+  原子输出与唯一临时目录；网络响应限量、逐跳 SSRF 校验和 LLM HTTPS 边界。
+- **可执行规则与真实结果**：规则字段/action 可执行性校验、真实 applied/skipped/errors 统计、
+  缓存完整指纹、桌签与规则路径约束；单位模板明确 `unit_house_style`，不冒充国标认证。
+- **发布验收脚本**：`scripts/verify_release.py` 统一版本、wheel/sdist/npm 内容、隔离安装和 CLI 冒烟。
+
+### Changed
+- **输出与配置语义**：DSH `output.overwrite` / `keep_backup` 真正生效；保存返回 false 不再报成功，
+  恢复默认会同步 CLI 缓存；旧配置只在空用户层迁移一次，未管理字段保留。
+- **CLI 失败契约**：验证异常、批注/修订不完整、非法配置、非法回填、未知规则和部分失败均返回非零；
+  `--json` 参数错误与运行错误统一结构化输出；md2docx 仅在明确 diagnostics 下回退未知文种。
+- **版式保真**：页码只替换真实 PAGE 域，保留其他页脚；版头版记幂等，`sectPr` 始终最后；
+  表格锚点、源元数据、样式缓存隔离、底纹 None 语义和样式学习三态往返修复。
+- **字体策略**：继续默认关闭嵌入，支持合法本机/导入字体；授权不明字体不再自动下载，
+  不再进入当前源码、PyPI/npm 或新 Release。历史 Release 不删除，合法 `font import` 与本机安装保留。
+- **DSH 兼容范围**：Cordis 插件与预设要求 DSH ≥ 0.2.3-alpha.2；清理 legacy 预设同步、废弃 peer/inject；
+  32 命令参数映射、UTF-8 分块、输出硬上限和进程取消统一。
+
+### Security
+- 修复规则读取路径穿越、临时共享目录递归删除、原型污染、字体哈希大小写绕过和缓存信任缺口。
+- URL 连接固定到已验证公网地址并保留 TLS SNI；重定向逐跳验证，LLM 跨源不带 Authorization。
+- 禁止“先删原文件再替换”降级；LiveEdit 默认不记正文，handoff 并发写加锁，render/字体临时目录隔离。
+- 所有外部 Action 固定完整 commit SHA，workflow 顶层最小权限，PyPI/npm OIDC，发布依赖漏洞审计。
+
+### Tests
+- 新增修订、批注、文件系统、网络字体、规则、版式、CLI、DSH 和发布契约公共回归；
+  原审计 P0 均有反向测试，包含故障注入、重复注入、并发、只读源目录和旧输出不变。
+- 全量测试 **459 passed、1 skipped**（网络盘不支持 junction）；Node/DSH **43 passed**；
+  真实依赖 pyright **0 errors / 0 warnings**，pycodestyle **0 违规**。
+
+### Notes
+- 含修订文档请先在 Word/WPS 中逐条接受/拒绝后再处理；复杂结构无法证明保真时会报错而不是出稿。
+- Word/WPS 跨机器视觉一致性、历史字体授权和旧版 DSH 实机兼容仍需对应环境验收，本版不以结构测试替代这些结论。
+
 ## v2.31.0 (2026-12-04)
 
 ### Changed

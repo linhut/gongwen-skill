@@ -9,6 +9,7 @@
 # 命令实现在 gongwen/cli/ 各模块与 gongwen/_legacy.py（兼容层）。
 #
 import argparse
+import json
 import os
 import sys
 from pathlib import Path
@@ -156,8 +157,21 @@ def _warn_shadowed_checkout() -> None:
         return
 
 
+class _GongwenArgumentParser(argparse.ArgumentParser):
+    """带 --json 时连参数错误也输出统一 JSON，便于 Agent 判断。"""
+
+    def error(self, message):
+        if "--json" in sys.argv:
+            print(json.dumps({
+                "success": False,
+                "error": {"code": "invalid_arguments", "message": message},
+            }, ensure_ascii=False))
+            raise SystemExit(2)
+        super().error(message)
+
+
 def main():
-    parser = argparse.ArgumentParser(
+    parser = _GongwenArgumentParser(
         prog="gongwen",
         description=f"{DISPLAY_NAME}（GB/T 9704）—— 格式检查/内容优化/模板生成/版式注入  (c) 2026 Jose AI  https://www.linhut.cn",
         formatter_class=_GroupedHelpFormatter,
@@ -186,7 +200,7 @@ def main():
     p.add_argument("--version", default=None, help="版本号（默认 V1.0）")
     p.add_argument("--no-hints", action="store_true", help="章节内不写编写提示行")
     p.add_argument("--embed-fonts", action="store_true",
-                   help="把正文用到的字体子集嵌入 docx（收文方没装仿宋/楷体也能原样显示）")
+                   help="把文档实际使用的字体子集嵌入 docx（减少缺字体替换，不保证跨应用分页一致）")
     p.set_defaults(func=cmd_template)
 
     p = sub.add_parser("parse", help="解析文档为结构化 JSON")
@@ -217,7 +231,7 @@ def main():
     p.add_argument("--remove-ai-declaration", action="store_true",
                    help="P1: 生成文档不追加 AI 声明段（默认追加）")
     p.add_argument("--embed-fonts", action="store_true",
-                   help="把正文用到的字体子集嵌入 docx（收文方没装仿宋/楷体也能原样显示）")
+                   help="把文档实际使用的字体子集嵌入 docx（减少缺字体替换，不保证跨应用分页一致）")
     p.add_argument("--config-overrides", default="",
                    help="规则覆盖 JSON（DSH 插件注入）")
     p.set_defaults(func=cmd_optimize)
@@ -289,7 +303,7 @@ def main():
     p.add_argument("--no-ai-declaration", action="store_true",
                    help="P1: 生成文档不追加 AI 声明段（默认追加）")
     p.add_argument("--embed-fonts", action="store_true",
-                   help="把正文用到的字体子集嵌入 docx（收文方没装仿宋/楷体也能原样显示）")
+                   help="把文档实际使用的字体子集嵌入 docx（减少缺字体替换，不保证跨应用分页一致）")
     p.add_argument("--config-overrides", default="",
                    help="规则覆盖 JSON（DSH 插件注入）")
     p.add_argument("--json", action="store_true",
@@ -312,7 +326,7 @@ def main():
     p.add_argument("--no-verify", dest="verify", action="store_false",
                    help="跳过生成后验证")
     p.add_argument("--embed-fonts", action="store_true",
-                   help="把正文用到的字体子集嵌入 docx（收文方没装仿宋/楷体也能原样显示）")
+                   help="把文档实际使用的字体子集嵌入 docx（减少缺字体替换，不保证跨应用分页一致）")
     p.add_argument("--json", action="store_true", help="JSON 结构化输出（Agent 可机器解析）")
     p.add_argument("--config-overrides", default="",
                    help="DSH 配置覆盖 JSON 字符串（页边距/行距/字体）")
@@ -514,10 +528,21 @@ def main():
         if isinstance(ret, int) and ret != 0:
             sys.exit(ret)
     except FileNotFoundError as e:
-        print(f"错误：文件不存在 - {e}", file=sys.stderr)
+        message = f"文件不存在：{e}"
+        if getattr(args, "json", False):
+            print(json.dumps({"success": False, "command": args.command,
+                              "error": {"code": "file_not_found", "message": message}},
+                             ensure_ascii=False))
+        else:
+            print(f"错误：{message}", file=sys.stderr)
         sys.exit(1)
     except Exception as e:
-        print(f"错误：{e}", file=sys.stderr)
+        if getattr(args, "json", False):
+            print(json.dumps({"success": False, "command": args.command,
+                              "error": {"code": "command_failed", "message": str(e)}},
+                             ensure_ascii=False))
+        else:
+            print(f"错误：{e}", file=sys.stderr)
         sys.exit(1)
 
 

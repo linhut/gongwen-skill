@@ -56,16 +56,16 @@ def classify_with_ai(model: DocumentModel, provider_name: str = "openai") -> boo
         True if classification was applied, False if skipped/failed
     """
     try:
-        from ai.manager import create_provider
-        from db.database import SessionLocal
-        from db.models import AIConfig
+        from ai.manager import create_provider  # pyright: ignore[reportMissingImports]
+        from db.database import SessionLocal  # pyright: ignore[reportMissingImports]
+        from db.models import AIConfig  # pyright: ignore[reportMissingImports]
     except ImportError as e:
         logger.warning(f"AI structure analyzer dependencies not available: {e}")
         return False
 
     # 获取AI provider
     try:
-        from engine.utils.crypto import decrypt_value
+        from engine.utils.crypto import decrypt_value  # pyright: ignore[reportMissingImports]
         db = SessionLocal()
         try:
             config = db.query(AIConfig).filter(

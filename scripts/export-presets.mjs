@@ -141,6 +141,7 @@ function buildDshPersona(md, sections) {
   // DSH persona 走中文（公文场景更贴切），由身份/文种/路径/红线/硬规则组成。
   const parts = [
     sections["身份"] || "",
+    "## 执行前声明（硬门控，不可跳过）\n\n" + (sections["执行前声明（硬门控，不可跳过）"] || ""),
     "## 覆盖文种（27 类）\n\n" + (sections["覆盖文种（27 类）"] || ""),
     "## 路径判定（A/B/C/D/E）\n\n" + (sections["路径判定（A/B/C/D/E）"] || ""),
     "## 格式红线（GB/T 9704）\n\n" + (sections["格式红线（GB/T 9704）"] || ""),

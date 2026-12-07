@@ -23,6 +23,9 @@ from __future__ import annotations
 import json
 import logging
 import os
+import tempfile
+import time
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
@@ -35,6 +38,42 @@ SCHEMA_VERSION = "1.0"
 
 # 合法 handoff_type 取值
 HANDOFF_TYPES = ("long_task", "batch", "interrupted")
+
+
+@contextmanager
+def _handoff_lock(path: Path):
+    """用原子创建的锁文件串行化同名文档的读-合并-写。
+
+    仅依赖本地文件系统的 O_EXCL 语义，Windows/POSIX 均可使用；进程异常
+    退出遗留的锁超过 60 秒后可回收，正常等待超过 10 秒则明确失败。
+    """
+    lock_path = path.with_name(f".{path.name}.lock")
+    deadline = time.monotonic() + 10
+    while True:
+        try:
+            fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            break
+        except FileExistsError:
+            try:
+                if time.time() - lock_path.stat().st_mtime > 60:
+                    lock_path.unlink()
+                    continue
+            except (FileNotFoundError, OSError):
+                pass
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"等待交接文档锁超时: {path.name}")
+            time.sleep(0.01)
+    try:
+        try:
+            os.write(fd, str(os.getpid()).encode("ascii"))
+        finally:
+            os.close(fd)
+        yield
+    finally:
+        try:
+            lock_path.unlink()
+        except FileNotFoundError:
+            pass
 
 
 def _merge_keyed_list(old: list[dict], new: list[dict], key: str) -> list[dict]:
@@ -91,34 +130,48 @@ def write_handoff(
     filename = f"{date_prefix}_{safe_id}.json"
     path = HANDOFF_DIR / filename
 
-    # P1-13 修复：同一天同一 session_id 重复写入时，合并旧文档内容而非静默覆盖——
-    # 读取旧文档，按字段合并 completed/blocked_on/next_steps/pitfalls/related_files
-    old_doc: dict | None = None
-    if path.exists():
+    # 锁内重新读取并合并，避免并发写者基于同一旧快照互相覆盖。
+    with _handoff_lock(path):
+        old_doc: dict | None = None
+        if path.exists():
+            try:
+                old_doc = json.loads(path.read_text(encoding="utf-8"))
+            except Exception:
+                old_doc = None
+
+        doc = {
+            "schema_version": SCHEMA_VERSION,
+            "session_id": session_id,
+            "created_at": datetime.now().isoformat(timespec="seconds"),
+            "handoff_type": handoff_type,
+            "context": context,
+            "completed": _merge_keyed_list(old_doc.get("completed", []) if old_doc else [], completed, "item"),
+            "blocked_on": _merge_keyed_list(
+                old_doc.get("blocked_on", []) if old_doc else [], blocked_on or [], "issue"),
+            "next_steps": _merge_keyed_list(old_doc.get("next_steps", []) if old_doc else [], next_steps, "action"),
+            "pitfalls": _merge_keyed_list(old_doc.get("pitfalls", []) if old_doc else [], pitfalls or [], "lesson"),
+            "related_files": _merge_keyed_list(
+                old_doc.get("related_files", []) if old_doc else [], related_files or [], "path"),
+            "agent_hint": agent_hint or (old_doc.get("agent_hint", "") if old_doc else ""),
+        }
+
+        # 每次写入使用唯一临时文件，flush + fsync 后原子替换。
+        tmp_path: Path | None = None
         try:
-            old_doc = json.loads(path.read_text(encoding="utf-8"))
-        except Exception:
-            old_doc = None
-
-    doc = {
-        "schema_version": SCHEMA_VERSION,
-        "session_id": session_id,
-        "created_at": datetime.now().isoformat(timespec="seconds"),
-        "handoff_type": handoff_type,
-        "context": context,
-        "completed": _merge_keyed_list(old_doc.get("completed", []) if old_doc else [], completed, "item"),
-        "blocked_on": _merge_keyed_list(old_doc.get("blocked_on", []) if old_doc else [], blocked_on or [], "issue"),
-        "next_steps": _merge_keyed_list(old_doc.get("next_steps", []) if old_doc else [], next_steps, "action"),
-        "pitfalls": _merge_keyed_list(old_doc.get("pitfalls", []) if old_doc else [], pitfalls or [], "lesson"),
-        "related_files": _merge_keyed_list(
-            old_doc.get("related_files", []) if old_doc else [], related_files or [], "path"),
-        "agent_hint": agent_hint or (old_doc.get("agent_hint", "") if old_doc else ""),
-    }
-
-    # P1-14 修复：原子写入——先写临时文件再 os.replace，避免并发/中断导致文件损坏
-    tmp_path = path.with_suffix(path.suffix + ".tmp")
-    tmp_path.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp_path, path)
+            with tempfile.NamedTemporaryFile(
+                    mode="w", encoding="utf-8", dir=path.parent,
+                    prefix=f".{path.name}.", suffix=".tmp", delete=False) as tmp:
+                tmp_path = Path(tmp.name)
+                json.dump(doc, tmp, ensure_ascii=False, indent=2)
+                tmp.flush()
+                os.fsync(tmp.fileno())
+            os.replace(tmp_path, path)
+        finally:
+            if tmp_path is not None:
+                try:
+                    tmp_path.unlink()
+                except FileNotFoundError:
+                    pass
     return path
 
 

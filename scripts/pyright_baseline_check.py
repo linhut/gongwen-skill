@@ -31,6 +31,11 @@ def _rel(file_path: str) -> str:
 
 
 def main(argv: list[str]) -> int:
+    # Windows 默认 GBK 控制台不能输出 ❌/✅，不能让报告编码掩盖真实类型错误。
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            reconfigure(encoding="utf-8", errors="backslashreplace")
     if not argv:
         print("用法: pyright_baseline_check.py [--update] <pyright-output.json>")
         return 2

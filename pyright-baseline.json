@@ -1,18 +1,1 @@
-{
- "engine/core/document/annotator.py": 2,
- "engine/core/document/font_utils.py": 1,
- "engine/core/document/generator.py": 2,
- "engine/core/document/markdown_converter.py": 4,
- "engine/core/document/models.py": 1,
- "engine/core/document/parser.py": 1,
- "engine/core/document/structure_analyzer.py": 2,
- "engine/core/document/tracked_changes.py": 3,
- "engine/core/rules/fixer.py": 3,
- "engine/fact_check.py": 1,
- "engine/live_edit.py": 1,
- "engine/review_generator.py": 4,
- "gongwen/_legacy.py": 1,
- "gongwen/cli/content_cmds.py": 1,
- "gongwen/cli/update_cmds.py": 1,
- "gongwen/md2docx_render.py": 1
-}
+{}

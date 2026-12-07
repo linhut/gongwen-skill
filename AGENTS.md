@@ -68,6 +68,9 @@ python -m gongwen list-types           # 验证安装（应列出 27 种公文�
 | `md2docx` | Markdown 文本转格式化公文 `.docx` |
 | `draft` | Markdown 草稿 → 国标成品 + 验证（四步合一） |
 | `optimize-content` | 内容优化：Word 原生修订+批注，或行内差异对比版 |
+| `layout` | 一次注入版头/版记（可选页码），默认套用设置页配置 |
+| `render` | `.docx` 渲染为逐页图片，检查分页与版面 |
+| `policy-search` | 政策关键词检索（结构化结果） |
 | `bold-first` | 正文段落首句加粗（符合公文规范） |
 | `fix-common` | 一键修复常见格式问题（段落类型 / 编号拆分 / 首句加粗 / 加粗范围） |
 | `handoff` | 查看或写入会话交接文档（跨会话上下文传递） |

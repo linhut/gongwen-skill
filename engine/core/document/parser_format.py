@@ -280,7 +280,7 @@ def parse_run(run, index: int, text: str | None = None) -> Run:
     effective_font = get_effective_font(run, rpr=rpr, text=text)
 
     return Run(
-        text=text,
+        text=text or "",
         index=index,
         format=RunFormat(
             font_name=effective_font,

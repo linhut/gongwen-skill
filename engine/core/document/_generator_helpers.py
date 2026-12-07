@@ -10,6 +10,7 @@ Extracted from generator.py (tier-2 split).
 """
 from __future__ import annotations
 from docx import Document
+from docx.document import Document as DocumentObject
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
@@ -20,11 +21,11 @@ try:
 except ImportError:
     from .models import Paragraph, Run, Table as TableModel
 
-from lxml import etree
+import lxml.etree as etree
 from docx.shared import Pt, RGBColor
 from engine.core.document.font_utils import (
     set_run_font, BODY_FONT,
-    PAGE_NUMBER_FONT, PAGE_NUMBER_LATIN_FONT, PAGE_NUMBER_SIZE_PT,
+    PAGE_NUMBER_FONT, PAGE_NUMBER_SIZE_PT,
 )
 from engine.utils.logger import logger as _gh_logger
 
@@ -60,7 +61,9 @@ def _smart_align_cell(cell_text: str, is_header: bool, col_idx: int, total_cols:
 
 
 def _write_cell_shd(cell, fill: str | None) -> None:
-    """写入/清除单元格底色（w:shd fill）。fill 为空（含 "none"）时移除已有底色。"""
+    """写入/清除单元格底色；None 表示未修改，必须保留源底纹。"""
+    if fill is None:
+        return
     tcPr = cell._tc.get_or_add_tcPr()
     shd = tcPr.find(qn('w:shd'))
     if not fill or str(fill).strip().lower() in ('none', 'auto', 'ffffff'):
@@ -188,6 +191,26 @@ def _write_table_cell_mar(table, cell_margin: dict | None) -> None:
 
 def _update_table_content(table, table_model: TableModel):
     """更新已有表格的单元格内容（带智能对齐）。"""
+    # 预检必须在任何写入前完成：超链接、绘图、换行、域等复杂 run 不能静默删成纯文本。
+    for cell_model in table_model.cells:
+        if not cell_model.paragraphs:
+            continue
+        try:
+            cell = table.cell(cell_model.row, cell_model.col)
+        except Exception as e:
+            raise ValueError(f"无法定位表格单元格 ({cell_model.row},{cell_model.col})，拒绝更新") from e
+        for p_idx, para_model in enumerate(cell_model.paragraphs):
+            if p_idx >= len(cell.paragraphs):
+                continue
+            p_el = cell.paragraphs[p_idx]._element
+            for child in p_el:
+                if child.tag == qn('w:pPr'):
+                    continue
+                if child.tag != qn('w:r') or any(
+                        sub.tag not in (qn('w:rPr'), qn('w:t')) for sub in child):
+                    raise ValueError(
+                        f"表格单元格 ({cell_model.row},{cell_model.col}) 含复杂 run，"
+                        "当前模型无法保真，已拒绝更新")
     total_cols = len(table.columns) if hasattr(table, 'columns') else 0
     # V2.3：写出单元格边距（供表格样式修复）
     _write_table_cell_mar(table, getattr(table_model, 'cell_margin', None))
@@ -235,7 +258,7 @@ def _update_table_content(table, table_model: TableModel):
             logger.warning(f"Failed to update table cell ({cell_model.row},{cell_model.col}): {e}")
 
 
-def _add_table(doc: Document, table_model: TableModel):
+def _add_table(doc: DocumentObject, table_model: TableModel):
     """在文档中添加一个新表格，按 insert_after_index 定位到正确位置。"""
     try:
         rows = max(1, table_model.rows)
@@ -387,7 +410,8 @@ def _add_page_number_field(para, para_model: Paragraph) -> None:
             # P2-5 修复：页码字体按 GB/T 9704 规范（宋体 14pt），改用 font_utils 常量
             # 而非散落的字符串字面量，保证与其它页码注入路径一致
             rFonts.set(qn('w:eastAsia'), _pn_font)
-            rFonts.set(qn('w:ascii'), PAGE_NUMBER_LATIN_FONT)
+            rFonts.set(qn('w:ascii'), PAGE_NUMBER_FONT)
+            rFonts.set(qn('w:hAnsi'), PAGE_NUMBER_FONT)
             rPr.append(rFonts)
             sz = OxmlElement('w:sz')
             sz.set(qn('w:val'), _pn_half_pt)
@@ -411,7 +435,8 @@ def _add_page_number_field(para, para_model: Paragraph) -> None:
             rPr_instr = OxmlElement('w:rPr')
             rFonts_instr = OxmlElement('w:rFonts')
             rFonts_instr.set(qn('w:eastAsia'), _pn_font)
-            rFonts_instr.set(qn('w:ascii'), PAGE_NUMBER_LATIN_FONT)
+            rFonts_instr.set(qn('w:ascii'), PAGE_NUMBER_FONT)
+            rFonts_instr.set(qn('w:hAnsi'), PAGE_NUMBER_FONT)
             rPr_instr.append(rFonts_instr)
             sz_instr = OxmlElement('w:sz')
             sz_instr.set(qn('w:val'), _pn_half_pt)
@@ -437,7 +462,8 @@ def _add_page_number_field(para, para_model: Paragraph) -> None:
             rFonts_def = OxmlElement('w:rFonts')
             # P1-10 修复：页码默认显示值字体改用 PAGE_NUMBER_FONT 常量，不再硬编码 '宋体'
             rFonts_def.set(qn('w:eastAsia'), _pn_font)
-            rFonts_def.set(qn('w:ascii'), PAGE_NUMBER_LATIN_FONT)
+            rFonts_def.set(qn('w:ascii'), PAGE_NUMBER_FONT)
+            rFonts_def.set(qn('w:hAnsi'), PAGE_NUMBER_FONT)
             rPr_def.append(rFonts_def)
             sz_def = OxmlElement('w:sz')
             sz_def.set(qn('w:val'), _pn_half_pt)

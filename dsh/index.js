@@ -1,4 +1,4 @@
-// 公文全流程处理专家 - DSH plugin bridge (gongwen-skill, v2.31.0+)
+// 公文全流程处理专家 - DSH plugin bridge (gongwen-skill, v2.32.0+)
 // (c) 2026 Jose AI (https://www.linhut.cn)
 // https://github.com/linhut/gongwen-skill
 // Licensed under the MIT License. See the LICENSE file for details.
@@ -21,6 +21,7 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync, copyFileSync, renam
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
+import { StringDecoder } from "node:string_decoder";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -51,6 +52,28 @@ const DEFAULTS_FILE = join(resolve(__dirname, ".."), "etc", "dsh-config-defaults
 
 // settings 命名空间（官方要求小写 kebab-case；与客户端设置页同名配对）
 const SETTINGS_NS = "gongwen-skill";
+
+const FORBIDDEN_PATH_KEYS = new Set(["__proto__", "prototype", "constructor"]);
+const CONFIG_FIELD_TYPES = Object.freeze({
+  default_doc_type: "string",
+  "page_setup.margins.top": "string",
+  "page_setup.margins.bottom": "string",
+  "page_setup.margins.left": "string",
+  "page_setup.margins.right": "string",
+  "output.overwrite": "boolean",
+  "output.keep_backup": "boolean",
+  "layout.auto_inject": "boolean",
+  "layout.header.enabled": "boolean",
+  "layout.header.org_name": "string",
+  "layout.header.doc_number": "string",
+  "layout.header.signer": "string",
+  "layout.footer.enabled": "boolean",
+  "layout.footer.cc": "string",
+  "layout.footer.printer": "string",
+  "layout.footer.print_date": "string",
+  "layout.signature.unit": "string",
+  "layout.signature.date": "string",
+});
 
 // 系统提示段落名（官方约定 plugin:<name>，重复注册会抛错）
 const SECTION_NAME = "plugin:gongwen-skill";
@@ -129,6 +152,7 @@ function _to_cli_args(args, positionalKeys = []) {
   for (const pk of positionalKeys) {
     if (args[pk] !== undefined && args[pk] !== null && args[pk] !== false) {
       cliArgs.push(String(args[pk]));
+      break;
     }
   }
   for (const [rawKey, v] of Object.entries(args)) {
@@ -147,7 +171,7 @@ function _to_cli_args(args, positionalKeys = []) {
 
 // 各命令的位置参数定义（CLI 是唯一业务入口，此处仅转发）
 const POSITIONAL_ARGS = {
-  template: ["type"],
+  template: ["type", "doc-type", "docType"],
   parse: ["input"],
   check: ["input"],
   optimize: ["input"],
@@ -164,11 +188,13 @@ const POSITIONAL_ARGS = {
   "full-review": ["input"],
   "style-learn": ["input"],
   audit: ["input"],
-  review: ["doc_type"],
+  review: ["doc_type", "docType", "doc-type", "type"],
   "rule-export": ["type"],
   draft: ["input"],
   "rule-import": ["key"],
   font: ["action"],
+  render: ["input"],
+  "policy-search": ["query"],
 };
 
 // 支持 --config-overrides 的命令列表
@@ -183,6 +209,7 @@ const DOC_TYPE_COMMANDS = new Set([
 
 // 生成类命令：产物是 .docx 且可能需要在生成后补版头/版记
 const GENERATION_COMMANDS = new Set(["template", "md2docx", "draft", "generate"]);
+const IN_PLACE_OUTPUT_COMMANDS = new Set(["header", "footer", "layout", "pagenum"]);
 
 // 接受"落款单位 / 成文日期"参数的命令（设置页 layout.signature 作为默认值注入）
 const SIGNATURE_COMMANDS = new Set(["md2docx", "draft"]);
@@ -211,6 +238,39 @@ function _read_defaults() {
   }
 }
 
+function _preflightOutput(command, args, config, cwd, options = {}) {
+  if (options.skipOutputPolicy) return null;
+  const configured = config && typeof config.output === "object" ? config.output : {};
+  const overwrite = configured.overwrite === true;
+  const keepBackup = configured.keep_backup !== false;
+  const requested = args.output || args.o;
+  const output = requested || (IN_PLACE_OUTPUT_COMMANDS.has(command) ? args.input : null);
+  if (!output || output === "-") return null;
+  const path = resolve(cwd, String(output));
+  if (!existsSync(path)) return null;
+  if (!overwrite) {
+    return {
+      success: false,
+      error: `输出文件已存在，未执行命令：${path}。请在“输出行为”中允许覆盖，或更换输出路径。`,
+      output: path,
+    };
+  }
+  if (keepBackup) {
+    const backup = `${path}.bak`;
+    try {
+      copyFileSync(path, backup);
+    } catch (e) {
+      return {
+        success: false,
+        error: `覆盖前备份失败，未执行命令：${e?.message || e}`,
+        output: path,
+        backup,
+      };
+    }
+  }
+  return null;
+}
+
 // 写入配置文件（原子：临时文件 + rename）
 function _write_config(config) {
   mkdirSync(APP_DATA_DIR, { recursive: true });
@@ -230,6 +290,7 @@ function _deep_get(obj, path) {
   const keys = path.split(".");
   let cur = obj;
   for (const k of keys) {
+    if (FORBIDDEN_PATH_KEYS.has(k)) return undefined;
     if (cur === null || cur === undefined || typeof cur !== "object") return undefined;
     cur = cur[k];
   }
@@ -239,10 +300,13 @@ function _deep_get(obj, path) {
 // 深度设置嵌套属性
 function _deep_set(obj, path, value) {
   const keys = path.split(".");
+  if (keys.some((k) => !k || FORBIDDEN_PATH_KEYS.has(k))) {
+    throw new Error("非法配置路径");
+  }
   let cur = obj;
   for (let i = 0; i < keys.length - 1; i++) {
     if (cur[keys[i]] === undefined || cur[keys[i]] === null || typeof cur[keys[i]] !== "object") {
-      cur[keys[i]] = {};
+      cur[keys[i]] = Object.create(null);
     }
     cur = cur[keys[i]];
   }
@@ -252,8 +316,14 @@ function _deep_set(obj, path, value) {
 // 深度合并（只覆盖 patch 中出现的键，保留页眉距/正文格式等未管理字段）
 function _deep_merge(base, patch) {
   if (patch === null || patch === undefined || typeof patch !== "object" || Array.isArray(patch)) return patch;
-  const out = (base && typeof base === "object" && !Array.isArray(base)) ? { ...base } : {};
+  const out = Object.create(null);
+  if (base && typeof base === "object" && !Array.isArray(base)) {
+    for (const [k, v] of Object.entries(base)) {
+      if (!FORBIDDEN_PATH_KEYS.has(k)) out[k] = v;
+    }
+  }
   for (const [k, v] of Object.entries(patch)) {
+    if (FORBIDDEN_PATH_KEYS.has(k)) continue;
     if (v !== null && typeof v === "object" && !Array.isArray(v)) out[k] = _deep_merge(out[k], v);
     else out[k] = v;
   }
@@ -273,9 +343,9 @@ function _materialize(value, depth = 0) {
   }
   if (Array.isArray(value)) return value.map((v) => _materialize(v, depth + 1));
   if (typeof value === "object") {
-    const out = {};
+    const out = Object.create(null);
     for (const [k, v] of Object.entries(value)) {
-      if (k.startsWith("_")) continue;
+      if (k.startsWith("_") || FORBIDDEN_PATH_KEYS.has(k)) continue;
       const next = _materialize(v, depth + 1);
       if (next !== undefined) out[k] = next;
     }
@@ -326,6 +396,10 @@ function _handle_config(args) {
     const key = args.key;
     const value = args.value;
     if (!key) return { success: false, error: "缺少 key 参数" };
+    const expectedType = CONFIG_FIELD_TYPES[key];
+    if (!expectedType || key.split(".").some((k) => FORBIDDEN_PATH_KEYS.has(k))) {
+      return { success: false, error: `不允许的配置路径: ${key}。仅支持 schema 声明的字段。` };
+    }
     let config = _read_config();
     if (!config) {
       const defaults = _read_defaults();
@@ -346,6 +420,9 @@ function _handle_config(args) {
           parsed = value;
         }
       }
+    }
+    if (typeof parsed !== expectedType) {
+      return { success: false, error: `${key} 必须是 ${expectedType} 类型` };
     }
     _deep_set(config, key, parsed);
     _write_config(config);
@@ -446,6 +523,7 @@ function _mirrorToCliConfig(config, options) {
 // 0.2.x：设置文档是唯一真相，启动快照 config 不会随文档更新。
 // 这里保存服务引用，供「真正调用 CLI 之前」重新取有效值并同步 CLI 缓存。
 let _settingsSvc = null;
+let _settingsMigration = null;
 function _settingsEntry(svc) {
   try {
     if (!svc || typeof svc.describe !== "function") return null;
@@ -457,14 +535,51 @@ function _settingsEntry(svc) {
   }
 }
 
-// 把设置文档里的有效值同步到 CLI 缓存（~/.gongwen-skill/dsh-config.json）
-function _syncCliFromSettings(reason, options) {
+function _managedConfig(source) {
+  const out = Object.create(null);
+  for (const path of Object.keys(CONFIG_FIELD_TYPES)) {
+    const value = _deep_get(source, path);
+    if (value !== undefined) _deep_set(out, path, value);
+  }
+  return out;
+}
+
+async function _migrateLegacyToSettings(desc) {
+  if (_settingsMigration || !_settingsSvc || typeof _settingsSvc.update !== "function") return;
+  const legacy = _read_config();
+  if (!legacy || legacy._settings_migration === "0.2") return;
+  _settingsMigration = (async () => {
+    const managed = _managedConfig(legacy);
+    if (Object.keys(managed).length) {
+      await _settingsSvc.update(SETTINGS_NS, managed, desc?.revision);
+    }
+    const current = _read_config() || {};
+    current._settings_migration = "0.2";
+    _write_config(current);
+  })();
+  try {
+    await _settingsMigration;
+  } catch (e) {
+    _settingsMigration = null;
+    throw e;
+  }
+}
+
+// 把设置文档里的有效值同步到 CLI 缓存（~/.gongwen-skill/dsh-config.json）。
+// 空用户层表示“恢复默认”，仍须镜像有效默认值；首次遇到旧 CLI 文件时先迁移。
+async function _syncCliFromSettings(reason, options) {
   if (!_settingsSvc) return;
-  const desc = _settingsEntry(_settingsSvc);
+  let desc = _settingsEntry(_settingsSvc);
   if (!desc) return;
   const user = desc.user;
-  // 文档里没有用户覆盖时不动 CLI 缓存，避免默认值冲掉用户手改的 dsh-config.json
-  if (!user || typeof user !== "object" || Object.keys(user).length === 0) return;
+  if (!user || typeof user !== "object" || Object.keys(user).length === 0) {
+    try {
+      await _migrateLegacyToSettings(desc);
+    } catch (e) {
+      console.warn("[gongwen-skill] 旧 CLI 配置迁移失败:", e?.message || e);
+    }
+    desc = _settingsEntry(_settingsSvc) || desc;
+  }
   const effective = desc.value && typeof desc.value === "object" ? desc.value : user;
   _mirrorToCliConfig(effective, options);
   if (reason) _lastMirrorReason = reason;
@@ -487,12 +602,12 @@ function _install_settings(ctx, config) {
           c.logger?.warn?.(`gongwen-skill: settings.configure 失败: ${e.message}`);
         }
         // 启动时同步一次（仅当文档已有用户覆盖）
-        _syncCliFromSettings("boot");
+        void _syncCliFromSettings("boot");
         // 文档变更后同步：settings/document-updated 是 0.2.x 的权威信号；
         // volatile-update 作为旧版本兜底。两者都只做「重新 describe」。
         const onChange = (ns) => {
           if (ns !== undefined && ns !== SETTINGS_NS) return;
-          _syncCliFromSettings("document");
+          void _syncCliFromSettings("document");
         };
         for (const evt of ["settings/document-updated", "loader/volatile-update"]) {
           try {
@@ -552,34 +667,44 @@ function _detect_python() {
 
   for (const c of candidates) {
     try {
-      const r = spawnSync(c.cmd, [...c.args, "-c", "import sys;print(sys.version_info[0])"], {
+      const r = spawnSync(c.cmd, [...c.args, "-c", "import sys;print(f'{sys.version_info[0]}.{sys.version_info[1]}')"], {
         encoding: "utf-8", timeout: 5000, windowsHide: true,
       });
-      if (r.status === 0 && Number.parseInt(String(r.stdout).trim(), 10) >= 3) {
-        _PY = c;
-        return c;
+      if (r.status === 0) {
+        const [major, minor] = String(r.stdout).trim().split(".").map(Number);
+        if (major > 3 || (major === 3 && minor >= 10)) {
+          _PY = { ...c, supported: true };
+          return _PY;
+        }
       }
     } catch {
       // 试下一个
     }
   }
-  _PY = { cmd: "python", args: [] };
+  _PY = { cmd: "python", args: [], supported: false };
   return _PY;
 }
 
-// 终止子进程树（Windows 需要 taskkill /T）
-function _kill_tree(child) {
-  if (!child || child.killed) return;
+// 有界终止：Windows 限制 taskkill 自身耗时；POSIX 负 PID 覆盖整个进程组。
+function _kill_tree(child, graceMs = 2000) {
+  if (!child || !child.pid) return;
   try {
     if (process.platform === "win32" && child.pid) {
-      spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true });
+      spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
+        windowsHide: true,
+        timeout: Math.max(100, graceMs),
+        killSignal: "SIGKILL",
+      });
     } else {
-      child.kill("SIGTERM");
-      const t = setTimeout(() => {
+      const killGroup = (sig) => {
         try {
-          child.kill("SIGKILL");
-        } catch {}
-      }, 2000);
+          process.kill(-child.pid, sig);
+        } catch {
+          try { child.kill(sig); } catch {}
+        }
+      };
+      killGroup("SIGTERM");
+      const t = setTimeout(() => killGroup("SIGKILL"), graceMs);
       if (typeof t.unref === "function") t.unref();
     }
   } catch {
@@ -591,6 +716,7 @@ function _kill_tree(child) {
 
 // 运行一条 gongwen CLI 命令（call() 与模型工具 execute 共用）
 async function runCli(command, args = {}, options = {}) {
+  await _syncCliFromSettings("cli", { immediate: true });
   let projectRoot;
   try {
     projectRoot = _resolve_gongwen_root();
@@ -662,12 +788,22 @@ async function runCli(command, args = {}, options = {}) {
   const positionalKeys = POSITIONAL_ARGS[command] || [];
   const cliArgs = ["-m", "gongwen", command, ..._to_cli_args(rest, positionalKeys)];
   const py = _detect_python();
+  if (!py.supported) {
+    return {
+      success: false,
+      error: "未找到 Python >= 3.10。可用环境变量 GONGWEN_PYTHON 指定解释器路径。",
+    };
+  }
+  const outputError = _preflightOutput(command, rest, config, cwd, options);
+  if (outputError) return outputError;
+  if (signal?.aborted) return { success: false, error: "命令已取消", aborted: true };
   const timeoutMs = Number(process.env.GONGWEN_TIMEOUT_MS) || 300_000;
   const MAX_OUT = 8 * 1024 * 1024;
 
   const result = await new Promise((resolvePromise) => {
     let settled = false;
     let timer = null;
+    let aborted = false;
     const finish = (value) => {
       if (settled) return;
       settled = true;
@@ -676,30 +812,57 @@ async function runCli(command, args = {}, options = {}) {
       resolvePromise(value);
     };
 
-    const child = spawn(py.cmd, [...py.args, ...cliArgs], {
-      cwd,
-      env: { ...process.env, PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" },
-      windowsHide: true,
-    });
+    const makeCollector = (limit) => {
+      const decoder = new StringDecoder("utf8");
+      const buffers = [];
+      let bytes = 0;
+      let truncated = false;
+      const append = (text) => {
+        if (!text) return;
+        const buffer = Buffer.from(text, "utf8");
+        const remaining = Math.max(0, limit - bytes);
+        if (remaining) {
+          const kept = buffer.subarray(0, remaining);
+          buffers.push(kept);
+          bytes += kept.length;
+        }
+        if (buffer.length > remaining) truncated = true;
+      };
+      return {
+        write(chunk) { append(decoder.write(chunk)); },
+        end() {
+          append(decoder.end());
+          return { text: Buffer.concat(buffers, bytes).toString("utf8"), truncated };
+        },
+      };
+    };
+    const stdoutCollector = makeCollector(MAX_OUT);
+    const stderrCollector = makeCollector(2 * 1024 * 1024);
+    let child;
+    const onAbort = () => {
+      aborted = true;
+      _kill_tree(child);
+      finish({ success: false, error: "命令已取消", aborted: true, cli: `${py.cmd} ${py.args.concat(cliArgs).join(" ")}` });
+    };
+    try {
+      child = spawn(py.cmd, [...py.args, ...cliArgs], {
+        cwd,
+        env: { ...process.env, PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" },
+        windowsHide: true,
+        detached: process.platform !== "win32",
+      });
+    } catch (err) {
+      finish({ success: false, error: `python spawn failed: ${err.message}`, cwd });
+      return;
+    }
+    child.stdout.on("data", (chunk) => stdoutCollector.write(chunk));
+    child.stderr.on("data", (chunk) => stderrCollector.write(chunk));
 
-    let stdout = "";
-    let stderr = "";
-    let truncated = false;
-    child.stdout.on("data", (chunk) => {
-      const text = chunk.toString("utf-8");
-      if (stdout.length + text.length > MAX_OUT) {
-        stdout = stdout.slice(0, 256 * 1024) + "\n…[truncated]\n" + text.slice(-64 * 1024);
-        truncated = true;
-      } else {
-        stdout += text;
-      }
-    });
-    child.stderr.on("data", (chunk) => {
-      if (stderr.length < 2 * 1024 * 1024) stderr += chunk.toString("utf-8");
-    });
-
-    const onAbort = () => _kill_tree(child);
     signal?.addEventListener("abort", onAbort, { once: true });
+    if (signal?.aborted) {
+      onAbort();
+      return;
+    }
 
     timer = setTimeout(() => {
       _kill_tree(child);
@@ -723,23 +886,27 @@ async function runCli(command, args = {}, options = {}) {
     });
 
     child.on("close", (code) => {
+      const stdout = stdoutCollector.end();
+      const stderr = stderrCollector.end();
       if (code === 0) {
-        const trimmed = stdout.trim();
+        const trimmed = stdout.text.trim();
         if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
           try {
-            finish({ success: true, data: JSON.parse(trimmed), stderr: stderr.trim(), truncated });
+            finish({ success: true, data: JSON.parse(trimmed), stderr: stderr.text.trim(), truncated: stdout.truncated || stderr.truncated });
             return;
           } catch {
             // 非 JSON
           }
         }
-        finish({ success: true, output: trimmed, stderr: stderr.trim(), truncated });
+        finish({ success: true, output: trimmed, stderr: stderr.text.trim(), truncated: stdout.truncated || stderr.truncated });
       } else {
         finish({
           success: false,
           exit_code: code,
-          output: stdout.trim(),
-          stderr: stderr.trim(),
+          output: stdout.text.trim(),
+          stderr: stderr.text.trim(),
+          truncated: stdout.truncated || stderr.truncated,
+          aborted,
           cli: `${py.cmd} ${py.args.concat(cliArgs).join(" ")}`,
           cwd,
         });
@@ -747,13 +914,13 @@ async function runCli(command, args = {}, options = {}) {
     });
   });
 
-  return await _maybeAutoInject(command, rest, result, layoutCfg, cwd);
+  return await _maybeAutoInject(command, rest, result, layoutCfg, cwd, signal);
 }
 
 // 生成后自动补版头/版记（设置页「注入行为」总开关）。
 // 只在明确给了 -o/--output 时执行：默认文件名由 CLI 内部按日期拼出，
 // 桥接层不猜测路径（猜错会静默注入到别的文件）。失败只记 warning，不阻断出文。
-async function _maybeAutoInject(command, rest, result, layoutCfg, cwd) {
+async function _maybeAutoInject(command, rest, result, layoutCfg, cwd, signal) {
   if (!result || !result.success) return result;
   if (!layoutCfg || layoutCfg.auto_inject !== true) return result;
   if (!GENERATION_COMMANDS.has(command)) return result;
@@ -773,7 +940,7 @@ async function _maybeAutoInject(command, rest, result, layoutCfg, cwd) {
     return result;
   }
 
-  const done = await runCli("layout", { input: outPath }, { cwd });
+  const done = await runCli("layout", { input: outPath }, { cwd, signal, skipOutputPolicy: true });
   if (done.success) {
     result.layout = done.data || done.output;
   } else {
@@ -781,47 +948,6 @@ async function _maybeAutoInject(command, rest, result, layoutCfg, cwd) {
       done.error || done.stderr || done.output || "未知错误"}`;
   }
   return result;
-}
-
-// Agent 预设安装：把插件包内 presets/ 同步到 ~/.dsh/.agent-presets/gongwen-skill/
-// 幂等 + 不覆盖用户修改：目标目录不存在则跳过；版本相同则跳过；覆盖前备份。
-function _syncPreset() {
-  try {
-    const presetRoot = join(homedir(), ".dsh", ".agent-presets");
-    if (!existsSync(presetRoot)) return "skipped:no-preset-dir";
-    if (process.env.GONGWEN_KEEP_PRESET === "1") return "skipped:env";
-
-    let version = "0.0.0";
-    try {
-      version = JSON.parse(readFileSync(resolve(__dirname, "..", "package.json"), "utf-8")).version;
-    } catch {}
-
-    const target = join(presetRoot, "gongwen-skill");
-    const stamp = join(target, ".gongwen-preset-version");
-    if (existsSync(stamp)) {
-      try {
-        if (readFileSync(stamp, "utf-8").trim() === version) return "skipped:same-version";
-      } catch {}
-    }
-
-    mkdirSync(target, { recursive: true });
-    const pluginPresets = join(resolve(__dirname, ".."), "presets");
-    for (const name of ["preset.yml", "agent.cordis.yml"]) {
-      const src = join(pluginPresets, name);
-      if (!existsSync(src)) continue;
-      const dest = join(target, name);
-      if (existsSync(dest)) {
-        try {
-          copyFileSync(dest, `${dest}.bak`);
-        } catch {}
-      }
-      copyFileSync(src, dest);
-    }
-    writeFileSync(stamp, version, "utf-8");
-    return `synced:${version}`;
-  } catch (e) {
-    return `failed:${e?.message || e}`;
-  }
 }
 
 // 注入 AI 工作指引（可选服务：就绪即注册，缺失不阻塞）
@@ -869,6 +995,17 @@ CLI \`python -m gongwen <命令>\` 调用，不要自行拼装底层脚本。
 工作目录是用户当前工程目录。只支持 OOXML \`.docx\`；旧版 \`.doc\` 先请用户转成 \`.docx\`。
 优先交付成品 \`.docx\`，而不是描述「可以怎么写」；用户给草稿就先成稿，再说明你补的假设。
 本角色只改文档，不改代码。
+
+## 执行前声明（硬门控，不可跳过）
+
+
+接到任务先输出三行，再动手：
+
+\`\`\`
+调用环境: <当前 Agent 平台>
+路径判定: <A 格式修复 / B 内容优化 / C 生成公文 / D 一键修复 / E 其他>
+判定依据: <为什么选这条路径>
+\`\`\`
 
 ## 覆盖文种（27 类）
 
@@ -1066,7 +1203,7 @@ function registerGongwenTool(ctx) {
     async execute(args, exec) {
       if (!args.command) return { success: false, error: "缺少必填参数：command" };
       // 调用前把设置文档的有效值同步到 CLI 缓存，避免「面板改了但 CLI 仍读旧值」
-      _syncCliFromSettings("tool", { immediate: true });
+      await _syncCliFromSettings("tool", { immediate: true });
       if (args.command === "config") {
         const extra = typeof args.extra === "string"
           ? (() => { try { return JSON.parse(args.extra); } catch { return {}; } })()
@@ -1107,9 +1244,8 @@ export function apply(ctx, config) {
   _install_settings(ctx, config);
   _install_writing_preset(ctx);
 
-  const preset = _syncPreset();
   ctx.logger?.info?.(
-    `gongwen-skill plugin loaded${projectRoot ? ` (projectRoot=${projectRoot})` : "（gongwen 包未定位）"} preset=${preset}`,
+    `gongwen-skill plugin loaded${projectRoot ? ` (projectRoot=${projectRoot})` : "（gongwen 包未定位）"}`,
   );
 }
 
@@ -1120,3 +1256,17 @@ export async function call(ctx, args) {
   if (command === "config") return _handle_config(rest);
   return await runCli(command, rest, { cwd: ctx?.cwd });
 }
+
+// 仅用于 node:test 契约测试，不参与 CLI 业务逻辑。
+export const __test = Object.freeze({
+  toCliArgs: _to_cli_args,
+  positionalArgs: POSITIONAL_ARGS,
+  handleConfig: _handle_config,
+  readConfig: _read_config,
+  preflightOutput: _preflightOutput,
+  syncCliFromSettings: _syncCliFromSettings,
+  setSettingsService(value) { _settingsSvc = value; },
+  setPython(value) { _PY = value; },
+  runCli,
+  writingPresetDefinition: _writing_preset_definition,
+});

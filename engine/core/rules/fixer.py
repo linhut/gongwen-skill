@@ -12,7 +12,8 @@ Rule-based fixer: interprets YAML fix_rules and delegates to DocumentModifier.
   YAML fix_rules → apply_fixes() → modifier.*() → DocumentModel
 """
 from __future__ import annotations
-from typing import Any
+import copy
+from typing import Any, cast
 
 from engine.core.document.models import DocumentModel
 from engine.core.document.modifier import (
@@ -50,6 +51,8 @@ def _spacing_args(value):
 _ACTION_MAP = {
     "set_font": lambda model, target, value, _rules: modify_font(model, target, value),
     "set_size": lambda model, target, value, _rules: modify_size(model, target, _parse_pt_value(value)),
+    "set_size_dynamic": lambda model, target, value, _rules: _apply_dynamic_size(
+        model, target, _rules),
     "set_bold": lambda model, target, value, _rules: modify_bold(model, target, bool(value)),
     "set_alignment": lambda model, target, value, _rules: modify_alignment(model, target, str(value)),
     "set_align": lambda model, target, value, _rules: modify_alignment(model, target, str(value)),
@@ -95,6 +98,14 @@ _ACTION_MAP = {
     "unify_color": lambda model, target, value, _rules: unify_text_color(model, str(value)),
 }
 
+_LAST_FIX_STATS: dict[str, Any] = {}
+
+
+def get_last_fix_stats() -> dict[str, Any]:
+    """返回最近一次规则修复的真实结果（按模型是否实际变化计数）。"""
+    return copy.deepcopy(_LAST_FIX_STATS)
+
+
 # B-04（方案七）：规则执行顺序依赖——FIX-C031（fix_bold_range）必须在
 # FIX-C041~C044（段落类型格式修正）之后执行，否则会对导语/过渡段做无意义的
 # 中间态修复（先加粗再取消），产生冗余操作与隐性依赖。
@@ -114,7 +125,8 @@ def _reorder_by_dependencies(fix_rules: list[dict]) -> list[dict]:
     placed: set[str] = set()
 
     def _place(rule: dict) -> None:
-        rid = rule.get("id")
+        # YAML 规则 id 按契约是字符串；cast 仅收窄静态类型，不改变运行时行为。
+        rid = cast(str, rule.get("id"))
         if rid in placed:
             return
         deps = _RULE_DEPENDENCIES.get(rid, [])
@@ -151,7 +163,6 @@ def apply_fixes(model: DocumentModel, rules: dict[str, Any], selected_rule_ids: 
     Returns:
         A new DocumentModel with fixes applied
     """
-    import copy
     # B-01（方案二）：将 doc_type 注入 rules 上下文（浅拷贝，不污染规则缓存），
     # 供 fix_bold_range 等文种感知规则读取
     if doc_type is not None:
@@ -163,6 +174,10 @@ def apply_fixes(model: DocumentModel, rules: dict[str, Any], selected_rule_ids: 
     # 如果指定了规则ID列表，只应用匹配的规则
     if selected_rule_ids is not None:
         selected_set = set(selected_rule_ids)
+        available_ids = {r.get("id") for r in fix_rules if r.get("id")}
+        unknown_ids = sorted(selected_set - available_ids)
+        if unknown_ids:
+            raise ValueError(f"未知修复规则 ID: {', '.join(unknown_ids)}")
         fix_rules = [r for r in fix_rules if r.get("id") in selected_set]
         logger.info(
             f"Applying {len(fix_rules)} of {len(rules.get('fix_rules', []))} fix rules "
@@ -175,6 +190,10 @@ def apply_fixes(model: DocumentModel, rules: dict[str, Any], selected_rule_ids: 
 
     applied = 0
     skipped = 0
+    errors = 0
+    applied_ids: list[str] = []
+    skipped_ids: list[str] = []
+    error_ids: list[str] = []
     for rule in fix_rules:
         rule_id = rule.get("id", "?")
         action = rule.get("action", "")
@@ -185,6 +204,7 @@ def apply_fixes(model: DocumentModel, rules: dict[str, Any], selected_rule_ids: 
         if not handler:
             logger.warning(f"Unknown fix action: {action} (rule {rule_id})")
             skipped += 1
+            skipped_ids.append(rule_id)
             continue
 
         # 需要 value 的动作（排除 remove_* 和 normalize_* 类动作）
@@ -196,17 +216,53 @@ def apply_fixes(model: DocumentModel, rules: dict[str, Any], selected_rule_ids: 
         ):
             logger.warning(f"Fix rule {rule_id} missing required 'value' field, skipping")
             skipped += 1
+            skipped_ids.append(rule_id)
             continue
 
         try:
-            handler(fixed, target, value, rules)
-            applied += 1
+            # 单条规则在隔离副本上执行：异常不留下半修复状态，且只有模型实际变化
+            # 才算 applied。此前 handler 返回即 +1，导致 CLI fixed 虚高。
+            candidate = copy.deepcopy(fixed)
+            handler(candidate, target, value, rules)
+            if candidate == fixed:
+                skipped += 1
+                skipped_ids.append(rule_id)
+                logger.debug(f"Fix rule {rule_id} ({action}) made no changes")
+            else:
+                fixed = candidate
+                applied += 1
+                applied_ids.append(rule_id)
         except Exception as e:
             logger.error(f"Fix rule {rule_id} ({action}) failed: {e}")
-            skipped += 1
+            errors += 1
+            error_ids.append(rule_id)
 
-    logger.info(f"Fixes applied: {applied} succeeded, {skipped} skipped")
+    global _LAST_FIX_STATS
+    _LAST_FIX_STATS = {
+        "applied": applied, "skipped": skipped, "errors": errors,
+        "applied_ids": applied_ids, "skipped_ids": skipped_ids, "error_ids": error_ids,
+    }
+    logger.info(f"Fixes applied: {applied} changed, {skipped} skipped, {errors} errors")
     return fixed
+
+
+def _apply_dynamic_size(model: DocumentModel, target: str, rules: dict[str, Any]) -> None:
+    """座签按文字长度应用 font_size_table；长度超出表时取最大长度档。"""
+    size_table = rules.get("font_size_table")
+    if not isinstance(size_table, dict) or not size_table:
+        raise ValueError("set_size_dynamic 缺少 font_size_table")
+    normalized = {int(length): float(str(size).replace("pt", ""))
+                  for length, size in size_table.items()}
+    if target not in ("doc_title", "title"):
+        raise ValueError(f"set_size_dynamic 不支持 target={target!r}")
+    for para in model.paragraphs:
+        if para.role != "title" and not (para.is_heading and para.heading_level == 0):
+            continue
+        length = max(1, len("".join((para.text or "").split())))
+        size = normalized.get(length, normalized[max(normalized)])
+        for run in para.runs:
+            if run.text:
+                run.format.font_size_pt = size
 
 
 def _apply_page_number(model: DocumentModel, target: str, value: dict) -> None:

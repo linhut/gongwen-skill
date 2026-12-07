@@ -204,6 +204,8 @@ window.__ModuleLoader__.load({
       var failed = false;
       var message = "";
       var listeners = [];
+      var retryTimers = [];
+      var disposed = false;
 
       function resolve() {
         if (binding) return binding;
@@ -218,6 +220,7 @@ window.__ModuleLoader__.load({
       }
 
       function refresh() {
+        if (disposed) return;
         var b = resolve();
         if (b) {
           retries = 0;
@@ -232,10 +235,14 @@ window.__ModuleLoader__.load({
 
       var retries = 0;
       function scheduleRetry() {
-        if (retries >= 6) return;
+        if (disposed || retries >= 6) return;
         retries++;
         try {
-          var t = setTimeout(refresh, 500);
+          var t = setTimeout(function () {
+            retryTimers = retryTimers.filter(function (item) { return item !== t; });
+            refresh();
+          }, 500);
+          retryTimers.push(t);
           if (t && typeof t.unref === "function") t.unref();
         } catch (_) {}
       }
@@ -347,7 +354,15 @@ window.__ModuleLoader__.load({
         }
 
         Promise.resolve(pending)
-          .then(function () {
+          .then(function (accepted) {
+            if (b.kind === "configForms" && accepted !== true) {
+              saving = false;
+              failed = true;
+              message = "保存失败：宿主拒绝了本次修改，请核对后重试。";
+              emit();
+              refresh();
+              return;
+            }
             saving = false;
             staged = {};
             message = "✅ 配置已保存" + (b.kind === "configForms"
@@ -396,6 +411,9 @@ window.__ModuleLoader__.load({
           };
         },
         dispose: function () {
+          disposed = true;
+          for (var i = 0; i < retryTimers.length; i++) clearTimeout(retryTimers[i]);
+          retryTimers = [];
           if (unsubscribe) { try { unsubscribe(); } catch (_) {} }
           listeners = [];
         },

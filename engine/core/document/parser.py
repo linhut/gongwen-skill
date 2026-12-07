@@ -16,6 +16,7 @@ from pathlib import Path
 import re
 
 from docx import Document
+from docx.document import Document as DocumentObject
 from docx.oxml.ns import qn
 
 from engine.core.document.models import (
@@ -730,18 +731,13 @@ def _assign_paragraph_roles(paragraphs: list[Paragraph]) -> None:
 # w:ascii 而非 w:eastAsia、首行缩进用 Length(x, 0) 构造直接抛异常。
 # 结果 Heading 1/正文的继承字体全为 None，check 时被当成"字体不符"批量误报。
 # 这里改为直接从 styles.xml 的 rPr/pPr 读，并沿 basedOn 链逐级取最近的非空值。
-_STYLE_PROPS_CACHE: dict[str, dict] = {}
-
 # v2.20 性能修复：python-docx 的 `paragraph.style` 在"样式 ID 无直接匹配"时会回调
 # `Styles.default(PARAGRAPH)`，后者每次遍历整个 styles.xml 并在 XML 上做枚举解析；
 # 大文档（粘贴内容多、样式表 400+ 条）下该路径被调用数万次，parse 单文件可达 40s+。
 # 这里在 parse_docx 开始时一次性建立 style_id → Style 索引与默认段落样式，
 # 逐段解析时直接按 `w:pStyle/@w:val` 查表，O(1) 拿到样式对象。
-_STYLE_CTX: dict = {"index": None, "default": None}
-
-
-def _build_style_ctx(doc) -> None:
-    """解析前建立样式索引（每个文档一次）。"""
+def _build_style_ctx(doc) -> dict:
+    """解析前建立文档私有的样式索引与属性缓存。"""
     index: dict = {}
     try:
         for st in doc.styles:                 # 只遍历一次 styles.xml
@@ -756,17 +752,16 @@ def _build_style_ctx(doc) -> None:
         default = doc.styles.default(WD_STYLE_TYPE.PARAGRAPH)
     except Exception:
         default = None
-    _STYLE_CTX["index"] = index
-    _STYLE_CTX["default"] = default
+    return {"index": index, "default": default, "props": {}}
 
 
-def _fast_para_style(para, ppr=None):
+def _fast_para_style(para, ppr=None, style_ctx=None):
     """等价于 `para.style`，但走样式索引（O(1)），避免逐段触发 O(样式数) 回退。
 
     未建立索引（直接在别处调用 _parse_paragraph）时回退到 python-docx 原路径，行为一致。
     v2.21：ppr 可由调用方传入，省一次 w:pPr 定位。
     """
-    index = _STYLE_CTX.get("index")
+    index = style_ctx.get("index") if style_ctx is not None else None
     if index is None:
         try:
             return para.style
@@ -782,17 +777,18 @@ def _fast_para_style(para, ppr=None):
         if ps is not None:
             sid = ps.get(_W_VAL)
     st = index.get(sid) if sid else None
-    return st if st is not None else _STYLE_CTX.get("default")
+    return st if st is not None else (style_ctx or {}).get("default")
 
 
-def _style_props(style) -> dict:
+def _style_props(style, cache: dict | None = None) -> dict:
     """沿 basedOn 链解析样式属性：font_name / font_size / line_pt / align / indent_pt。"""
     try:
         key = getattr(style, "style_id", None) or getattr(style, "name", "") or ""
     except Exception:
         key = ""
-    if key and key in _STYLE_PROPS_CACHE:
-        return _STYLE_PROPS_CACHE[key]
+    cache = cache if cache is not None else {}
+    if key and key in cache:
+        return cache[key]
 
     props: dict = {}
     seen: set = set()
@@ -865,12 +861,12 @@ def _style_props(style) -> dict:
             cur = None
 
     if key:
-        _STYLE_PROPS_CACHE[key] = props
+        cache[key] = props
     return props
 
 
 def _apply_style_fallback(para, runs: list[Run], para_format: ParagraphFormat,
-                          style=None) -> None:
+                          style=None, style_ctx=None) -> None:
     """
     当 run 没有直接格式时，从段落样式（含 basedOn 继承链）读取默认值。
     确保预览时 font_size_pt / font_name 等字段不会是 None。
@@ -878,10 +874,10 @@ def _apply_style_fallback(para, runs: list[Run], para_format: ParagraphFormat,
     try:
         # v2.21：style 可由调用方传入（_parse_paragraph 已查过一次样式索引）
         if style is None:
-            style = _fast_para_style(para)
+            style = _fast_para_style(para, style_ctx=style_ctx)
         if style is None:
             return
-        props = _style_props(style)
+        props = _style_props(style, (style_ctx or {}).get("props"))
         if not props:
             return
 
@@ -921,7 +917,7 @@ def parse_docx(file_path: Path | str) -> DocumentModel:
 
     logger.info(f"Parsing document: {file_path}")
     # v2.20：一次性建立样式索引，逐段解析不再触发 python-docx 的 O(样式数) 回退遍历
-    _build_style_ctx(doc)
+    style_ctx = _build_style_ctx(doc)
 
     # 1. 解析元数据
     metadata = _parse_metadata(doc)
@@ -930,13 +926,13 @@ def parse_docx(file_path: Path | str) -> DocumentModel:
     page_setup = _parse_page_setup(doc)
 
     # 3. 解析页眉页脚
-    headers = _parse_headers_footers(doc, "header")
-    footers = _parse_headers_footers(doc, "footer")
+    headers = _parse_headers_footers(doc, "header", style_ctx)
+    footers = _parse_headers_footers(doc, "footer", style_ctx)
 
     # 4. 解析段落
     paragraphs = []
     for idx, para in enumerate(doc.paragraphs):
-        parsed_para = _parse_paragraph(para, idx)
+        parsed_para = _parse_paragraph(para, idx, style_ctx)
         # 原始序号：doc.paragraphs 与 body 里的 <w:p> 一一同序，
         # 生成器据此复用源段落元素（该段样式/编号挂在元素上，不随 index 变动）。
         parsed_para.src_index = idx
@@ -950,7 +946,7 @@ def parse_docx(file_path: Path | str) -> DocumentModel:
 
     # 5. 解析表格（含 insert_after_index 定位）
     # 先遍历 doc body 元素，建立每个表格在段落流中的位置
-    from lxml import etree
+    import lxml.etree as etree
     from engine.core.document.ooxml_parser import OOXMLParser  # I7: 集成 OOXMLParser
     para_count = 0
     # {table_element: last_para_index_before_it}
@@ -968,7 +964,7 @@ def parse_docx(file_path: Path | str) -> DocumentModel:
 
     tables = []
     for idx, table in enumerate(doc.tables):
-        parsed_table = _parse_table(table, idx)
+        parsed_table = _parse_table(table, idx, style_ctx)
         # 计算 insert_after_index（用元素对象查表，与上面 body 遍历的 key 一致）
         tbl_elem = table._tbl
         parsed_table.insert_after_index = table_position_map.get(tbl_elem, -1)
@@ -1026,7 +1022,7 @@ def parse_docx(file_path: Path | str) -> DocumentModel:
     # 6. AI辅助结构分析（独立发行版默认不可用，静默降级为纯启发式检测）
     try:
         # 先探测 AI 依赖是否存在（父项目特有模块），避免深层 ImportError
-        import importlib
+        import importlib.util
         if importlib.util.find_spec("ai") is None:
             logger.debug("AI module not available — skipping AI structure analysis (standalone mode)")
         else:
@@ -1047,7 +1043,7 @@ def parse_docx(file_path: Path | str) -> DocumentModel:
 #  Metadata
 # ---------------------------------------------------------------------------
 
-def _parse_metadata(doc: Document) -> DocumentMetadata:
+def _parse_metadata(doc: DocumentObject) -> DocumentMetadata:
     """Parse document metadata (core properties)."""
     props = doc.core_properties
     return DocumentMetadata(
@@ -1064,7 +1060,7 @@ def _parse_metadata(doc: Document) -> DocumentMetadata:
 #  Page Setup
 # ---------------------------------------------------------------------------
 
-def _parse_page_setup(doc: Document) -> PageSetup:
+def _parse_page_setup(doc: DocumentObject) -> PageSetup:
     """Parse full page setup from document section."""
     if not doc.sections:
         return PageSetup()
@@ -1099,7 +1095,7 @@ def _safe_mm(value, default: float) -> float:
 #  Headers / Footers
 # ---------------------------------------------------------------------------
 
-def _parse_headers_footers(doc: Document, hf_type: str) -> list[HeaderFooter]:
+def _parse_headers_footers(doc: DocumentObject, hf_type: str, style_ctx=None) -> list[HeaderFooter]:
     """Parse headers or footers from all sections, including page number detection."""
     result = []
     for sec_idx, section in enumerate(doc.sections):
@@ -1116,7 +1112,7 @@ def _parse_headers_footers(doc: Document, hf_type: str) -> list[HeaderFooter]:
                 texts.append(para.text)
             # P2-10 修复：页眉/页脚段落索引用高位偏移（100000+p_idx），
             # 避免与正文段落索引（0..N）冲突导致下游锚定/批注错位
-            paras.append(_parse_paragraph(para, 100000 + p_idx))
+            paras.append(_parse_paragraph(para, 100000 + p_idx, style_ctx))
             # 检测页码域代码（通过XML层）
             if _paragraph_has_page_field(para):
                 has_page_num = True
@@ -1144,12 +1140,12 @@ def _paragraph_has_page_field(para) -> bool:
         # 方式1: 简单域 <w:fldSimple w:instr=" PAGE ">
         for fld_simple in xml.findall('.//w:fldSimple', nsmap):
             instr = fld_simple.get('{http://schemas.openxmlformats.org/wordprocessingml/2006/main}instr', '')
-            if 'PAGE' in instr.upper():
+            if re.search(r'(?<![A-Z])PAGE(?![A-Z])', instr.upper()):
                 return True
 
         # 方式2: 复杂域 <w:instrText> PAGE </w:instrText>
         for instr_text in xml.findall('.//w:instrText', nsmap):
-            if instr_text.text and 'PAGE' in instr_text.text.upper():
+            if instr_text.text and re.search(r'(?<![A-Z])PAGE(?![A-Z])', instr_text.text.upper()):
                 return True
 
     except Exception as e:
@@ -1161,14 +1157,14 @@ def _paragraph_has_page_field(para) -> bool:
 #  Paragraph
 # ---------------------------------------------------------------------------
 
-def _parse_paragraph(para, index: int) -> Paragraph:
+def _parse_paragraph(para, index: int, style_ctx=None) -> Paragraph:
     """Parse a single paragraph with full format preservation."""
     # v2.21：pPr 只定位一次，供样式查表 / 段格式 / 分页三处复用
     _p = getattr(para, "_p", None)
     ppr = _p.find(_W_PPR) if _p is not None else None
 
     # 样式信息（v2.20：走样式索引，避免两次 O(样式数) 的 para.style 查找）
-    _style = _fast_para_style(para, ppr)
+    _style = _fast_para_style(para, ppr, style_ctx)
     style_name = _style.name if _style is not None else None
     is_heading = False
     heading_level = None
@@ -1210,7 +1206,7 @@ def _parse_paragraph(para, index: int) -> Paragraph:
         ))
 
     # ---- 段落样式 fallback：当 run 没有直接格式时，从段落样式读取 ----
-    _apply_style_fallback(para, runs, para_format, style=_style)
+    _apply_style_fallback(para, runs, para_format, style=_style, style_ctx=style_ctx)
 
     # ---- 内容验证：Word 样式可能是错的 ----
     # 很多文档模板将正文误标为 Heading 3，需要验证内容是否真的像标题
@@ -1370,7 +1366,7 @@ def _read_tc_props(tc):
     return span, vmerge, fill, valign
 
 
-def _parse_table(table, index: int) -> Table:
+def _parse_table(table, index: int, style_ctx=None) -> Table:
     """Parse a table with cell-level paragraph preservation.
 
     v2.21 性能：原实现用 `row.cells` + `cell.text` 遍历，两者都极其昂贵——
@@ -1396,7 +1392,7 @@ def _parse_table(table, index: int) -> Table:
                 col_idx += span
                 continue
             cell = _Cell(tc, table)
-            cell_paras = [_parse_paragraph(p, p_idx) for p_idx, p in enumerate(cell.paragraphs)]
+            cell_paras = [_parse_paragraph(p, p_idx, style_ctx) for p_idx, p in enumerate(cell.paragraphs)]
             cells.append(TableCell(
                 text="\n".join(p.text for p in cell_paras),
                 row=row_idx,

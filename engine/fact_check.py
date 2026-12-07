@@ -26,7 +26,10 @@ from pathlib import Path
 from typing import List, Optional
 
 from engine.utils.logger import logger
-from engine.net import BROWSER_USER_AGENT, TIMEOUT_CORE, TIMEOUT_ENHANCED, TIMEOUT_LLM
+from engine.net import (
+    BROWSER_USER_AGENT, MAX_RESPONSE_BYTES, TIMEOUT_CORE, TIMEOUT_ENHANCED,
+    TIMEOUT_LLM, open_url, read_response_limited,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -296,16 +299,15 @@ def extract_entities_llm(paragraphs: list[str]) -> Optional[List[Entity]]:
         "temperature": 0,
     }
     try:
-        import urllib.request
-        req = urllib.request.Request(
-            api_url.rstrip("/") + "/chat/completions",
-            data=_json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json",
-                     **({"Authorization": f"Bearer {api_key}"} if api_key else {})},
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=TIMEOUT_LLM) as resp:
-            data = _json.loads(resp.read().decode("utf-8"))
+        if "://" not in api_url:
+            api_url = "https://" + api_url
+        with open_url(
+                api_url.rstrip("/") + "/chat/completions", timeout=TIMEOUT_LLM,
+                method="POST", body=_json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json",
+                         **({"Authorization": f"Bearer {api_key}"} if api_key else {})},
+                same_origin=True, allow_private=True, http_loopback_only=True) as resp:
+            data = _json.loads(read_response_limited(resp, MAX_RESPONSE_BYTES).decode("utf-8"))
         raw = data["choices"][0]["message"]["content"]
         # 提取 JSON 数组（LLM 可能附带 ```json 围栏）
         m = re.search(r'\[\s*\{.*\}\s*\]', raw, re.S)
@@ -365,68 +367,19 @@ def extract_entities_hybrid(paragraphs: list[str]) -> List[Entity]:
 #  基准构建（背景资料解析）
 # ---------------------------------------------------------------------------
 
-# SEC-2/SEC-3 修复：安全 URL 抓取辅助——拒绝内网/回环地址（SSRF 防护），
-# 并限制重定向跳数（防重定向循环 / 跳转到内网后探测）
-_PRIVATE_IP_PREFIXES = (
-    "127.", "10.", "192.168.",
-    "172.16.", "172.17.", "172.18.", "172.19.", "172.2", "172.30.", "172.31.",
-    "0.", "169.254.",
-)
-
-
 def _safe_fetch_url(url: str, timeout: int = TIMEOUT_CORE) -> Optional[str]:
     """安全抓取 URL 文本内容（SSRF 防护 + 重定向限制）。
 
     Returns:
         响应文本（utf-8 解码），失败/不安全返回 None
     """
-    import ipaddress
-    import socket
-    import urllib.request
-
-    # 1. scheme 校验：仅 http/https
-    if not str(url).lower().startswith(("http://", "https://")):
-        logger.warning(f"拒绝非 http(s) URL: {url[:60]}")
-        return None
-
-    # 2. 主机解析 + 内网/回环地址拒绝
     try:
-        from urllib.parse import urlparse
-        host = urlparse(url).hostname or ""
-        # 处理 localhost 字面量
-        if host in ("localhost", "localhost.localdomain", ""):
-            logger.warning(f"拒绝内网/回环主机: {url[:60]}")
-            return None
-        # IP 字面量检查
-        try:
-            ip = ipaddress.ip_address(host)
-            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
-                logger.warning(f"拒绝内网/保留地址: {url[:60]}")
+        with open_url(url, timeout=timeout, max_redirects=3,
+                      headers={"User-Agent": BROWSER_USER_AGENT}) as resp:
+            if not 200 <= getattr(resp, "status", 200) < 300:
                 return None
-        except ValueError:
-            # 域名：解析后校验（解析失败按不安全处理）
-            try:
-                for _info in socket.getaddrinfo(host, None):
-                    _ip = _info[4][0]
-                    if _ip.startswith(_PRIVATE_IP_PREFIXES) or _ip in ("::1", "0.0.0.0"):
-                        logger.warning(f"拒绝内网解析地址: {url[:60]}")
-                        return None
-            except Exception:
-                logger.warning(f"域名解析失败，视为不安全: {url[:60]}")
-                return None
-    except Exception as e:
-        logger.warning(f"URL 主机校验失败: {url[:60]}: {e}")
-        return None
-
-    # 3. 限制重定向跳数（默认 urllib 最多 10 跳，收紧为 3 跳）
-    class _LimitedRedirect(urllib.request.HTTPRedirectHandler):
-        max_redirections = 3
-
-    opener = urllib.request.build_opener(_LimitedRedirect)
-    try:
-        req = urllib.request.Request(url, headers={"User-Agent": BROWSER_USER_AGENT})
-        with opener.open(req, timeout=timeout) as resp:
-            return resp.read().decode("utf-8", errors="ignore")
+            return read_response_limited(resp, MAX_RESPONSE_BYTES).decode(
+                "utf-8", errors="ignore")
     except Exception as e:
         logger.debug(f"安全 URL 抓取失败: {url[:60]}: {e}")
         return None
@@ -463,7 +416,7 @@ def _extract_text_from_background(path: str) -> str:
         try:
             import fitz  # pymupdf
             doc = fitz.open(str(path_obj))
-            return '\n'.join(page.get_text() for page in doc)
+            return '\n'.join(str(page.get_text()) for page in doc)
         except Exception as e:
             logger.warning(f"pdf 读取失败 {path}: {e}")
             return ""
@@ -522,7 +475,6 @@ def _web_verify(entity_name: str, entity_type: str) -> Optional[str]:
     """
     import os
     import urllib.parse  # B32 修复：补 import（L457 使用 urllib.parse.quote）
-    import urllib.request  # B32 修复：补 import（L461-462 使用 urllib.request）
     # P2：环境变量控制——默认关闭（受限网络环境爬取易失败），显式开启才执行
     if os.environ.get("GONGWEN_WEB_VERIFY", "0") != "1":
         logger.info("互联网核验未启用（设置 GONGWEN_WEB_VERIFY=1 可开启）")

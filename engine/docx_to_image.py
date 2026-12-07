@@ -21,12 +21,12 @@ import logging
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Optional
 
-# 临时 PDF 写入数据目录（config.TMP_DIR，B8 修复：安装目录可能只读，engine/tmp 不再使用）
+# 每次渲染使用独立安全临时目录，避免固定文件名导致并发互相覆盖/删除。
 from engine.config import TMP_DIR as _TMP_DIR
-_TMP_PDF = _TMP_DIR / "_render_tmp.pdf"
 
 _logger = logging.getLogger(__name__)
 
@@ -56,7 +56,7 @@ def _convert_with_soffice(docx_path: Path, pdf_path: Path, soffice: str) -> bool
 
 def _convert_with_docx2pdf(docx_path: Path, pdf_path: Path) -> bool:
     try:
-        import docx2pdf
+        import docx2pdf  # pyright: ignore[reportMissingImports]
         docx2pdf.convert(str(docx_path), str(pdf_path))
         return pdf_path.exists()
     except Exception:
@@ -118,30 +118,19 @@ def docx_to_image(docx_path: str | Path, outdir: str | Path,
     if not docx_path.exists():
         raise FileNotFoundError(f"文档不存在: {docx_path}")
 
-    # 1. docx → PDF
-    pdf_path = _TMP_PDF
-    pdf_path.parent.mkdir(parents=True, exist_ok=True)
-    if pdf_path.exists():
-        pdf_path.unlink()
-
-    soffice = _find_command("soffice", "libreoffice")
-    pdf_ok = False
-    if soffice:
-        pdf_ok = _convert_with_soffice(docx_path, pdf_path, soffice)
-    if not pdf_ok:
-        pdf_ok = _convert_with_docx2pdf(docx_path, pdf_path)
-    if not pdf_ok or not pdf_path.exists():
-        # 最后兜底：mammoth 无法渲染图片，报告原因
-        print("⚠️ 无法将 docx 转为 PDF（需要 LibreOffice 或 docx2pdf），跳过图片渲染")
-        return []
-
-    # 2. PDF → 图片
-    images = _render_pdf_to_images(pdf_path, outdir, dpi, fmt, pages)
-    try:
-        pdf_path.unlink(missing_ok=True)
-    except Exception as e:
-        _logger.warning(f"临时 PDF 清理失败: {e}")
-    return images
+    _TMP_DIR.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="gongwen-render-", dir=_TMP_DIR) as temp_dir:
+        pdf_path = Path(temp_dir) / "render.pdf"
+        soffice = _find_command("soffice", "libreoffice")
+        pdf_ok = False
+        if soffice:
+            pdf_ok = _convert_with_soffice(docx_path, pdf_path, soffice)
+        if not pdf_ok:
+            pdf_ok = _convert_with_docx2pdf(docx_path, pdf_path)
+        if not pdf_ok or not pdf_path.exists():
+            print("⚠️ 无法将 docx 转为 PDF（需要 LibreOffice 或 docx2pdf），跳过图片渲染")
+            return []
+        return _render_pdf_to_images(pdf_path, outdir, dpi, fmt, pages)
 
 
 if __name__ == "__main__":

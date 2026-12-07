@@ -27,6 +27,7 @@ import re
 from typing import Any
 
 from docx import Document
+from docx.document import Document as DocumentObject
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
@@ -150,7 +151,7 @@ def _set_exact_line_spacing(para, pt: float) -> None:
     pf.line_spacing_rule = WD_LINE_SPACING.EXACTLY
 
 
-def _apply_doc_defaults(doc: Document, body_pt: float = 16.0) -> None:
+def _apply_doc_defaults(doc: DocumentObject, body_pt: float = 16.0) -> None:
     """设置文档级默认字体与字号，避免正文回退 11pt。
 
     docDefaults 需同时写入 rFonts（中文字体）与 sz（字号，半磅值）。
@@ -196,7 +197,7 @@ def _apply_doc_defaults(doc: Document, body_pt: float = 16.0) -> None:
         _logger.debug("设置段落默认字体失败，按逐段显式格式输出: %s", e)
 
 
-def _apply_section(doc: Document, page_setup) -> None:
+def _apply_section(doc: DocumentObject, page_setup) -> None:
     """应用页面设置（A4 + 页边距 + 页眉/页脚距离）。"""
     if not doc.sections:
         return
@@ -339,7 +340,7 @@ def _role_style(rules: dict, para) -> dict:
     }
 
 
-def _add_paragraph(doc: Document, para, rules: dict):
+def _add_paragraph(doc: DocumentObject, para, rules: dict):
     """把模型段落写入 docx（返回 python-docx Paragraph 对象）。"""
     style = _role_style(rules, para)
     _DEFAULT_LINE = _default_line(rules)
@@ -544,7 +545,7 @@ def _set_table_cell_margins(table, margin: dict | None) -> None:
 _NUM_CELL_RE = re.compile(r"^[\d.,%‰]+$")
 
 
-def _add_table(doc: Document, tbl, anchor_elem, rules=None) -> None:
+def _add_table(doc: DocumentObject, tbl, anchor_elem, rules=None) -> None:
     """创建 Word 表格并插到锚点段落之后。"""
     if tbl.rows <= 0 or tbl.cols <= 0:
         return
@@ -619,7 +620,7 @@ def _add_table(doc: Document, tbl, anchor_elem, rules=None) -> None:
                     para.alignment = _align(_bdy_cfg.get("align", "left"))
 
 
-def _add_ai_declaration(doc: Document) -> None:
+def _add_ai_declaration(doc: DocumentObject) -> None:
     """文档末尾追加 AI 声明段（楷体 9pt 居中，pStyle 标记为 Annotation）。
 
     v2.18：文本取自 identity.AI_DECLARATION_TEXT（单一来源，含工具名 GongWen-skill-AI）。
@@ -653,6 +654,7 @@ def render_model_to_docx(model, output_path, rules: dict | None = None,
     直接显式排版，保证初稿即合规）。
     """
     import os
+    rules = rules or {}
     doc = Document()
 
     _apply_doc_defaults(doc, body_pt=16.0)
@@ -709,5 +711,21 @@ def render_model_to_docx(model, output_path, rules: dict | None = None,
         doc.core_properties.last_modified_by = AUTHOR
     except Exception as e:
         _logger.debug("设置文档作者失败: %s", e)
-    doc.save(out)
+    if isinstance(output_path, str):
+        # 目标路径写盘必须原子化；BytesIO 仍由调用方持有并直接保存。
+        import shutil
+        import tempfile
+        fd, tmp_path = tempfile.mkstemp(dir=parent or ".", prefix=".gongwen_md2docx_",
+                                        suffix=".docx")
+        os.close(fd)
+        try:
+            doc.save(tmp_path)
+            if os.path.exists(out):
+                shutil.copystat(out, tmp_path)
+            os.replace(tmp_path, out)
+        finally:
+            if os.path.exists(tmp_path):
+                os.unlink(tmp_path)
+    else:
+        doc.save(out)
     return output_path

@@ -31,7 +31,7 @@ import copy
 import json
 from datetime import datetime
 from pathlib import Path
-from typing import List
+from typing import List, cast
 
 # ARCH-03 修复：engine/ 自身就是搜索路径根，模块内 from engine.core... import 已生效
 # 不再需要 sys.path.insert（engine/ 已通过 _bootstrap 或 __init__.py 正确注册）
@@ -45,9 +45,12 @@ class LiveEditSession:
     支持逐段编辑、批量编辑、审稿意见注入。
     """
 
-    def __init__(self, docx_path: str | Path, output_path: str | Path | None = None):
+    def __init__(self, docx_path: str | Path, output_path: str | Path | None = None,
+                 save_change_log: bool = False):
         self.docx_path = Path(docx_path)
         self.output_path = Path(output_path) if output_path else None
+        # 全文变更含公文正文，只有调用方显式 opt-in 才落盘。
+        self.save_change_log = save_change_log
         self.model: DocumentModel | None = None
         self.original_model: DocumentModel | None = None
         self.changes: List[dict] = []
@@ -113,7 +116,7 @@ class LiveEditSession:
             "timestamp": datetime.now().isoformat(),
         }
         self.changes.append(change_record)
-        logger.info(f"  → 段落 {para_index} 已修改: {original_text[:20]!r} → {new_text[:20]!r}")
+        logger.info(f"  → 段落 {para_index} 已修改")
         return change_record
 
     def edit_many(self, edits: List[dict]) -> List[dict]:
@@ -148,6 +151,8 @@ class LiveEditSession:
         """
         if not self.changes:
             return False
+        if self.model is None:
+            raise RuntimeError("LiveEditSession 尚未初始化")
         # 找到该段落的最后一次修改
         para_changes = [c for c in reversed(self.changes) if c["paragraph_index"] == para_index]
         if not para_changes:
@@ -156,9 +161,8 @@ class LiveEditSession:
         replace_paragraph_text(self.model, para_index, last["original_text"])
         # 从记录中移除
         idx = len(self.changes) - 1 - self.changes[::-1].index(last)
-        reverted = self.changes.pop(idx)
-        logger.info(
-            f"  → 段落 {para_index} 已回滚: {reverted['optimized_text'][:20]!r} → {reverted['original_text'][:20]!r}")
+        self.changes.pop(idx)
+        logger.info(f"  → 段落 {para_index} 已回滚")
         return True
 
     def save_snapshot(self, description: str = "") -> int:
@@ -280,8 +284,8 @@ class LiveEditSession:
         elapsed = (datetime.now() - self._start_time).total_seconds() if self._start_time else 0
         logger.info(f"LiveEdit 完成: {result} ({len(self.changes)} 处修改, {elapsed:.1f}s)")
 
-        # 保存变更日志（与成品同名同目录，.json 后缀）
-        if self.changes:
+        # 默认不保存含全文的变更日志；显式 opt-in 后才写 .changes.json。
+        if self.save_change_log and self.changes:
             log_path = out.with_suffix(".changes.json")
             log_path.write_text(
                 json.dumps({
@@ -295,7 +299,7 @@ class LiveEditSession:
             )
             logger.info(f"变更日志已保存: {log_path}")
 
-        return result
+        return cast(Path, result)
 
     def finalize_both(self, output_base: str | Path, style: str = "庄重严谨",
                       version: int = 1) -> tuple[Path, Path | None]:

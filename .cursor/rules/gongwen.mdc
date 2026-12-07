@@ -47,7 +47,7 @@ python -m gongwen pagenum 红头.docx --alignment right
 python -m gongwen bold-first 公文.docx
 python -m gongwen fix-common 公文.docx --apply
 python -m gongwen table-signs 名单.xlsx
-python -m gongwen review 公文.docx
+python -m gongwen review report -o 审稿流转单.docx
 python -m gongwen full-review 公文.docx --apply
 python -m gongwen audit 公文.docx
 python -m gongwen render 公文.docx               # docx→逐页图片，检查版面

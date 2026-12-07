@@ -22,7 +22,7 @@ import re
 import zipfile
 from pathlib import Path
 from typing import List, Optional
-from lxml import etree
+import lxml.etree as etree
 
 from engine.utils.logger import logger
 
@@ -33,7 +33,7 @@ from engine.utils.logger import logger
 
 def _get_default_template():
     """返回内置默认模板路径；不存在则构建（table_sign_template.py）。"""
-    from table_sign_template import ensure_default_template
+    from engine.table_sign_template import ensure_default_template
     return ensure_default_template()
 
 
@@ -261,11 +261,33 @@ def generate_table_signs(
 
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+    out_root = out_dir.resolve()
+
+    def validate_component(value: str, label: str) -> None:
+        """文件名组件不得是路径，也不得包含 Windows/POSIX 特殊字符。"""
+        from pathlib import PureWindowsPath
+
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{label}不能为空")
+        if value in (".", "..") or value != value.strip():
+            raise ValueError(f"{label}包含非法路径或首尾空白: {value!r}")
+        if (Path(value).is_absolute() or PureWindowsPath(value).is_absolute()
+                or PureWindowsPath(value).drive):
+            raise ValueError(f"{label}不得使用绝对路径或驱动器路径: {value!r}")
+        if any(ord(char) < 32 for char in value) or re.search(r'[<>:"/\\|?*]', value):
+            raise ValueError(f"{label}包含路径分隔符或非法文件名字符: {value!r}")
+
+    validate_component(prefix, "桌签文件名前缀")
 
     results: List[Path] = []
     for i, name in enumerate(names, 1):
+        validate_component(name, "人员姓名")
         filename = f"{prefix}-{i:02d}-{name}.docx"
         out_path = out_dir / filename
+        try:
+            out_path.resolve().relative_to(out_root)
+        except ValueError as exc:
+            raise ValueError(f"桌签输出路径逃逸目标目录: {name!r}") from exc
         _prepare_docx_from_template([name], out_path, tmpl, combined=False, placeholder=placeholder)
         logger.info(f"桌签已生成: {out_path}")
         results.append(out_path)
@@ -360,10 +382,12 @@ def validate_page_setup(docx_path: Path, expected: dict | None = None) -> List[s
     # 1. 纸张尺寸
     paper = expected.get("paper_size", "A4").upper()
     if paper == "A4":
-        width_ok = 190 <= (section.page_width.mm or 0) <= 215
-        height_ok = 290 <= (section.page_height.mm or 0) <= 305
+        page_width_mm = section.page_width.mm if section.page_width is not None else 0.0
+        page_height_mm = section.page_height.mm if section.page_height is not None else 0.0
+        width_ok = 190 <= page_width_mm <= 215
+        height_ok = 290 <= page_height_mm <= 305
         if not (width_ok and height_ok):
-            issues.append(f"纸张非 A4（{section.page_width.mm:.1f}x{section.page_height.mm:.1f}mm）")
+            issues.append(f"纸张非 A4（{page_width_mm:.1f}x{page_height_mm:.1f}mm）")
 
     # 2. 页边距（容差 0.2cm）
     margins = {
@@ -373,10 +397,10 @@ def validate_page_setup(docx_path: Path, expected: dict | None = None) -> List[s
         "right": expected.get("right_margin", ""),
     }
     actual_margins = {
-        "top": section.top_margin.mm / 10,
-        "bottom": section.bottom_margin.mm / 10,
-        "left": section.left_margin.mm / 10,
-        "right": section.right_margin.mm / 10,
+        "top": section.top_margin.mm / 10 if section.top_margin is not None else 0.0,
+        "bottom": section.bottom_margin.mm / 10 if section.bottom_margin is not None else 0.0,
+        "left": section.left_margin.mm / 10 if section.left_margin is not None else 0.0,
+        "right": section.right_margin.mm / 10 if section.right_margin is not None else 0.0,
     }
     for key, exp_str in margins.items():
         exp_cm = float(str(exp_str).replace("cm", "").strip()) if exp_str else None

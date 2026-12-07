@@ -12,6 +12,9 @@ on:
     branches: [master]
   workflow_dispatch: {}
 
+permissions:
+  contents: read
+
 jobs:
   test:
     name: Test (Python ${{ matrix.python-version }})
@@ -20,29 +23,23 @@ jobs:
       matrix:
         python-version: ['3.10', '3.11', '3.12', '3.13', '3.14']
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Install dependencies
+      - name: Install runtime, embed extra and test tools
         run: |
-          pip install -r requirements.txt
-          pip install pytest pytest-cov
-      - name: Run public test suite
-        if: hashFiles('tests/public/**') != ''
-        # 公共最小集（纯逻辑回归）。完整 284 例套件按仓库约定本地运行；
-        # 覆盖率对"最小集"无意义，故不设 --cov-fail-under。
+          python -m pip install --upgrade pip
+          pip install -e '.[embed]' pytest pytest-cov
+      - name: Run required public test suite
         run: pytest tests/public/ -v --tb=short
-      - name: Skip notice (public tests absent)
-        if: hashFiles('tests/public/**') == ''
-        run: echo "tests/public/ not present; skipping test job"
 
   lint:
     name: Lint
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with: { python-version: '3.10' }
       - name: Install lint tools
         run: pip install pycodestyle
@@ -52,30 +49,23 @@ jobs:
   audit:
     name: Dependency Audit
     runs-on: ubuntu-latest
-    # 审计 P1：依赖漏洞哨兵。
-    # 策略：不进 publish 的 needs——已知暂时无法升级的传递依赖漏洞不应卡住发布，
-    # 但本 job 失败即 CI 全红，必须处置（升级依赖 / pip-audit --ignore-vuln 并写明理由）。
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with: { python-version: '3.13' }
-      - name: Install runtime dependencies
-        run: |
-          pip install -r requirements.txt
-          pip install 'fonttools>=4.40'
-      - name: pip-audit (Python 依赖漏洞扫描)
-        # 注意：pip-audit 的 -o 输出文件在"无漏洞"时不落盘，后续 cat 会误判失败——
-        # 改用管道 tee（pipefail 保证发现漏洞时整个步骤仍以非零退出）。
+      - name: Install runtime and embed dependencies
+        run: pip install -e '.[embed]'
+      - name: pip-audit (Python dependency vulnerabilities)
         run: |
           set -o pipefail
           pip install -q pip-audit
           pip-audit --progress-spinner off -f markdown | tee pip-audit-report.md
-      - name: npm audit (JS 侧哨兵，当前零运行时依赖)
+      - name: npm audit (production dependencies)
         run: |
           npm install --package-lock-only --ignore-scripts --no-audit
           npm audit --omit=dev
       - name: Upload audit report
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: pip-audit-report
@@ -86,30 +76,70 @@ jobs:
     name: Type Check (pyright baseline)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with: { python-version: '3.13' }
-      - name: Install pyright (版本固定保证基线可复现)
-        run: pip install 'pyright==1.1.414'
-      - name: Run pyright
-        # pyright 发现任何错误都会以退出码 1 结束——这是正常现象（存量 88 个由基线兜着），
-        # 不能让它中断后续基线对比；若 pyright 崩溃未产出合法 JSON，下一步解析会失败兜底
-        run: python -m pyright --outputjson > pyright-report.json || true
-      - name: Baseline check (只拦新增错误)
+      - name: Install real runtime, embed and typecheck dependencies
+        run: |
+          pip install -e '.[embed]'
+          pip install 'pyright==1.1.414'
+      - name: Run pyright and preserve valid error report
+        shell: bash
+        run: |
+          set +e
+          python -m pyright --outputjson > pyright-report.json
+          status=$?
+          set -e
+          if [ "$status" -ne 0 ] && [ "$status" -ne 1 ]; then
+            cat pyright-report.json
+            exit "$status"
+          fi
+      - name: Baseline check (fail on errors above the reviewed baseline)
         run: python scripts/pyright_baseline_check.py pyright-report.json
+
+  node:
+    name: Node ${{ matrix.node-version }} syntax and presets
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node-version: ['20', '22', '24']
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: '${{ matrix.node-version }}' }
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with: { python-version: '3.13' }
+      - name: Check tracked JavaScript syntax
+        run: git ls-files -z '*.js' '*.mjs' | xargs -0 -n 1 node --check
+      - name: Run DSH client contract tests
+        # 43 项契约（32 命令参数映射/重试/原型污染/备份/UTF-8/取消等）必须进门禁
+        run: node --test tests/public/test_dsh_contract.mjs
+      - name: Parse Agent presets
+        run: |
+          pip install -q pyyaml
+          python - <<'PY'
+          from pathlib import Path
+          import yaml
+          files = sorted(Path('presets').glob('*.yml'))
+          assert files, 'presets/*.yml missing'
+          for path in files:
+              value = yaml.safe_load(path.read_text(encoding='utf-8'))
+              assert value, f'{path}: empty preset'
+              print(f'{path}: OK')
+          preset = yaml.safe_load(Path('presets/preset.yml').read_text(encoding='utf-8'))
+          assert preset['name'] == '公文全流程处理专家'
+          PY
 
   doctor:
     name: Self-Diagnosis
     needs: [lint]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: { python-version: '3.10' }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with: { python-version: '3.13' }
       - name: Install dependencies
-        run: pip install -r requirements.txt
-      - name: Install fonts (simulate user install path)
-        run: python -m gongwen font install
+        run: pip install -e '.[embed]'
       - name: Run doctor self-diagnosis
         run: |
           python -m gongwen doctor --json 2>&1 | python -c "
@@ -124,119 +154,124 @@ jobs:
           print('All checks passed')
           "
 
-  publish:
-    name: Publish to PyPI
-    needs: [test, lint, typecheck, doctor]
-    if: startsWith(github.ref, 'refs/tags/v')
+  build:
+    name: Build and Verify Release Artifacts Once
+    needs: [test, lint, audit, typecheck, node, doctor]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: { python-version: '3.10' }
-      - name: Build
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with: { python-version: '3.13' }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: '24' }
+      - name: Build wheel and sdist once
         run: |
-          pip install build
+          pip install build twine
           python -m build
-      - name: Publish to PyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
+          twine check --strict dist/*
+      - name: Pack npm artifact once
+        run: |
+          mkdir npm-dist
+          npm pack --pack-destination npm-dist
+      - name: Verify tag, all versions, contents and isolated installation
+        env:
+          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
+        run: |
+          python scripts/verify_release.py --dist-dir dist --npm-dir npm-dist --tag "$RELEASE_TAG"
+          sha256sum dist/* npm-dist/*.tgz > SHA256SUMS
+          sha256sum --check SHA256SUMS
+      - name: Upload verified release artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          password: ${{ secrets.PYPI_API_TOKEN }}
+          name: release-artifacts
+          path: |
+            dist/*
+            npm-dist/*.tgz
+            SHA256SUMS
+          if-no-files-found: error
 
-  publish-npm:
-    name: Publish to npm
-    needs: [test, lint, typecheck, doctor]
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+  publish:
+    name: Publish to PyPI (OIDC)
+    needs: [build]
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      packages: write
-      id-token: write  # npm Trusted Publishing (OIDC) 必需
+      id-token: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-artifacts
+      - name: Reverify downloaded artifact and tag
+        run: python scripts/verify_release.py --dist-dir dist --tag "${GITHUB_REF_NAME}" --skip-smoke
+      - name: Publish to PyPI with Trusted Publishing
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
+        with:
+          packages-dir: dist
+
+  publish-npm:
+    name: Publish to npm (OIDC)
+    needs: [build]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-artifacts
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '24'
-          # 不要配 registry-url：它会向 .npmrc 写入 _authToken=${NODE_AUTH_TOKEN}
-          # 并注入占位值 XXXXX-XXXXX-XXXXX-XXXXX，npm 会把它当成真实 token，
-          # 从而跳过 OIDC 交换，最终以 E404 失败。npm 默认源即 registry.npmjs.org。
       - name: Upgrade npm CLI for Trusted Publishing
-        # OIDC 凭证交换要求 npm CLI >= 11.5.1、Node >= 22.14.0
         run: |
           npm install -g npm@^11.5.1
           npm --version
-      - name: Verify publish prerequisites
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - name: Verify npm artifact and publish with OIDC
         run: |
-          if [ -n "$NODE_AUTH_TOKEN" ]; then
-            echo "auth mode: NPM_TOKEN (granular token)"
-          else
-            echo "auth mode: Trusted Publishing / OIDC"
-          fi
-          echo "OIDC id-token available: ${ACTIONS_ID_TOKEN_REQUEST_URL:+yes}"
-          echo "npm version: $(npm --version)"
-          echo "npm registry: $(npm config get registry)"
-      - name: Publish to npmjs
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: |
-          # 双模式认证（幂等，可重复触发）：
-          #  1) 配置了 NPM_TOKEN（granular token + Bypass 2FA，2027-01 前有效的过渡方案）
-          #     → 写 .npmrc 引用该环境变量；token 不落盘、不进日志。
-          #  2) 未配置 NPM_TOKEN → 不写任何凭据，npm CLI 自动走 Trusted Publishing / OIDC。
-          # 注意：绝不能给 setup-node 配 registry-url，它会注入占位 token 并阻断 OIDC 交换。
+          set -e
           PKG_VERSION=$(node -p "require('./package.json').version")
-          if npm view gongwen-skill@${PKG_VERSION} version >/dev/null 2>&1; then
-            echo "gongwen-skill@${PKG_VERSION} 已存在于 npmjs，跳过"
+          PKG="npm-dist/gongwen-skill-${PKG_VERSION}.tgz"
+          test -f "$PKG"
+          if npm view "gongwen-skill@${PKG_VERSION}" version >/dev/null 2>&1; then
+            echo "gongwen-skill@${PKG_VERSION} already exists; skipping"
             exit 0
           fi
-          if [ -n "$NODE_AUTH_TOKEN" ]; then
-            echo "publishing via NPM_TOKEN (granular token)"
-            echo '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}' >> .npmrc
-          else
-            echo "publishing via Trusted Publishing / OIDC"
-          fi
-          npm publish --access public
-      - name: Publish to GitHub Packages
-        run: |
-          # GitHub Packages npm registry 只支持 scoped 包（官方规则）：
-          # 包名必须为 @owner/name 格式。临时改写包名为 @linhut/gongwen-skill 后再发布，
-          # 不影响已完成的 npmjs 步骤（npmjs 用原名 gongwen-skill）。
-          npm pkg set name="@linhut/gongwen-skill"
-          echo "//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}" >> .npmrc
-          npm publish --registry=https://npm.pkg.github.com --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          test -n "$ACTIONS_ID_TOKEN_REQUEST_URL"
+          npm publish "$PKG" --access public --provenance
 
   release:
-    name: Create GitHub Release
+    name: Create GitHub Release from Published Artifacts
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, lint, typecheck, doctor]
+    needs: [publish, publish-npm]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      # 字体不进 pip/npm 包（11MB），但内网用户没外网也装不上字体，
-      # 所以把三套标准字体单独打成 gongwen-fonts.zip 附在 Release 上：
-      # 下载解压后 `python -m gongwen font import --from <解压目录>` 即可。
-      - name: Pack standard fonts
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-artifacts
+      - name: Fail if any required Release attachment is missing
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
           set -e
-          if [ -d assets/fonts ]; then
-            (cd assets/fonts && zip -9 -r "$GITHUB_WORKSPACE/gongwen-fonts.zip" . -i '*.ttf' -i '*.TTF')
-            ls -lh "$GITHUB_WORKSPACE/gongwen-fonts.zip"
-            # 审计 H-2：附哈希清单，内网用户可离线校验字体包完整性
-            (cd assets/fonts && sha256sum *.ttf *.TTF > "$GITHUB_WORKSPACE/SHA256SUMS")
-          else
-            echo "assets/fonts missing; skip font pack"
-          fi
-      - name: Create Release (编号 = tag)
-        uses: softprops/action-gh-release@v2
+          python scripts/verify_release.py --dist-dir dist --npm-dir npm-dist --tag "$RELEASE_TAG" --skip-smoke
+          test -f SHA256SUMS
+          sha256sum --check SHA256SUMS
+      - name: Create Release (number = tag)
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: ${{ github.ref_name }}
           name: gongwen-skill ${{ github.ref_name }}
           generate_release_notes: true
+          fail_on_unmatched_files: true
           files: |
-            gongwen-fonts.zip
+            dist/*.whl
+            dist/*.tar.gz
+            npm-dist/*.tgz
             SHA256SUMS

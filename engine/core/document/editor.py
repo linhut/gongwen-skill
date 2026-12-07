@@ -335,22 +335,21 @@ def make_revision_model(
                 word_diffs = _word_diff(diff.original, diff.revised)
                 inline_runs = []
                 for tag, text in word_diffs:
-                    fmt_kw = dict(font_name=fmt_base.font_name, font_size_pt=fmt_base.font_size_pt)
-                    if tag == "delete":
-                        fmt_kw.update(color="999999", strikethrough=True)
-                    elif tag == "insert":
-                        fmt_kw.update(color="E00000")
-                    if tag in ("same",):
-                        pass  # 保持 fmt_kw 不变（无 color/strikethrough）
                     inline_runs.append(Run(index=len(inline_runs), text=text,
-                                           format=RunFormat(**fmt_kw)))
+                                           format=RunFormat(
+                                               font_name=fmt_base.font_name,
+                                               font_size_pt=fmt_base.font_size_pt,
+                                               color=("999999" if tag == "delete" else
+                                                      "E00000" if tag == "insert" else None),
+                                               strikethrough=True if tag == "delete" else None,
+                                           )))
 
                 full_text = "".join(r.text for r in inline_runs)
                 if matched_idx < len(result.paragraphs):
-                    result.paragraphs[matched_idx] = Paragraph(
-                        index=matched_idx, text=full_text, role=orig_para.role,
-                        runs=inline_runs, format=copy.deepcopy(orig_para.format),
-                    )
+                    replacement = copy.deepcopy(orig_para)
+                    replacement.text = full_text
+                    replacement.runs = inline_runs
+                    result.paragraphs[matched_idx] = replacement
                 replaced_indices.add(matched_idx)
 
                 # 修改说明暂存到 pending_notes，循环结束后统一追加
@@ -377,10 +376,11 @@ def make_revision_model(
                               format=RunFormat(font_name=fmt.font_name, font_size_pt=fmt.font_size_pt,
                                                color="999999", strikethrough=True))
                 if matched_idx < len(result.paragraphs):
-                    result.paragraphs[matched_idx] = Paragraph(
-                        index=matched_idx, text=diff.original, role="annotation",
-                        runs=[del_run], format=copy.deepcopy(orig_para.format),
-                    )
+                    replacement = copy.deepcopy(orig_para)
+                    replacement.text = diff.original
+                    replacement.role = "annotation"
+                    replacement.runs = [del_run]
+                    result.paragraphs[matched_idx] = replacement
                 replaced_indices.add(matched_idx)
 
             elif diff.type == "added":

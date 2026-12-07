@@ -17,3 +17,11 @@ recursive-include gongwen/ py.typed
 recursive-include etc/ *.json
 recursive-include .claude-plugin *.json
 recursive-include assets/templates *.docx
+
+# 只发布明确列入清单的运行时文件；本地/未跟踪测试与缓存不得混入 sdist。
+prune tests
+prune .github
+prune .workbuddy
+global-exclude *.py[cod]
+global-exclude *.ttf *.TTF *.otf *.OTF *.ttc *.TTC
+global-exclude __pycache__ .DS_Store

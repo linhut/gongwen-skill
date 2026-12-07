@@ -16,6 +16,7 @@ import logging
 import os
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 _logger = logging.getLogger(__name__)
@@ -39,7 +40,7 @@ FONTS_DOWNLOAD_BASE = FONT_RELEASE_LATEST_URL
 
 # 单一真源在 engine.font_embed（生成时嵌入也要用同一份清单）
 from engine.font_embed import BUILTIN_FONT_FILES as GONGWEN_FONTS  # noqa: E402
-from engine.net import USER_AGENT, TIMEOUT_ENHANCED  # noqa: E402
+from engine.net import TIMEOUT_ENHANCED  # noqa: E402
 
 #: 单次网络尝试的超时（秒）。内网无外网时不能卡 60 秒——3 个字体就是 3 分钟。
 #: v2.26 起对齐 engine.net 分级表（TIMEOUT_ENHANCED = 15，含义不变）。
@@ -69,6 +70,10 @@ def _local_font_file(ttf_file: str) -> Path | None:
     for root in font_search_dirs():
         cand = Path(root) / ttf_file
         if cand.exists() and cand.stat().st_size > 10000:
+            from engine.font_embed import verify_font_sha256
+            valid, _msg = verify_font_sha256(str(cand))
+            if not valid:
+                continue
             return cand
     return None
 
@@ -81,39 +86,18 @@ def _read_font_from_zip(zip_path: Path, ttf_file: str) -> bytes | None:
             names = zf.namelist()
             if ttf_file not in names:
                 return None
-            return zf.read(ttf_file)
+            from engine.font_embed import MAX_FONT_BYTES
+            info = zf.getinfo(ttf_file)
+            if info.file_size > MAX_FONT_BYTES:
+                return None
+            return zf.read(info)
     except Exception:  # noqa: BLE001 - zip 损坏/不完整按未命中处理
         return None
 
 
 def _download_release_zip(zip_path: Path) -> bool:
-    """下载字体包到缓存目录。主源 latest → 备源固定 tag，常规失败再走 DoH 兜底。"""
-    import urllib.request
-    for url in (FONT_RELEASE_LATEST_URL, FONT_RELEASE_PINNED_URL):
-        try:
-            print(f"  ⬇️  下载字体包 {FONT_RELEASE_ASSET}（来源：本项目 Release 附件）...")
-            req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-            with urllib.request.urlopen(req, timeout=_DL_TIMEOUT) as resp:
-                data = resp.read()
-        except Exception as e:
-            # DNS 污染兜底：常规下载失败时改用安全 DNS 真实 IP 直连
-            try:
-                print(f"  ⚠️  常规下载失败: {str(e)[:120]}")
-                print("  🔄 尝试安全 DNS（DoH）真实 IP 直连下载 ...")
-                from engine.net import download_with_doh_fallback
-                data = download_with_doh_fallback(url, timeout=_DL_TIMEOUT)
-            except Exception as e2:
-                print(f"  ❌ {url.rsplit('/', 2)[-2]} 源下载失败: {str(e2)[:120]}")
-                continue
-        # 完整性粗校验：三字体包约 7MB，明显过小说明截断/被替换
-        if len(data) < 5_000_000:
-            print(f"  ❌ 字体包过小 ({len(data)} bytes)，可能不完整")
-            continue
-        tmp = zip_path.parent / (zip_path.name + ".downloading")
-        tmp.parent.mkdir(parents=True, exist_ok=True)
-        tmp.write_bytes(data)
-        tmp.replace(zip_path)
-        return True
+    """保留兼容入口，但授权不明字体不再自动下载。"""
+    print("  ⏭  已停止自动下载字体，请从合法来源取得后使用 font import")
     return False
 
 
@@ -127,47 +111,47 @@ def _download_font(ttf_file: str, dest: Path) -> bool:
     zip_path = _get_cache_fonts_dir() / FONT_RELEASE_ASSET
     data = _read_font_from_zip(zip_path, ttf_file)
     if data is None:
-        # 缓存包缺失或损坏（含损坏情况先删掉再重下）
-        zip_path.unlink(missing_ok=True)
-        if not _download_release_zip(zip_path):
-            return False
-        data = _read_font_from_zip(zip_path, ttf_file)
-        if data is None:
-            print(f"  ❌ 字体包内未找到 {ttf_file}（包内容可能与内置清单不符）")
-            return False
+        print("  ⏭  本地字体包不可用；不会自动下载，请使用 font import 合法导入")
+        return False
     # SEC-V168-03 修复：完整性校验——字体文件应 >1MB
     if len(data) < 1_000_000:
         print(f"  ❌ 下载文件过小 ({len(data)} bytes)，可能不完整")
         return False
     # 审计 H-2：供应链校验——内置字体与已知 SHA256 比对，不匹配拒绝落盘
     from engine.font_embed import verify_font_sha256
-    tmp = dest.parent / (dest.name + ".downloading")
-    tmp.parent.mkdir(parents=True, exist_ok=True)
-    tmp.write_bytes(data)
-    ok_hash, msg = verify_font_sha256(str(tmp))
-    if not ok_hash:
-        tmp.unlink(missing_ok=True)
-        print(f"  ❌ 供应链校验失败：{ttf_file} {msg}")
-        print("     字体包可能被替换或损坏；请改用 font import 从可信来源导入")
-        return False
     dest.parent.mkdir(parents=True, exist_ok=True)
-    tmp.replace(dest)
+    with tempfile.TemporaryDirectory(prefix=".gongwen-font-", dir=dest.parent) as td:
+        tmp = Path(td) / dest.name
+        tmp.write_bytes(data)
+        ok_hash, msg = verify_font_sha256(str(tmp))
+        if not ok_hash:
+            print(f"  ❌ 供应链校验失败：{ttf_file} {msg}")
+            return False
+        tmp.replace(dest)
+    ok_hash, msg = verify_font_sha256(str(dest))
+    if not ok_hash:
+        print(f"  ❌ 落盘后供应链复核失败：{msg}")
+        return False
     print(f"  📦 已提取: {dest} ({len(data) / 1024:.0f}KB)")
     return True
 
 
 def _ensure_font_file(ttf_file: str, fonts_dir: Path) -> Path | None:
-    """确保字体文件存在：项目内/缓存目录优先，都没有才从 GitHub 下载到缓存目录。"""
+    """仅使用项目内、缓存或本机已有字体，不自动下载授权不明字体。"""
     local = _local_font_file(ttf_file)
     if local is not None:
         return local
     if ttf_file and (fonts_dir / ttf_file).exists():
-        return fonts_dir / ttf_file
+        from engine.font_embed import verify_font_sha256
+        valid, _msg = verify_font_sha256(str(fonts_dir / ttf_file))
+        if valid:
+            return fonts_dir / ttf_file
     cached = _get_cache_fonts_dir() / ttf_file
     if cached.exists() and cached.stat().st_size > 10000:
-        return cached
-    if _download_font(ttf_file, cached):
-        return cached
+        from engine.font_embed import verify_font_sha256
+        valid, _msg = verify_font_sha256(str(cached))
+        if valid:
+            return cached
     return None
 
 
@@ -294,10 +278,14 @@ def _ensure_user_registration(font_name: str, ttf_file: str) -> bool:
 def _install_font_file(font_path: Path, font_name: str) -> bool:
     """安装单个字体文件到系统。返回是否成功。"""
     import platform
-    import shutil
 
     if not font_path.exists():
         print(f"  ❌ 字体文件不存在: {font_path}")
+        return False
+    from engine.font_embed import verify_font_sha256
+    valid, hash_msg = verify_font_sha256(str(font_path))
+    if not valid:
+        print(f"  ❌ 安装前 SHA256 校验失败：{hash_msg}")
         return False
 
     system = platform.system()
@@ -308,13 +296,13 @@ def _install_font_file(font_path: Path, font_name: str) -> bool:
         fonts_dir.mkdir(parents=True, exist_ok=True)
         dest = fonts_dir / font_path.name
 
-        # 如果已存在且大小相同，仅补齐注册表项后跳过
-        if dest.exists() and dest.stat().st_size == font_path.stat().st_size:
+        if dest.exists() and _font_files_equal(font_path, dest):
             _register_user_font(font_name, dest.resolve())
             print(f"  ⏭️  {font_name}: 已存在（跳过）")
             return True
 
-        shutil.copy2(font_path, dest)
+        if not _copy_verified_font(font_path, dest):
+            return False
         _register_user_font(font_name, dest.resolve())
 
         print(f"  ✅ {font_name}: 已安装 → {dest}")
@@ -325,10 +313,11 @@ def _install_font_file(font_path: Path, font_name: str) -> bool:
         fonts_dir = Path.home() / "Library" / "Fonts"
         fonts_dir.mkdir(parents=True, exist_ok=True)
         dest = fonts_dir / font_path.name
-        if dest.exists() and dest.stat().st_size == font_path.stat().st_size:
+        if dest.exists() and _font_files_equal(font_path, dest):
             print(f"  ⏭️  {font_name}: 已存在（跳过）")
             return True
-        shutil.copy2(font_path, dest)
+        if not _copy_verified_font(font_path, dest):
+            return False
         print(f"  ✅ {font_name}: 已安装 → {dest}")
         return True
 
@@ -337,10 +326,11 @@ def _install_font_file(font_path: Path, font_name: str) -> bool:
         fonts_dir = Path.home() / ".local" / "share" / "fonts"
         fonts_dir.mkdir(parents=True, exist_ok=True)
         dest = fonts_dir / font_path.name
-        if dest.exists() and dest.stat().st_size == font_path.stat().st_size:
+        if dest.exists() and _font_files_equal(font_path, dest):
             print(f"  ⏭️  {font_name}: 已存在（跳过）")
             return True
-        shutil.copy2(font_path, dest)
+        if not _copy_verified_font(font_path, dest):
+            return False
         # 刷新字体缓存
         try:
             import subprocess
@@ -350,6 +340,45 @@ def _install_font_file(font_path: Path, font_name: str) -> bool:
             _logger.debug("刷新 fc-cache 失败（字体已复制，重启应用后生效）: %s", e)
         print(f"  ✅ {font_name}: 已安装 → {dest}")
         return True
+
+
+def _font_files_equal(source: Path, dest: Path) -> bool:
+    """以内容而非大小判断缓存/安装目标是否一致，并复核内置字体哈希。"""
+    import hashlib
+    from engine.font_embed import MAX_FONT_BYTES, verify_font_sha256
+    try:
+        if source.stat().st_size != dest.stat().st_size or source.stat().st_size > MAX_FONT_BYTES:
+            return False
+        valid, _msg = verify_font_sha256(str(dest))
+        if not valid:
+            return False
+        src_hash = hashlib.sha256(source.read_bytes()).digest()
+        dest_hash = hashlib.sha256(dest.read_bytes()).digest()
+        return src_hash == dest_hash
+    except OSError:
+        return False
+
+
+def _copy_verified_font(source: Path, dest: Path) -> bool:
+    """在目标文件系统内安全临时目录复制，落盘前后均复核 SHA256。"""
+    from engine.font_embed import verify_font_sha256
+    try:
+        with tempfile.TemporaryDirectory(prefix=".gongwen-install-", dir=dest.parent) as td:
+            tmp = Path(td) / source.name
+            shutil.copy2(source, tmp)
+            valid, msg = verify_font_sha256(str(tmp))
+            if not valid:
+                print(f"  ❌ 安装临时文件校验失败：{msg}")
+                return False
+            tmp.replace(dest)
+        valid, msg = verify_font_sha256(str(dest))
+        if not valid:
+            print(f"  ❌ 安装后 SHA256 复核失败：{msg}")
+            return False
+        return True
+    except OSError as exc:
+        print(f"  ❌ 字体复制失败：{exc}")
+        return False
 
 
 # ---------------------------------------------------------------------------
@@ -363,6 +392,9 @@ _SFNT_MAGIC = {b"\x00\x01\x00\x00", b"OTTO", b"true", b"ttcf"}
 def _probe_font_file(path: Path) -> tuple[bool, str]:
     """判断文件是不是真字体，返回 (ok, 家族名或原因)。"""
     try:
+        from engine.font_embed import MAX_FONT_BYTES
+        if path.stat().st_size > MAX_FONT_BYTES:
+            return False, "字体超过资源上限"
         with open(path, "rb") as fh:
             head = fh.read(4)
     except OSError as e:
@@ -371,7 +403,10 @@ def _probe_font_file(path: Path) -> tuple[bool, str]:
         return False, "不是有效的 TrueType/OpenType 字体（文件头不匹配）"
     try:
         from fontTools.ttLib import TTFont
-        f = TTFont(str(path), fontNumber=0, lazy=True)
+    except ImportError:
+        return False, "缺少 fontTools，不能仅凭文件魔数验证字体；请安装 fonttools"
+    try:
+        f = TTFont(str(path), fontNumber=0, lazy=False)
         try:
             fam = ""
             for rec in f["name"].names:
@@ -388,19 +423,21 @@ def _probe_font_file(path: Path) -> tuple[bool, str]:
         finally:
             f.close()
         return True, fam or path.stem
-    except Exception:  # noqa: BLE001 - 没 fontTools 也能导入，只是报不出名字
-        return True, path.stem
+    except Exception as exc:  # noqa: BLE001 - 魔数只是初筛，解析失败必须拒绝
+        return False, f"字体结构验证失败：{exc}"
 
 
 def _collect_import_files(sources: list[str]) -> list[Path]:
     """把用户给的目录/文件展开成字体文件列表。"""
     files: list[Path] = []
+    from engine.font_embed import MAX_FONT_SCAN_FILES
     for raw in sources:
         p = Path(raw).expanduser()
         if p.is_dir():
             for f in sorted(p.rglob("*")):
                 if f.is_file() and f.suffix.lower() in (".ttf", ".otf", ".ttc"):
-                    files.append(f)
+                    if len(files) < MAX_FONT_SCAN_FILES:
+                        files.append(f)
         elif p.is_file():
             files.append(p)
         else:
@@ -429,7 +466,8 @@ def _cmd_font_import(args) -> int:
 
     ok = skipped = failed = 0
     for src in files:
-        if src.stat().st_size < 10000:
+        from engine.font_embed import MAX_FONT_BYTES
+        if src.stat().st_size < 10000 or src.stat().st_size > MAX_FONT_BYTES:
             print(f"  ❌ {src.name}: 文件过小（{src.stat().st_size} 字节），疑似损坏")
             failed += 1
             continue
@@ -447,14 +485,16 @@ def _cmd_font_import(args) -> int:
             failed += 1
             continue
         dest = cache_dir / src.name
-        if dest.exists() and dest.stat().st_size == src.stat().st_size:
+        if dest.exists() and _font_files_equal(src, dest):
             print(f"  ⏭  {info}: 已导入（跳过）")
             skipped += 1
             continue
-        try:
-            shutil.copy2(src, dest)
-        except OSError as e:
-            print(f"  ❌ {src.name}: 复制失败（{e}）")
+        if not _copy_verified_font(src, dest):
+            failed += 1
+            continue
+        ok_hash, hash_msg = verify_font_sha256(str(dest))
+        if not ok_hash:
+            print(f"  ❌ {src.name}: 导入后 SHA256 复核失败（{hash_msg}）")
             failed += 1
             continue
         print(f"  ✅ {info}  ← {src.name} ({src.stat().st_size / 1024:.0f}KB)"
@@ -467,7 +507,7 @@ def _cmd_font_import(args) -> int:
     if ok:
         print("提示：现在可用 `python -m gongwen md2docx ... --embed-fonts` 把字体嵌进文档")
         print("     需要本机 Word 直接排版时，再执行 `python -m gongwen font install`")
-    return 0 if (ok or skipped) else 1
+    return 1 if failed or not (ok or skipped) else 0
 
 
 def cmd_font(args):
@@ -483,14 +523,13 @@ def cmd_font(args):
         print(f"{'─' * 60}")
         for font_name, ttf_file in GONGWEN_FONTS.items():
             local = _local_font_file(ttf_file)
-            has_file = f"📦 本地 {local.parent.name}" if local else "🌐 可下载"
+            has_file = f"📦 本地 {local.parent.name}" if local else "📥 可合法导入"
             installed = _is_font_installed(font_name)
             status = "✅ 已安装" if installed else "❌ 未安装"
             print(f"  {font_name:<16} {has_file}  {status}")
         print(f"{'─' * 60}")
         print("提示：运行 `python -m gongwen font install` 安装缺失字体")
-        print("     字体来源：assets/fonts/ 或 font import 导入的缓存目录，缺失时从 GitHub 下载")
-        print("     内网无外网：先 `python -m gongwen font import --from <目录>` 再 install")
+        print("     字体来源：assets/fonts/ 或 font import 合法导入的缓存目录，不自动下载")
         return
 
     if action == "check":
@@ -503,7 +542,7 @@ def cmd_font(args):
             if not installed:
                 all_ok = False
             status = "✅" if installed else "❌"
-            source = f"（{local}）" if local else "（可从 GitHub 下载）"
+            source = f"（{local}）" if local else "（请通过 font import 合法导入）"
             print(f"  {status} {font_name:<16} {source}")
         print(f"{'─' * 60}")
         if all_ok:
@@ -520,6 +559,7 @@ def cmd_font(args):
         installed_count = 0
         skipped_count = 0
         repaired = 0
+        failed_count = 0
         for font_name, ttf_file in GONGWEN_FONTS.items():
             # 已装就跳过——不下载、不复制、不碰注册表（省时间也免踩权限坑）
             if _is_font_installed(font_name):
@@ -531,15 +571,17 @@ def cmd_font(args):
                 skipped_count += 1
                 installed_count += 1
                 continue
-            # 项目内置 / 导入缓存优先，都没有才从 GitHub 下载
+            # 仅使用项目内置 / 显式导入缓存 / 本机已有字体。
             ttf_path = _ensure_font_file(ttf_file, fonts_dir)
             if ttf_path is None:
-                print(f"  ❌ {font_name}: 字体文件不可用（本地缺失且下载失败）")
-                print(f"     内网环境请先把字体放到某目录，再 "
-                      f"`font import --from <目录>`")
+                print(f"  ❌ {font_name}: 本地字体文件不可用，不会自动下载")
+                print("     请从合法来源取得字体后执行 `font import --from <目录>`")
+                failed_count += 1
                 continue
             if _install_font_file(ttf_path, font_name):
                 installed_count += 1
+            else:
+                failed_count += 1
 
         print(f"{'─' * 60}")
         print(f"✅ 安装完成: {installed_count}/{len(GONGWEN_FONTS)} 个字体"
@@ -548,7 +590,7 @@ def cmd_font(args):
             print(f"🔧 修正了 {repaired} 个字体注册（旧版写相对路径，Word 看不到）")
         if installed_count > skipped_count or repaired:
             print("⚠️  字体变更需要重启 Word/WPS 才能生效")
-        return 0 if installed_count > 0 else 1
+        return 1 if failed_count or installed_count != len(GONGWEN_FONTS) else 0
 
     print(f"未知的 font action: {action}")
     return 1

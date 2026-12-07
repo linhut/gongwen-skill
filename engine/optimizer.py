@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import difflib
+import copy
 import json
 import re
 from collections import defaultdict
@@ -205,20 +206,18 @@ def _post_apply_bold_rules(paragraphs: list[Paragraph]) -> None:
                     prefix = m.group()
                     rest = run.text.strip()[len(prefix):]
                     pf = run.format
+                    prefix_format = copy.deepcopy(pf)
+                    prefix_format.bold = True
                     new_runs.append(Run(
                         index=len(new_runs), text=prefix,
-                        format=RunFormat(
-                            font_name=pf.font_name, font_size_pt=pf.font_size_pt,
-                            bold=True, color=pf.color, strikethrough=pf.strikethrough,
-                        ),
+                        format=prefix_format,
                     ))
                     if rest:
+                        rest_format = copy.deepcopy(pf)
+                        rest_format.bold = False
                         new_runs.append(Run(
                             index=len(new_runs), text=rest,
-                            format=RunFormat(
-                                font_name=pf.font_name, font_size_pt=pf.font_size_pt,
-                                bold=False, color=pf.color, strikethrough=pf.strikethrough,
-                            ),
+                            format=rest_format,
                         ))
                 else:
                     run.index = len(new_runs)
@@ -234,16 +233,12 @@ def _post_apply_bold_rules(paragraphs: list[Paragraph]) -> None:
                 rest = text[cutoff + 1:]
                 outline_run.text = first
                 outline_run.format.bold = True
+                rest_format = copy.deepcopy(outline_run.format)
+                rest_format.bold = False
                 new_run = Run(
                     index=len(para.runs),
                     text=rest,
-                    format=RunFormat(
-                        font_name=outline_run.format.font_name,
-                        font_size_pt=outline_run.format.font_size_pt,
-                        bold=False,
-                        color=outline_run.format.color,
-                        strikethrough=outline_run.format.strikethrough,
-                    ),
+                    format=rest_format,
                 )
                 insert_pos = outline_indices[0] + 1
                 para.runs.insert(insert_pos, new_run)
@@ -605,20 +600,11 @@ def create_diff_document(
             if _is_heading and para.role == "body" and (len(para.text) > 30 or "。" in para.text):
                 _is_heading = False
                 _heading_level = None
-            new_para = Paragraph(
-                index=idx, text=run_text,
-                style_name=para.style_name,
-                is_heading=_is_heading,
-                heading_level=_heading_level,
-                role=para.role,
-                runs=new_runs,
-                format=ParagraphFormat(
-                    alignment=fmt.alignment,
-                    first_line_indent_pt=fmt.first_line_indent_pt,
-                    line_spacing_pt=fmt.line_spacing_pt,
-                    line_spacing_rule=fmt.line_spacing_rule,
-                ),
-            )
+            new_para = copy.deepcopy(para)
+            new_para.text = run_text
+            new_para.is_heading = _is_heading
+            new_para.heading_level = _heading_level
+            new_para.runs = new_runs
             new_paragraphs.append(new_para)
 
             # 追加修改说明段（多片段时合并各 fragment 的 reason/reference/style）

@@ -31,7 +31,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from lxml import etree
+import lxml.etree as etree
 
 _logger = logging.getLogger(__name__)
 
@@ -108,7 +108,8 @@ def _w_attr(el, attr: str, default: int) -> int:
 
 def _load_document_xml(docx_path: str | Path) -> etree._Element:
     with zipfile.ZipFile(docx_path) as z:
-        return etree.fromstring(z.read('word/document.xml'))
+        from engine.core.document.ooxml_parser import parse_xml
+        return parse_xml(z.read('word/document.xml'))
 
 
 def _mm(val: Optional[str]) -> Optional[float]:
@@ -204,8 +205,12 @@ def _extract_para_style(pPr) -> Dict[str, Any]:
         before = spacing.get(f'{{{W}}}before')
         after = spacing.get(f'{{{W}}}after')
         if line:
-            style['line_spacing'] = _pt_from_twips(line) if line_rule == 'exact' else line
-            style['line_rule'] = line_rule or 'auto'
+            if line_rule in (None, 'auto'):
+                style['line_spacing'] = int(line) / 240.0
+                style['line_rule'] = 'auto'
+            else:
+                style['line_spacing'] = _pt_from_twips(line)
+                style['line_rule'] = line_rule
         if before:
             style['space_before_pt'] = _pt_from_twips(before)
         if after:
@@ -224,7 +229,8 @@ def _load_style_fonts(docx_path: str | Path) -> Dict[str, Dict[str, Any]]:
     with zipfile.ZipFile(docx_path) as z:
         if 'word/styles.xml' not in z.namelist():
             return fonts
-        styles = etree.fromstring(z.read('word/styles.xml'))
+        from engine.core.document.ooxml_parser import parse_xml
+        styles = parse_xml(z.read('word/styles.xml'))
 
     raw: Dict[str, Dict[str, Any]] = {}
     for st in styles.findall(f'{{{W}}}style'):
@@ -535,7 +541,8 @@ def _learn_tables(body) -> Dict[str, Any]:
             out['font'] = font
         if size:
             out['size_pt'] = size
-        out['bold'] = bool(bold)
+        if bold is not None:
+            out['bold'] = bold
         return out
 
     result: Dict[str, Any] = {'header': _dom(hdr_runs), 'body': _dom(body_runs)}
@@ -561,10 +568,11 @@ def _learn_page_number(docx_path: str | Path) -> Dict[str, Any]:
             footers = sorted(n for n in z.namelist() if re.match(r'word/footer\d*\.xml$', n))
             candidates: List[Dict[str, Any]] = []
             for name in footers:
-                root = etree.fromstring(z.read(name))
+                from engine.core.document.ooxml_parser import parse_xml
+                root = parse_xml(z.read(name))
                 for p in root.iter(f'{{{W}}}p'):
                     instr = ''.join(t.text or '' for t in p.iter(f'{{{W}}}instrText'))
-                    if 'PAGE' not in instr.upper():
+                    if re.search(r'(?<![A-Z])PAGE(?![A-Z])', instr.upper()) is None:
                         continue
                     runs = p.findall(f'{{{W}}}r')
                     texts_before, texts_after, seen_field = [], [], False
@@ -617,14 +625,18 @@ def build_user_rule_yaml(profile: StyleProfile, template_name: str) -> str:
             out['font'] = src['font']
         if src.get('size_pt'):
             out['size'] = f"{src['size_pt']}pt"
-        if src.get('bold'):
-            out['bold'] = True
+        if src.get('bold') is not None:
+            out['bold'] = src['bold']
         if src.get('alignment'):
             out['align'] = src['alignment']
-        if src.get('char_spacing'):
+        if src.get('char_spacing') is not None:
             out['char_spacing'] = f"{src['char_spacing']}pt"  # 字间距（细微样式）
-        if src.get('line_spacing') and src.get('line_rule') == 'exact':
-            out['line_spacing'] = f"{src['line_spacing']}pt"
+        if src.get('line_spacing') is not None:
+            if src.get('line_rule') == 'auto':
+                out['line_spacing'] = f"{src['line_spacing']:g}倍"
+            elif src.get('line_rule') in ('exact', 'atLeast'):
+                out['line_spacing'] = f"{src['line_spacing']}pt"
+                out['line_spacing_rule'] = src['line_rule']
         if src.get('first_line_chars'):
             out['first_line_indent'] = f"{int(src['first_line_chars']) / 100}em"
         elif src.get('first_line_pt'):

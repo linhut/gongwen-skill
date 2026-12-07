@@ -158,7 +158,7 @@ def _run_comment_mode(args, changes, out_name):
             authors = sorted({s.author for s in suggestions})
             print(f"  审阅者: {', '.join(authors)}（可按审阅者筛选）")
         print(f"  批注完整性验证: {'通过' if ok else '失败'}")
-        return
+        return 0 if ok else 1
 
 
 def _run_tracked_change_mode(args, changes, out_name):
@@ -173,9 +173,21 @@ def _run_tracked_change_mode(args, changes, out_name):
             "revision_author": c.get("revision_author") or "GongWen-Skill修订",  # B11 修复：传递修订作者
         } for c in changes]
         result = inject_tracked_changes(args.input, out_name, tc_changes)
+        if not isinstance(result, (str, Path)):
+            print("❌ 修订输出类型无效", file=sys.stderr)
+            return 1
+        if not Path(result).is_file():
+            print("❌ 修订输出未生成", file=sys.stderr)
+            return 1
+        if tc_changes:
+            import zipfile
+            with zipfile.ZipFile(result) as archive:
+                if b'w:ins' not in archive.read('word/document.xml'):
+                    print("❌ 修订完整性验证失败：缺少 w:ins", file=sys.stderr)
+                    return 1
         print(f"✅ 修订版文档已生成: {result}")
         print(f"  共 {len(tc_changes)} 处修订标记（Word 打开后可通过「审阅→修订」逐条接受/拒绝）")
-        return
+        return 0
 
 
 def _tracked_content_suggestions(args, changes):
@@ -243,7 +255,7 @@ def _tracked_output_tasks(args, changes, style_name, style_prompt, content_rules
 
     v2.26 自 _run_tracked_mode 内联块拆出（纯代码移动，行为不变）。
     路径B v2 增强版：复用结构/焦点检查能力，输出段落角色/规则摘要/风格评分。
-    失败仅警告并继续默认流程（不阻塞主流程）。
+    用户显式请求的任务文件写失败时必须终止，不能继续生成看似完整的产物。
     """
     try:
         # P2-7 修复：顶层已导入 json，删除冗余 import json as _json
@@ -378,7 +390,7 @@ def _tracked_output_tasks(args, changes, style_name, style_prompt, content_rules
             f"（含段落角色/规则摘要/结构焦点问题/风格评分）→ {args.output_tasks}")
         print("   （基础版文档仍生成：含内容修订+结构/焦点检查批注，不含事实核验与风格建议）")
     except Exception as e:
-        print(f"  ⚠️ --output-tasks 输出失败（{e}），继续默认流程", file=sys.stderr)
+        raise RuntimeError(f"--output-tasks 输出失败：{e}") from e
 
 
 def _tracked_fact_check_suggestions(args, fc_report, suggestions):
@@ -534,7 +546,7 @@ def _tracked_inject(args, tc_changes, suggestions, fc_report, out_name, revision
     # S1-A：注入后验证 comments.xml 实际批注数
     try:
         import zipfile as _zip_chk
-        from lxml import etree as _etree_chk
+        import lxml.etree as _etree_chk
         with _zip_chk.ZipFile(result) as z:
             _cx = _etree_chk.fromstring(z.read('word/comments.xml'))
             _actual = len(_cx.findall(f'{{{w_ns}}}comment')) if hasattr(_cx, 'findall') else 0
@@ -667,10 +679,9 @@ def _run_tracked_mode(args, changes, style_name, style_prompt, content_rules, do
         # N3 修复：所有批注（内容优化 + 事实核验）统一经 tracked 路径一次注入
         result = _tracked_inject(args, tc_changes, suggestions, fc_report, out_name,
                                  REVISION_AUTHOR, W)
-        _tracked_verify_and_report(args, result, tc_changes, suggestions,
-                                   REVISION_AUTHOR, _t_start)
-        return
-        return
+        ok = _tracked_verify_and_report(args, result, tc_changes, suggestions,
+                                        REVISION_AUTHOR, _t_start)
+        return 0 if ok else 1
 
 
 def cmd_optimize_content(args):
@@ -714,7 +725,8 @@ def cmd_optimize_content(args):
             if content_rules.get("focus_checks"):
                 print(f"  重点检查: {len(content_rules['focus_checks'])} 项")
     except Exception as e:
-        print(f"  ⚠️ 规则加载失败（{e}），继续使用默认流程")
+        print(f"  ❌ 规则加载失败（{e}），为避免错误文种规则，已终止", file=sys.stderr)
+        return 2
 
     # 改进 E：无 changes.json 时，基于内置规则 + 风格提示词自动生成优化建议
     if not getattr(args, 'changes', None) and getattr(args, 'auto_generate', False):
@@ -898,7 +910,8 @@ def cmd_optimize_content(args):
             # E3：将已修复结构问题集合传递到结构检查批注生成（供过滤）
             args._fixed_issue_ids = fixed_issue_ids
         except Exception as e:
-            print(f"  ⚠️ --input-tasks 读取失败（{e}），忽略回填", file=sys.stderr)
+            print(f"  ❌ --input-tasks 读取失败（{e}），已终止以避免遗漏用户修正", file=sys.stderr)
+            return 1
 
     # --paragraphs 范围过滤
     if hasattr(args, 'paragraphs') and args.paragraphs:
@@ -1006,6 +1019,18 @@ def cmd_optimize_content(args):
         except Exception as e:
             print(f"  ⚠️ 风格增强跳过（{e}）")
 
+    # 执行前硬门禁：所有来源（changes、LLM、input-tasks、风格增强）统一校验。
+    # 不能在生成后再报告错段；任一不匹配都不写输出。
+    if args.apply and changes:
+        _guard = _precheck_changes(args.input, changes, getattr(args, 'changes', ''))
+        if _guard['mismatched'] or _guard['out_of_range']:
+            print("❌ 写回前校验失败：存在索引越界或原文不匹配，未生成输出", file=sys.stderr)
+            for _item in _guard['items']:
+                if _item['status'] != 'ok':
+                    print(f"   变更 #{_item['change_index']} / 段落 {_item['paragraph_index']}："
+                          f"{_item['detail']}", file=sys.stderr)
+            return 1
+
     # --comment-mode：Word 原生批注模式（可审阅→接受/拒绝）
     if getattr(args, 'comment_mode', False):
         return _run_comment_mode(args, changes, out_name)
@@ -1017,8 +1042,7 @@ def cmd_optimize_content(args):
     # --mode tracked：Word 原生修订（del/ins）+ 批注（修改说明）统一模式
     mode = getattr(args, 'mode', 'tracked')
     if mode == 'tracked':
-        _run_tracked_mode(args, changes, style_name, style_prompt, content_rules, doc_type, out_name)
-        return
+        return _run_tracked_mode(args, changes, style_name, style_prompt, content_rules, doc_type, out_name)
 
     kwargs = {}
     if hasattr(args, 'disclaimer') and args.disclaimer is not None:
@@ -1030,10 +1054,14 @@ def cmd_optimize_content(args):
         kwargs['perspective'] = args.perspective
     create_diff_document(
         args.input,
-        out_name,
+        str(out_name),
         changes,
         keep_format=not args.optimize_format,
         **kwargs,
     )
+    if not Path(out_name).is_file():
+        print("❌ 差异对比文档未生成", file=sys.stderr)
+        return 1
+    return 0
     print(f"差异对比文档已生成: {out_name}")
     print(f"  共 {len(changes)} 处变更")

@@ -442,7 +442,7 @@ def build_skeleton_document(rules: dict, *, output: str | Path,
     sec0.footer_distance = Mm(_mm(page.get("footer_distance"), 17.5))
 
     # --- Normal 样式：宋体 + 五号，避免空段回落到 Calibri ---
-    normal = doc.styles["Normal"]
+    normal: Any = doc.styles["Normal"]
     normal.font.name = body_font
     normal.font.size = Pt(body_size)
     rpr = normal.element.get_or_add_rPr()

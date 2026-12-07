@@ -26,10 +26,12 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import hashlib
+import io
 import logging
 import os
 import re
-import struct
+import tempfile
 import uuid
 import zipfile
 from typing import Dict, List, Optional, Tuple
@@ -88,6 +90,11 @@ _FS_TYPE_PREVIEW_PRINT = 0x0004
 _FS_TYPE_EDITABLE = 0x0008
 _FS_TYPE_NO_SUBSET = 0x0100
 _FS_TYPE_BITMAP_ONLY = 0x0200
+MAX_FONT_BYTES = 64 * 1024 * 1024
+MAX_DOCX_BYTES = 256 * 1024 * 1024
+MAX_XML_PART_BYTES = 16 * 1024 * 1024
+MAX_DOCX_PARTS = 4096
+MAX_FONT_SCAN_FILES = 2048
 
 _TEXT_PART_RE = re.compile(
     r"word/(document|header\d*|footer\d*|footnotes|endnotes)\.xml$")
@@ -102,27 +109,38 @@ _ATTR_RE = re.compile(r'w:(ascii|eastAsia|hAnsi|cs)="([^"]+)"')
 def probe_fs_type(font_path: str) -> Optional[int]:
     """读取 TTF/OTF 的 OS/2.fsType。返回 None 表示读不到。"""
     try:
-        with open(font_path, "rb") as fh:
-            head = fh.read(12)
-            if len(head) < 12:
-                return None
-            num_tables = struct.unpack(">H", head[4:6])[0]
-            dir_data = fh.read(num_tables * 16)
-            os2_off = None
-            for i in range(num_tables):
-                off = i * 16
-                tag = dir_data[off:off + 4]
-                if tag == b"OS/2":
-                    os2_off = struct.unpack(">I", dir_data[off + 8:off + 12])[0]
-                    break
-            if os2_off is None:
-                return None
-            fh.seek(os2_off)
-            os2 = fh.read(10)
-            if len(os2) < 10:
-                return None
-            return struct.unpack(">H", os2[8:10])[0]
-    except (OSError, struct.error):
+        data = _read_font_bytes(font_path)
+        return _probe_fs_type_data(data)
+    except (OSError, ValueError):
+        return None
+
+
+def _read_font_bytes(font_path: str) -> bytes:
+    """限量读取字体，避免损坏文件或超大输入耗尽内存。"""
+    size = os.path.getsize(font_path)
+    if size <= 0 or size > MAX_FONT_BYTES:
+        raise ValueError(f"字体大小无效或超过 {MAX_FONT_BYTES} 字节上限")
+    with open(font_path, "rb") as fh:
+        data = fh.read(MAX_FONT_BYTES + 1)
+    if len(data) != size or len(data) > MAX_FONT_BYTES:
+        raise ValueError("字体读取期间大小发生变化或超过资源上限")
+    return data
+
+
+def _probe_fs_type_data(data: bytes) -> Optional[int]:
+    # 一个 TTC 可含许可不同的多个 face；未逐一确认前不能拿第一个 face 代替整体许可。
+    if data[:4] == b"ttcf":
+        return None
+    try:
+        from fontTools.ttLib import TTFont
+        font = TTFont(io.BytesIO(data), lazy=False)
+        try:
+            os2 = font.get("OS/2")
+            fs_type = getattr(os2, "fsType", None) if os2 is not None else None
+            return int(fs_type) if fs_type is not None else None
+        finally:
+            font.close()
+    except Exception:  # noqa: BLE001 - 无效/不完整字体均按许可不明处理
         return None
 
 
@@ -133,13 +151,28 @@ def font_embedding_policy(font_path: str) -> Dict[str, object]:
     不生成只读保护文档，因此不把它冒充成可编辑嵌入。旧字体同时设置多个
     权限位时也不猜测最宽松权限。
     """
-    fs_type = probe_fs_type(font_path)
     result: Dict[str, object] = {
         "allowed": False,
         "subset": False,
-        "fs_type": fs_type,
+        "fs_type": None,
         "reason": "",
     }
+    try:
+        data = _read_font_bytes(font_path)
+    except (OSError, ValueError) as exc:
+        result["reason"] = f"字体读取失败或超过资源上限：{exc}"
+        return result
+    return _font_embedding_policy_data(data)
+
+
+def _font_embedding_policy_data(data: bytes) -> Dict[str, object]:
+    fs_type = _probe_fs_type_data(data)
+    result: Dict[str, object] = {
+        "allowed": False, "subset": False, "fs_type": fs_type, "reason": "",
+    }
+    if data[:4] == b"ttcf":
+        result["reason"] = "TTC 含多个字体 face，无法逐一确认嵌入许可，已明确跳过"
+        return result
     if fs_type is None:
         result["reason"] = "无法读取 OS/2 fsType，嵌入许可不明"
         return result
@@ -187,8 +220,19 @@ def _font_meta(font_path: str) -> Dict[str, str]:
         "sig": "",
     }
     try:
+        return _font_meta_data(_read_font_bytes(font_path))
+    except Exception:  # noqa: BLE001 - 元数据取不到不影响嵌入
+        return meta
+
+
+def _font_meta_data(data: bytes) -> Dict[str, str]:
+    meta = {
+        "panose1": "02010609030101010101", "charset": "00", "family": "roman",
+        "pitch": "variable", "sig": "",
+    }
+    try:
         from fontTools.ttLib import TTFont
-        f = TTFont(font_path, fontNumber=0, lazy=True)
+        f = TTFont(io.BytesIO(data), fontNumber=0, lazy=False)
         try:
             os2 = f.get("OS/2")
             if os2 is not None:
@@ -231,11 +275,19 @@ def collect_used_fonts(docx_path: str) -> Dict[str, List[str]]:
     """
     used: Dict[str, set] = {}
     orphan = set()
+    if os.path.getsize(docx_path) > MAX_DOCX_BYTES:
+        raise ValueError("DOCX 超过资源上限")
     with zipfile.ZipFile(docx_path) as z:
-        for name in z.namelist():
+        infos = z.infolist()
+        if len(infos) > MAX_DOCX_PARTS or sum(i.file_size for i in infos) > MAX_DOCX_BYTES:
+            raise ValueError("DOCX 部件数量或解压大小超过资源上限")
+        for info in infos:
+            name = info.filename
             if not _TEXT_PART_RE.match(name):
                 continue
-            xml = z.read(name).decode("utf-8", "ignore")
+            if info.file_size > MAX_XML_PART_BYTES:
+                raise ValueError("DOCX 文本部件超过资源上限")
+            xml = z.read(info).decode("utf-8", "ignore")
             chars = set()
             for m in re.finditer(r"<w:t(?:\s[^>]*)?>(.*?)</w:t>", xml, re.S):
                 chars.update(_unescape(m.group(1)))
@@ -285,24 +337,29 @@ def _subset_ttf(font_path: str, chars: str) -> bytes:
     于是 ``<w:font w:name="仿宋_GB2312">`` 与字体内部家族名对不上，
     Word 宁可回退系统字体也不用这个 odttf（实测回退成 MingLiU-ExtB）。
     """
+    return _subset_ttf_data(_read_font_bytes(font_path), chars)
+
+
+@_quiet
+def _subset_ttf_data(data: bytes, chars: str) -> bytes:
+    """在内存中子集化，不向只读系统字体目录写临时文件。"""
     from fontTools import subset
     opts = subset.Options()
     opts.set(layout_features="*", notdef_outline=True,
              recalc_bounds=True, hinting=True)
     # 保留全部 nameID 与全部语言（含中文 0x0804 与 Mac platform 1）
     opts.set(name_IDs=["*"], name_languages=["*"], name_legacy=True)
-    font = subset.load_font(font_path, opts)
+    font = subset.load_font(io.BytesIO(data), opts)
     try:
         sub = subset.Subsetter(options=opts)
         sub.populate(text=chars)
         sub.subset(font)
-        tmp = font_path + ".subset.ttf"
-        subset.save_font(font, tmp, opts)
-        try:
-            with open(tmp, "rb") as fh:
-                return fh.read()
-        finally:
-            os.unlink(tmp)
+        output = io.BytesIO()
+        subset.save_font(font, output, opts)
+        raw = output.getvalue()
+        if not raw or len(raw) > MAX_FONT_BYTES:
+            raise ValueError("子集字体为空或超过资源上限")
+        return raw
     finally:
         try:
             font.close()
@@ -372,13 +429,25 @@ def embed_fonts_in_docx(
             continue
         ttf_name = font_map.get(fname)
         if not ttf_name:
+            # 内置字体家族名查找不区分大小写，避免仅大小写不同绕过哈希校验。
+            ttf_name = next((v for k, v in font_map.items() if k.casefold() == fname.casefold()), None)
+        if not ttf_name:
             skipped[fname] = "未导入字体文件（系统常见字体，对方一般已装）"
             continue
         path = ttf_name if os.path.isabs(ttf_name) else os.path.join(fonts_dir, ttf_name)
         if not os.path.exists(path):
             skipped[fname] = "字体文件不存在：%s" % ttf_name
             continue
-        policy = font_embedding_policy(path)
+        try:
+            raw_font = _read_font_bytes(path)
+            hash_ok, hash_msg = _verify_font_data_sha256(raw_font, path)
+            if not hash_ok:
+                skipped[fname] = "嵌入前 SHA256 复核失败：" + hash_msg
+                continue
+        except (OSError, ValueError) as exc:
+            skipped[fname] = f"字体读取失败或超过资源上限：{exc}"
+            continue
+        policy = _font_embedding_policy_data(raw_font)
         if not policy["allowed"]:
             skipped[fname] = str(policy["reason"])
             continue
@@ -405,7 +474,10 @@ def embed_fonts_in_docx(
     before_size = os.path.getsize(docx_path)
 
     with zipfile.ZipFile(docx_path) as zin:
-        names = set(zin.namelist())
+        infos = zin.infolist()
+        if len(infos) > MAX_DOCX_PARTS or sum(i.file_size for i in infos) > MAX_DOCX_BYTES:
+            raise ValueError("DOCX 部件数量或解压大小超过资源上限")
+        names = {i.filename for i in infos}
         ft = zin.read("word/fontTable.xml").decode("utf-8") \
             if "word/fontTable.xml" in names else None
         ft_rels = zin.read("word/_rels/fontTable.xml.rels").decode("utf-8") \
@@ -426,16 +498,18 @@ def embed_fonts_in_docx(
         new_parts: Dict[str, bytes] = {}
         idx = 0
         for fname, path, chars, can_subset in todo:
-            if can_subset:
-                raw = _subset_ttf(path, chars)
-            else:
-                try:
-                    with open(path, "rb") as fh:
-                        raw = fh.read()
-                except OSError as exc:
-                    skipped[fname] = "完整字体读取失败：%s" % exc
-                    notes.pop(fname, None)
-                    raw = None
+            try:
+                # 嵌入边界再次读取并校验，不能信任缓存扫描时的旧结果。
+                raw_font = _read_font_bytes(path)
+                hash_ok, hash_msg = _verify_font_data_sha256(raw_font, path)
+                if not hash_ok:
+                    skipped[fname] = "嵌入时 SHA256 复核失败：" + hash_msg
+                    continue
+                raw = _subset_ttf_data(raw_font, chars) if can_subset else raw_font
+            except Exception as exc:  # 单个字体失败不阻断其他字体
+                skipped[fname] = "字体读取/子集化失败：%s" % exc
+                notes.pop(fname, None)
+                raw = None
             if not raw:
                 if fname not in skipped:
                     skipped[fname] = "子集化失败" if can_subset else "完整字体为空或读取失败"
@@ -461,7 +535,7 @@ def embed_fonts_in_docx(
                     '<Relationship Id="%s" Type="%s/font" Target="fonts/font%d.odttf"/>'
                     "</Relationships>" % (rid, NS_R, idx))
 
-            meta = _font_meta(path)
+            meta = _font_meta_data(raw_font)
             node = ('<w:font w:name="{name}">'
                     '<w:panose1 w:val="{panose1}"/>'
                     '<w:charset w:val="{charset}"/>'
@@ -516,47 +590,53 @@ def embed_fonts_in_docx(
                         '<w:settings xmlns:w="%s"><w:embedTrueTypeFonts/>'
                         "<w:saveSubsetFonts/></w:settings>" % W_NS)
 
-    tmp = docx_path + ".embedding"
-    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zout:
-        written = set()
-        for name, data in others.items():
-            if name == "word/fontTable.xml":
-                data = ft.encode("utf-8")
-            elif name == "word/_rels/fontTable.xml.rels":
-                data = ft_rels.encode("utf-8")
-            elif name == "word/_rels/document.xml.rels":
-                data = doc_rels.encode("utf-8")
-            elif name == "word/settings.xml":
-                data = settings.encode("utf-8")
-            elif name == "[Content_Types].xml":
-                data = ctypes.encode("utf-8")
+    tmp_dir = tempfile.TemporaryDirectory(
+        prefix=".gongwen-embed-",
+        dir=os.path.dirname(os.path.abspath(docx_path)) or None)
+    try:
+        tmp = os.path.join(tmp_dir.name, "output.docx")
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zout:
+            written = set()
+            for name, data in others.items():
+                if name == "word/fontTable.xml":
+                    data = ft.encode("utf-8")
+                elif name == "word/_rels/fontTable.xml.rels":
+                    data = ft_rels.encode("utf-8")
+                elif name == "word/_rels/document.xml.rels":
+                    data = doc_rels.encode("utf-8")
+                elif name == "word/settings.xml":
+                    data = settings.encode("utf-8")
+                elif name == "[Content_Types].xml":
+                    data = ctypes.encode("utf-8")
             # 重复嵌入时 fontN.odttf 已存在——用新数据覆盖，不能写第二条同名条目
             # （ZIP 里同名条目会让 Word 判定文件损坏）
-            if name in new_parts:
-                data = new_parts[name]
-            zi = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
-            zi.compress_type = zipfile.ZIP_DEFLATED
-            zout.writestr(zi, data)
-            written.add(name)
-        for name, data in new_parts.items():
-            if name in written:
-                continue
-            zi = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
-            zi.compress_type = zipfile.ZIP_DEFLATED
-            zout.writestr(zi, data)
-            written.add(name)
-        # 补齐「原本没有」的部件
-        for name, data in (
-            ("word/fontTable.xml", ft.encode("utf-8")),
-            ("word/_rels/fontTable.xml.rels", ft_rels.encode("utf-8")),
-            ("word/settings.xml", settings.encode("utf-8")),
-        ):
-            if name not in others and name not in written:
+                if name in new_parts:
+                    data = new_parts[name]
                 zi = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
                 zi.compress_type = zipfile.ZIP_DEFLATED
                 zout.writestr(zi, data)
+                written.add(name)
+            for name, data in new_parts.items():
+                if name in written:
+                    continue
+                zi = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
+                zi.compress_type = zipfile.ZIP_DEFLATED
+                zout.writestr(zi, data)
+                written.add(name)
+        # 补齐「原本没有」的部件
+            for name, data in (
+                ("word/fontTable.xml", ft.encode("utf-8")),
+                ("word/_rels/fontTable.xml.rels", ft_rels.encode("utf-8")),
+                ("word/settings.xml", settings.encode("utf-8")),
+            ):
+                if name not in others and name not in written:
+                    zi = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
+                    zi.compress_type = zipfile.ZIP_DEFLATED
+                    zout.writestr(zi, data)
 
-    os.replace(tmp, docx_path)
+        os.replace(tmp, docx_path)
+    finally:
+        tmp_dir.cleanup()
     return {
         "embedded": embedded,
         "skipped": skipped,
@@ -602,20 +682,23 @@ def verify_font_sha256(path: str) -> "tuple[bool, str]":
         (是否通过, 说明)。文件不在已知表内时返回 (True, "非内置字体，跳过哈希校验")
         ——自定义字体走 font import 时不应被误拒，供应链防线只针对内置三件套。
     """
-    import hashlib
-    import os
+    try:
+        data = _read_font_bytes(path)
+    except (OSError, ValueError) as exc:
+        return False, f"字体读取失败：{exc}"
+    return _verify_font_data_sha256(data, path)
 
+
+def _verify_font_data_sha256(data: bytes, path: str) -> "tuple[bool, str]":
+    """对已读字节校验；内置文件名及临时后缀统一 casefold。"""
     name = os.path.basename(path)
-    if name.endswith(".downloading"):     # 下载中临时文件，剥掉后缀再比对
+    if name.casefold().endswith(".downloading"):
         name = name[: -len(".downloading")]
-    expected = BUILTIN_FONT_SHA256.get(name)
+    expected = next((digest for filename, digest in BUILTIN_FONT_SHA256.items()
+                     if filename.casefold() == name.casefold()), None)
     if expected is None:
         return True, "非内置字体，跳过哈希校验"
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    actual = h.hexdigest()
+    actual = hashlib.sha256(data).hexdigest()
     if actual == expected:
         return True, "SHA256 一致"
     return False, f"SHA256 不匹配（期望 {expected[:16]}…，实际 {actual[:16]}…）"
@@ -719,7 +802,10 @@ def resolve_font_map() -> Dict[str, str]:
     不可嵌入或本就无需嵌入），控制整次扫描在秒级。
     """
     mapping: Dict[str, str] = {}
+    scanned = 0
     for root in font_search_dirs():
+        if scanned >= MAX_FONT_SCAN_FILES:
+            break
         is_system = root.replace("/", "\\").lower().endswith(
             ("\\fonts", "fonts")) and "gongwen" not in root.lower() \
             and "assets" not in root.lower() and ".gongwen-skill" not in root.lower()
@@ -734,6 +820,14 @@ def resolve_font_map() -> Dict[str, str]:
                 if os.path.splitext(fn)[1].lower() not in (".ttf", ".otf", ".ttc"):
                     continue
                 path = os.path.join(dirpath, fn)
+                scanned += 1
+                if scanned > MAX_FONT_SCAN_FILES:
+                    break
+                try:
+                    if os.path.getsize(path) > MAX_FONT_BYTES:
+                        continue
+                except OSError:
+                    continue
                 for name in _font_family_names(path):
                     mapping.setdefault(name, path)
     # 兜底：读不到 name 表时按内置文件名登记

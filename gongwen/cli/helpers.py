@@ -307,18 +307,16 @@ def build_output_name(input_path: "str | Path", convention: str, style: str | No
 
 
 def parse_config_overrides(raw: str) -> dict | None:
-    """解析 --config-overrides 参数值为 dict，空或无效时返回 None。"""
+    """解析显式配置；非法输入必须失败，不能按默认值悄悄出稿。"""
     if not raw or not raw.strip():
         return None
     try:
         data = json.loads(raw)
         if isinstance(data, dict):
             return data
-        print("警告: --config-overrides 不是有效 JSON 对象，已忽略", file=sys.stderr)
-        return None
+        raise ValueError("--config-overrides 必须是 JSON 对象")
     except json.JSONDecodeError as e:
-        print(f"警告: --config-overrides JSON 解析失败 ({e})，已忽略", file=sys.stderr)
-        return None
+        raise ValueError(f"--config-overrides JSON 解析失败：{e}") from e
 
 
 def load_rules_with_overrides(doc_type: str, overrides_raw: str) -> dict:

@@ -44,7 +44,39 @@ def _insert_before(new_para, reference_p, body) -> None:
     if reference_p is not None:
         body.insert(list(body).index(reference_p), new_para._element)
     else:
-        body.append(new_para._element)
+        from docx.oxml.ns import qn
+        sect_pr = body.find(qn('w:sectPr'))
+        if sect_pr is not None:
+            body.insert(list(body).index(sect_pr), new_para._element)
+        else:
+            body.append(new_para._element)
+
+
+def _mark_generated_para(para, marker: str) -> None:
+    """用专属 pStyle 标识本工具注入的段落，供幂等清理精确识别。"""
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    from engine.core.document._ppr import set_pPr_child
+    p_style = OxmlElement('w:pStyle')
+    p_style.set(qn('w:val'), marker)
+    set_pPr_child(para._element.get_or_add_pPr(), p_style)
+
+
+def _remove_generated_paras(body, prefix: str, *, from_end: bool = False) -> None:
+    """仅移除连续区域内的本工具段落，绝不按正文文本猜测。"""
+    from docx.oxml.ns import qn
+    children = list(body)
+    indices = range(len(children) - 1, -1, -1) if from_end else range(len(children))
+    for i in indices:
+        el = children[i]
+        if el.tag != qn('w:p'):
+            if el.tag == qn('w:sectPr'):
+                continue
+            break
+        style = el.find(f"{qn('w:pPr')}/{qn('w:pStyle')}")
+        if style is None or not (style.get(qn('w:val')) or '').startswith(prefix):
+            break
+        body.remove(el)
 
 
 def _atomic_save(doc, output_path: str) -> None:
@@ -57,6 +89,14 @@ def _atomic_save(doc, output_path: str) -> None:
     import tempfile as _tempfile
     import time as _time
     output_path = str(output_path)
+    # w:sectPr 是 body 的最后一个允许块级子元素，任何注入都不得把它顶到中间。
+    body = getattr(getattr(doc, 'element', None), 'body', None)
+    if body is not None:
+        from docx.oxml.ns import qn
+        sect_prs = [el for el in list(body) if el.tag == qn('w:sectPr')]
+        for sect_pr in sect_prs:
+            body.remove(sect_pr)
+            body.append(sect_pr)
     out_dir = _os.path.dirname(_os.path.abspath(output_path))
     tmp_fd, tmp_path = _tempfile.mkstemp(dir=out_dir, suffix='.tmp', prefix='.gongwen_')
     _os.close(tmp_fd)
@@ -162,6 +202,7 @@ def inject_header(output_path: str, header_config: dict) -> None:
         org_color = _hex_color(header_config.get('color'), 'E00000')
 
         body = doc.element.body
+        _remove_generated_paras(body, 'GongWenHeader')
         first_p = body.find(qn('w:p'))
 
         # 版心宽度（twips）——同时用于制表位与机关名自适应
@@ -180,6 +221,7 @@ def inject_header(output_path: str, header_config: dict) -> None:
 
         # 1. 发文机关标志：红色 方正小标宋简体 居中（最顶部）；超长机关名横向压缩保持一行
         p_org = doc.add_paragraph()
+        _mark_generated_para(p_org, 'GongWenHeaderOrg')
         p_org.alignment = WD_ALIGN_PARAGRAPH.CENTER
         run_org = p_org.add_run(org_name)
         set_run_font(run_org, org_font)
@@ -205,6 +247,7 @@ def inject_header(output_path: str, header_config: dict) -> None:
         # 2. 空行（版头与发文字号之间的间距）
         for _ in range(max(blank_lines, 0)):
             p_empty = doc.add_paragraph()
+            _mark_generated_para(p_empty, 'GongWenHeaderBlank')
             p_empty.paragraph_format.line_spacing = Pt(org_line)
             p_empty.paragraph_format.line_spacing_rule = WD_LINE_SPACING.EXACTLY
             _insert_before(p_empty, first_p, body)
@@ -213,6 +256,7 @@ def inject_header(output_path: str, header_config: dict) -> None:
         if doc_number and signer:
             # 同一段落：发文号左 + 制表位右 + 签发人右
             p_num = doc.add_paragraph()
+            _mark_generated_para(p_num, 'GongWenHeaderMeta')
             p_num.alignment = WD_ALIGN_PARAGRAPH.LEFT
             pf = p_num.paragraph_format
             pf.line_spacing = Pt(num_line)
@@ -238,6 +282,7 @@ def inject_header(output_path: str, header_config: dict) -> None:
         elif doc_number:
             # 仅有发文号：居中
             p_num = doc.add_paragraph()
+            _mark_generated_para(p_num, 'GongWenHeaderMeta')
             p_num.alignment = WD_ALIGN_PARAGRAPH.CENTER
             run_num = p_num.add_run(doc_number)
             set_run_font(run_num, BODY_FONT)
@@ -248,6 +293,7 @@ def inject_header(output_path: str, header_config: dict) -> None:
         elif signer:
             # 仅有签发人：右对齐
             p_signer = doc.add_paragraph()
+            _mark_generated_para(p_signer, 'GongWenHeaderMeta')
             p_signer.alignment = WD_ALIGN_PARAGRAPH.RIGHT
             run_signer = p_signer.add_run(f'签发人：{signer}')
             set_run_font(run_signer, BODY_FONT)
@@ -258,6 +304,7 @@ def inject_header(output_path: str, header_config: dict) -> None:
 
         # 4. 红色反线（底部边框）— 紧贴发文字号下方
         p_border = doc.add_paragraph()
+        _mark_generated_para(p_border, 'GongWenHeaderBorder')
         p_border.alignment = WD_ALIGN_PARAGRAPH.CENTER
         pPr = p_border._element.get_or_add_pPr()
         pBdr = OxmlElement('w:pBdr')
@@ -305,6 +352,7 @@ def inject_footer(output_path: str, footer_config: dict) -> None:
         from engine.core.document.font_utils import set_run_font, BODY_FONT
 
         doc = Document(output_path)
+        _remove_generated_paras(doc.element.body, 'GongWenFooter', from_end=True)
         cc = footer_config.get('cc', '')
         printer = footer_config.get('printer', '')
         print_date = footer_config.get('printDate', footer_config.get('print_date', ''))
@@ -327,6 +375,7 @@ def inject_footer(output_path: str, footer_config: dict) -> None:
                 remaining_lines = lines_per_page - last_page_paras
                 if remaining_lines < MIN_LINES_FOR_FOOTER:
                     page_break_para = doc.add_paragraph()
+                    _mark_generated_para(page_break_para, 'GongWenFooterBreak')
                     run_pb = page_break_para.add_run('')
                     br = OxmlElement('w:br')
                     br.set(qn('w:type'), 'page')
@@ -337,6 +386,7 @@ def inject_footer(output_path: str, footer_config: dict) -> None:
 
         def _add_border_para(border_size='8', border_color='000000'):
             p = doc.add_paragraph()
+            _mark_generated_para(p, 'GongWenFooterBorder')
             pPr = p._element.get_or_add_pPr()
             ind = OxmlElement('w:ind')
             ind.set(qn('w:left'), '0')
@@ -361,6 +411,7 @@ def inject_footer(output_path: str, footer_config: dict) -> None:
 
         # 1. 上分隔线（0.35mm 黑色实线），前置 200pt 间距将版记推到末页底部
         p_top_line = doc.add_paragraph()
+        _mark_generated_para(p_top_line, 'GongWenFooterTop')
         pPr_top = p_top_line._element.get_or_add_pPr()
         ind_top = OxmlElement('w:ind')
         ind_top.set(qn('w:left'), '0')
@@ -384,6 +435,7 @@ def inject_footer(output_path: str, footer_config: dict) -> None:
         # 2. 抄送行（三号仿宋，左空一字，悬挂缩进）
         if cc:
             p_cc = doc.add_paragraph()
+            _mark_generated_para(p_cc, 'GongWenFooterCc')
             p_cc.alignment = WD_ALIGN_PARAGRAPH.LEFT
             run_cc = p_cc.add_run(f'抄送：{cc}。')
             set_run_font(run_cc, BODY_FONT)
@@ -401,6 +453,7 @@ def inject_footer(output_path: str, footer_config: dict) -> None:
         # 3. 印发机关 + 印发日期（同一行，左右空一字，日期制表位推到最右）
         if printer or print_date:
             p_info = doc.add_paragraph()
+            _mark_generated_para(p_info, 'GongWenFooterInfo')
             p_info.alignment = WD_ALIGN_PARAGRAPH.LEFT
             pPr_info = p_info._element.get_or_add_pPr()
             ind_info = OxmlElement('w:ind')
@@ -457,6 +510,7 @@ def _add_page_run(para_elem, text: str, font_name: str, size_pt: float) -> None:
     rFonts.set(qn('w:eastAsia'), font_name)
     # GB/T 9704: 页码用4号半角宋体阿拉伯数字——数字(ascii)也用宋体，不用 Times New Roman
     rFonts.set(qn('w:ascii'), font_name)
+    rFonts.set(qn('w:hAnsi'), font_name)
     rPr.append(rFonts)
     sz = OxmlElement('w:sz')
     sz.set(qn('w:val'), str(int(size_pt * 2)))
@@ -512,6 +566,7 @@ def _apply_page_number_elements(para_elem, elements: list) -> None:
             rf2 = OxmlElement('w:rFonts')
             rf2.set(qn('w:eastAsia'), font_name)
             rf2.set(qn('w:ascii'), font_name)
+            rf2.set(qn('w:hAnsi'), font_name)
             rPr2.append(rf2)
             r2.append(rPr2)
             instr = OxmlElement('w:instrText')
@@ -533,6 +588,7 @@ def _apply_page_number_elements(para_elem, elements: list) -> None:
             rf4 = OxmlElement('w:rFonts')
             rf4.set(qn('w:eastAsia'), font_name)
             rf4.set(qn('w:ascii'), font_name)
+            rf4.set(qn('w:hAnsi'), font_name)
             rPr4.append(rf4)
             sz4 = OxmlElement('w:sz')
             sz4.set(qn('w:val'), str(int(size_pt * 2)))
@@ -561,7 +617,10 @@ def _inject_even_page_footer_direct(output_path: str, fmt: str, font_name: str, 
     """
     import zipfile
     import io
-    from lxml import etree
+    import posixpath
+    import re
+    import lxml.etree as etree
+    from engine.core.document.ooxml_parser import parse_xml
 
     even_ftr_xml = (
         '<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
@@ -575,92 +634,149 @@ def _inject_even_page_footer_direct(output_path: str, fmt: str, font_name: str, 
     elems = _build_page_number_xml(fmt, font_name, size_pt)
     _apply_page_number_elements(even_p, elems)
 
-    even_rid = 'rIdFtrEven'
     buf = io.BytesIO()
     with zipfile.ZipFile(output_path, 'r') as zin:
-        with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as zout:
-            for item in zin.infolist():
-                # I14 修复：ZIP 炸弹防护——限制单文件解压大小与压缩比
-                if item.file_size > 50 * 1024 * 1024:  # 单文件解压上限 50MB
-                    raise ValueError(f"ZIP 条目过大，拒绝处理: {item.filename} ({item.file_size} bytes)")
-                if item.compress_size > 0 and item.file_size / item.compress_size > 100:
-                    raise ValueError(f"ZIP 条目压缩比异常（疑似炸弹），拒绝处理: {item.filename}")
-                data = zin.read(item.filename)
-                if item.filename == 'word/document.xml':
-                    root = etree.fromstring(data)
-                    ns_w = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
-                    ns_r = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
-                    # I19 幂等：先移除所有已有的 even footerReference，避免重复累积
-                    for sp in root.findall('.//{%s}sectPr' % ns_w):
-                        for ref in list(sp.findall('{%s}footerReference' % ns_w)):
-                            if ref.get('{%s}type' % ns_w) == 'even':
-                                sp.remove(ref)
-                    # NS11 修复：动态分配偶数页页脚关系 ID，避免与已有 ID 冲突
-                    used_ids = {ref.get('{%s}id' % ns_r) for sp in root.findall('.//{%s}sectPr' % ns_w)
-                                for ref in sp.findall('{%s}footerReference' % ns_w)}
-                    n = 0
-                    while even_rid in used_ids:
-                        n += 1
-                        even_rid = f'rIdFtrEven{n}'
-                    for sp in root.findall('.//{%s}sectPr' % ns_w):
-                        even_fr = etree.SubElement(sp, '{%s}footerReference' % ns_w)
-                        even_fr.set('{%s}type' % ns_w, 'even')
-                        even_fr.set('{%s}id' % ns_r, even_rid)
-                        for i, child in enumerate(sp):
-                            tag = child.tag.split('}')[1] if '}' in child.tag else child.tag
-                            if tag == 'footerReference' and child.get('{%s}type' % ns_w) == 'default':
-                                sp.remove(even_fr)
-                                sp.insert(i + 1, even_fr)
-                                break
-                    zout.writestr(item.filename,
-                                  etree.tostring(root, xml_declaration=True, encoding='UTF-8', standalone=True))
-                elif item.filename == 'word/settings.xml':
-                    root = etree.fromstring(data)
-                    ns_w = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
-                    existing = root.find('{%s}evenAndOddHeaders' % ns_w)
-                    if existing is None:
-                        eo = etree.SubElement(root, '{%s}evenAndOddHeaders' % ns_w)
-                        root.insert(0, eo)
-                    zout.writestr(item.filename,
-                                  etree.tostring(root, xml_declaration=True, encoding='UTF-8', standalone=True))
-                elif item.filename == 'word/_rels/document.xml.rels':
-                    # I15 修复：结构化 XML 编辑（替代纯文本替换，避免破坏结构）
-                    rel_root = etree.fromstring(data)
-                    rel_ns = 'http://schemas.openxmlformats.org/package/2006/relationships'
-                    # I19 幂等：清理本工具遗留的偶数页页脚关系（rIdFtrEven / rIdFtrEvenN），
-                    # 避免残留关系堆积；再按实际 even_rid 写入唯一关系
-                    for rel in list(rel_root):
-                        rid = rel.get('Id') or ''
-                        if rid == 'rIdFtrEven' or rid.startswith('rIdFtrEven'):
-                            rel_root.remove(rel)
-                    rel = etree.SubElement(rel_root, '{%s}Relationship' % rel_ns)
-                    rel.set('Id', even_rid)
-                    rel.set('Type', 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer')
-                    rel.set('Target', 'footer2.xml')
-                    zout.writestr(item.filename,
-                                  etree.tostring(rel_root, xml_declaration=True, encoding='UTF-8', standalone=True))
-                elif item.filename == 'word/footer2.xml':
-                    # I19 幂等：跳过旧 footer2.xml，避免 ZIP 出现重复条目
+        infos = zin.infolist()
+        entries = {}
+        for item in infos:
+            if item.file_size > 50 * 1024 * 1024:
+                raise ValueError(f"ZIP 条目过大，拒绝处理: {item.filename} ({item.file_size} bytes)")
+            if item.compress_size > 0 and item.file_size / item.compress_size > 100:
+                raise ValueError(f"ZIP 条目压缩比异常（疑似炸弹），拒绝处理: {item.filename}")
+            entries[item.filename] = zin.read(item.filename)
+
+        ns_w = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+        ns_r = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+        rel_ns = 'http://schemas.openxmlformats.org/package/2006/relationships'
+        footer_type = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer'
+        root = parse_xml(entries['word/document.xml'])
+        rel_root = parse_xml(entries['word/_rels/document.xml.rels'])
+        relationships = {rel.get('Id'): rel for rel in rel_root}
+        sect_prs = list(root.iter(f'{{{ns_w}}}sectPr'))
+        if not sect_prs:
+            raise ValueError('文档缺少 sectPr，拒绝注入偶数页页码')
+
+        # 只沿用 even footerReference 实际指向的关系；绝不按 rId 前缀删除。
+        even_rid = None
+        even_target = None
+        for sp in sect_prs:
+            for ref in sp.findall(f'{{{ns_w}}}footerReference'):
+                if ref.get(f'{{{ns_w}}}type') != 'even':
                     continue
-                elif item.filename == '[Content_Types].xml':
-                    # 必须给 /word/footer2.xml 补 Override：只靠 Default Extension="xml"
-                    # 的 application/xml 类型，Word 会判定包结构非法、报"文件可能已经损坏"
-                    # （实测：同一文档仅补这一条 Override 即可正常打开）
-                    ct_root = etree.fromstring(data)
-                    ct_ns = 'http://schemas.openxmlformats.org/package/2006/content-types'
-                    if not any(e.get('PartName') == '/word/footer2.xml' for e in ct_root):
-                        ov = etree.SubElement(ct_root, '{%s}Override' % ct_ns)
-                        ov.set('PartName', '/word/footer2.xml')
-                        ov.set('ContentType',
-                               'application/vnd.openxmlformats-officedocument.'
-                               'wordprocessingml.footer+xml')
-                    zout.writestr(item.filename,
-                                  etree.tostring(ct_root, xml_declaration=True,
-                                                 encoding='UTF-8', standalone=True))
-                else:
-                    zout.writestr(item.filename, data)
-            zout.writestr('word/footer2.xml',
-                          etree.tostring(even_ftr, xml_declaration=True, encoding='UTF-8', standalone=True))
+                rel = relationships.get(ref.get(f'{{{ns_r}}}id'))
+                if rel is not None and rel.get('Type') == footer_type and not rel.get('TargetMode'):
+                    target = posixpath.normpath(posixpath.join('word', rel.get('Target') or ''))
+                    if re.fullmatch(r'word/[^/]+\.xml', target):
+                        even_rid, even_target = rel.get('Id'), target
+                        break
+            if even_rid:
+                break
+
+        if even_rid is None:
+            used = set(relationships)
+            n = 1
+            while f'rId{n}' in used:
+                n += 1
+            even_rid = f'rId{n}'
+            rel = etree.SubElement(rel_root, f'{{{rel_ns}}}Relationship')
+            rel.set('Id', even_rid)
+            rel.set('Type', footer_type)
+        else:
+            rel = relationships[even_rid]
+
+        if even_target is None:
+            n = 1
+            while f'word/footer{n}.xml' in entries:
+                n += 1
+            even_target = f'word/footer{n}.xml'
+            rel.set('Target', f'footer{n}.xml')
+
+        # 已存在的偶数页页脚只替换 PAGE 域所在段，其他文本/域/图片原样保留。
+        if even_target in entries:
+            even_ftr = parse_xml(entries[even_target])
+            paragraphs = list(even_ftr.iter(f'{{{ns_w}}}p'))
+            page_paras = []
+            for p in paragraphs:
+                instruction = ' '.join(
+                    [(e.get(f'{{{ns_w}}}instr') or '') for e in p.iter(f'{{{ns_w}}}fldSimple')]
+                    + [(e.text or '') for e in p.iter(f'{{{ns_w}}}instrText')])
+                if re.search(r'(?<![A-Z])PAGE(?![A-Z])', instruction.upper()):
+                    remainder = re.sub(r'\b(?:PAGE|NUMPAGES)\b|\\[*]\s*MERGEFORMAT',
+                                       '', instruction, flags=re.I).strip(' ;')
+                    if remainder:
+                        raise ValueError(f'偶数页页脚 PAGE 域与其他域混排，拒绝覆盖: {remainder}')
+                    page_paras.append(p)
+            if page_paras:
+                even_p = page_paras[0]
+                for extra in page_paras[1:]:
+                    extra.getparent().remove(extra)
+            else:
+                even_p = next((p for p in paragraphs
+                               if not ''.join(p.itertext()).strip()), None)
+                if even_p is None:
+                    even_p = etree.SubElement(even_ftr, f'{{{ns_w}}}p')
+            for child in list(even_p):
+                if child.tag != f'{{{ns_w}}}pPr':
+                    even_p.remove(child)
+            p_pr = even_p.find(f'{{{ns_w}}}pPr')
+            if p_pr is None:
+                p_pr = etree.Element(f'{{{ns_w}}}pPr')
+                even_p.insert(0, p_pr)
+            for tag, attrs in (
+                    ('ind', {f'{{{ns_w}}}left': '280'}),
+                    ('jc', {f'{{{ns_w}}}val': 'left'})):
+                old = p_pr.find(f'{{{ns_w}}}{tag}')
+                if old is not None:
+                    p_pr.remove(old)
+                el = etree.SubElement(p_pr, f'{{{ns_w}}}{tag}')
+                for key, value in attrs.items():
+                    el.set(key, value)
+            _apply_page_number_elements(even_p, elems)
+
+        for sp in sect_prs:
+            for ref in list(sp.findall(f'{{{ns_w}}}footerReference')):
+                if ref.get(f'{{{ns_w}}}type') == 'even':
+                    sp.remove(ref)
+            even_fr = etree.Element(f'{{{ns_w}}}footerReference')
+            even_fr.set(f'{{{ns_w}}}type', 'even')
+            even_fr.set(f'{{{ns_r}}}id', even_rid)
+            refs = [i for i, child in enumerate(sp)
+                    if child.tag in (f'{{{ns_w}}}headerReference', f'{{{ns_w}}}footerReference')]
+            sp.insert((max(refs) + 1) if refs else 0, even_fr)
+
+        entries['word/document.xml'] = etree.tostring(
+            root, xml_declaration=True, encoding='UTF-8', standalone=True)
+        entries['word/_rels/document.xml.rels'] = etree.tostring(
+            rel_root, xml_declaration=True, encoding='UTF-8', standalone=True)
+        if 'word/settings.xml' in entries:
+            settings = parse_xml(entries['word/settings.xml'])
+            if settings.find(f'{{{ns_w}}}evenAndOddHeaders') is None:
+                settings.insert(0, etree.Element(f'{{{ns_w}}}evenAndOddHeaders'))
+            entries['word/settings.xml'] = etree.tostring(
+                settings, xml_declaration=True, encoding='UTF-8', standalone=True)
+
+        ct_root = parse_xml(entries['[Content_Types].xml'])
+        ct_ns = 'http://schemas.openxmlformats.org/package/2006/content-types'
+        part_name = '/' + even_target
+        if not any(e.get('PartName') == part_name for e in ct_root):
+            ov = etree.SubElement(ct_root, f'{{{ct_ns}}}Override')
+            ov.set('PartName', part_name)
+            ov.set('ContentType', 'application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml')
+        entries['[Content_Types].xml'] = etree.tostring(
+            ct_root, xml_declaration=True, encoding='UTF-8', standalone=True)
+        entries[even_target] = etree.tostring(
+            even_ftr, xml_declaration=True, encoding='UTF-8', standalone=True)
+
+        with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as zout:
+            written = set()
+            for item in infos:
+                if item.filename in written:
+                    continue
+                written.add(item.filename)
+                zout.writestr(item.filename, entries[item.filename])
+            for name, data in entries.items():
+                if name not in written:
+                    zout.writestr(name, data)
 
     # I10 修复：原子写入（先写临时文件再 os.replace，崩溃不产生半写文件）
     import tempfile
@@ -740,6 +856,16 @@ def inject_page_number(output_path: str, page_number_config: dict) -> None:
         if is_odd_even:
             doc.settings.odd_and_even_pages_header_footer = True
 
+        def _field_instruction(p_el) -> str:
+            parts = []
+            for fld in p_el.iter(qn('w:fldSimple')):
+                parts.append(fld.get(qn('w:instr')) or '')
+            for instr in p_el.iter(qn('w:instrText')):
+                parts.append(instr.text or '')
+            return ' '.join(parts)
+
+        import re as _re
+        processed_footer_parts = set()
         for section in doc.sections:
             try:
                 footer = section.footer
@@ -747,9 +873,42 @@ def inject_page_number(output_path: str, page_number_config: dict) -> None:
                 footer = None
             if footer is None:
                 continue
-            for p in list(footer.paragraphs):
-                p._element.getparent().remove(p._element)
-            para = footer.add_paragraph()
+            part_key = str(footer.part.partname)
+            if part_key in processed_footer_parts:
+                continue
+            processed_footer_parts.add(part_key)
+
+            para = None
+            page_paras = []
+            for candidate in footer.paragraphs:
+                instruction = _field_instruction(candidate._element)
+                if _re.search(r'(?<![A-Z])PAGE(?![A-Z])', instruction.upper()):
+                    page_paras.append((candidate, instruction))
+            if page_paras:
+                # 一个段落中混有 DATE 等其他域时不能整段替换，显式拒绝以保住内容。
+                for candidate, instruction in page_paras:
+                    remainder = _re.sub(
+                        r'\b(?:PAGE|NUMPAGES)\b|\\[*]\s*MERGEFORMAT',
+                        '', instruction, flags=_re.I).strip(' ;')
+                    if remainder:
+                        raise ValueError(
+                            f'页脚 {part_key} 的 PAGE 域与其他域混排，拒绝覆盖: {remainder}')
+                para = page_paras[0][0]
+                for extra, _ in page_paras[1:]:
+                    # 这些段落均已明确识别为 PAGE 域，可去重而不触及其他页脚段。
+                    extra._element.getparent().remove(extra._element)
+            else:
+                # 没有 PAGE 域时只复用真正空白段，保留其他 footer 段落、表格和图片。
+                para = next((p for p in footer.paragraphs
+                             if not p.text.strip() and not _field_instruction(p._element)
+                             and not list(p._element.iter(qn('w:drawing')))
+                             and not list(p._element.iter(qn('w:pict')))), None)
+                if para is None:
+                    para = footer.add_paragraph()
+
+            for child in list(para._element):
+                if child.tag != qn('w:pPr'):
+                    para._element.remove(child)
             pPr = para._element.get_or_add_pPr()
             align_map = {'center': 'center', 'left': 'left', 'right': 'right'}
             jc = OxmlElement('w:jc')

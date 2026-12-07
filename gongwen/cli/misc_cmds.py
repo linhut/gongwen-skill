@@ -19,6 +19,15 @@ from pathlib import Path
 _logger = logging.getLogger(__name__)
 
 
+def _clear_rule_caches() -> None:
+    """规则落盘后同时清理 manager 进程缓存和 RuleEngine 实例缓存。"""
+    from engine.core.rules.manager import clear_rules_cache
+    from engine.core.rules.engine import RuleEngine
+
+    clear_rules_cache()
+    RuleEngine().clear_cache()
+
+
 def cmd_rule_export(args):
     """导出某类型的合并规则（默认 YAML，--json 输出 JSON）。"""
     from engine.core.rules.manager import load_rules_merged
@@ -76,6 +85,7 @@ def cmd_rule_import(args):
     source = args.source or "user"
     ok = save_rule(key, content, source)
     if ok:
+        _clear_rule_caches()
         print(f"规则已保存: {key} ({source})")
     else:
         print("错误：保存失败", file=sys.stderr)
@@ -146,7 +156,8 @@ def cmd_audit(args):
         for r in p.runs:
             if not r.text.strip():
                 continue
-            rPr = r._element.find(f'{ns}rPr') if hasattr(r, '_element') else None
+            element = getattr(r, '_element', None)
+            rPr = element.find(f'{ns}rPr') if element is not None else None
             if rPr is None:
                 continue
             strike = rPr.find(f'{ns}strike')
@@ -223,6 +234,7 @@ def cmd_style_learn(args):
     out_path = USER_RULES_DIR / f"{template_name}.yaml"
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(yaml_text, encoding="utf-8")
+    _clear_rule_caches()
 
     print()
     print(f"✅ 自定义模板已生成: {out_path}")

@@ -111,6 +111,8 @@ def _fetch_channel(name: str, url: str | None, timeout: int) -> tuple[str, bool,
     if name == "PyPI":
         ok, val = _latest_version_from_pypi(timeout=timeout)
     else:
+        if not url:
+            return name, False, "缺少更新地址"
         ok, val = _latest_tag_from_remote(url, timeout=timeout)
     return name, ok, val
 
@@ -191,7 +193,22 @@ def cmd_check_update(args):
         print(f"{'─' * 50}")
 
     if ok_count == 0:
-        if not use_json:
+        if use_json:
+            print(_json.dumps({
+                "success": False,
+                "local_version": local_ver,
+                "reachable_channels": 0,
+                "error": {
+                    "code": "update_channels_unavailable",
+                    "message": "全部更新渠道均不可达，无法确认本地是否为最新版本",
+                },
+                "channels": {name: {"reachable": False, "version": None}
+                             for name in _JUDGMENT_CHANNELS},
+                "mirrors": _GIT_MIRRORS,
+                "elapsed_seconds": round(time.time() - t0, 1),
+                "dns_diagnosis": dns_diag,
+            }, ensure_ascii=False, indent=2))
+        else:
             print("❌ 全部渠道均不可达（无 git 或网络受限）")
             print("   ⚠️ 版本自检因无法访问远程而跳过，本地版本可能不是最新")
             print("   💡 拉取地址：")

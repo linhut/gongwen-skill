@@ -40,26 +40,31 @@ def cmd_render(args):
     fmt = getattr(args, "format", "jpeg") or "jpeg"
     pages = getattr(args, "pages", "") or ""
 
+    def fail(message, code=1):
+        if getattr(args, "json", False):
+            print(json.dumps({"success": False,
+                              "error": {"code": "render_failed", "message": message}},
+                             ensure_ascii=False))
+        else:
+            print(f"错误：{message}", file=sys.stderr)
+        return code
+
     if not input_path:
-        print("错误：请提供输入 .docx 路径，例如：python -m gongwen render 公文.docx", file=sys.stderr)
-        return 2
+        return fail("请提供输入 .docx 路径，例如：python -m gongwen render 公文.docx", 2)
 
     try:
         from engine.docx_to_image import docx_to_image
     except Exception as e:
-        print(f"错误：docx_to_image 导入失败: {e}", file=sys.stderr)
-        return 1
+        return fail(f"docx_to_image 导入失败: {e}")
 
     try:
         images = docx_to_image(
             input_path, outdir, dpi=dpi, fmt=fmt, pages=pages,
         )
     except FileNotFoundError as e:
-        print(f"错误：文件不存在 - {e}", file=sys.stderr)
-        return 1
+        return fail(f"文件不存在 - {e}")
     except Exception as e:
-        print(f"错误：渲染失败 - {e}", file=sys.stderr)
-        return 1
+        return fail(f"渲染失败 - {e}")
 
     if getattr(args, "json", False):
         print(json.dumps({

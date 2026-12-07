@@ -8,7 +8,7 @@
 """
 from __future__ import annotations
 import re
-from typing import List, Dict, Optional, Tuple
+from typing import List, Dict, Optional, Tuple, Any
 from engine.core.document.models import DocumentModel, Paragraph
 from engine.utils.logger import logger
 
@@ -61,7 +61,7 @@ class DocumentStructureAnalyzer:
             "decisions": ["决定", "会议决定", "形成决议", "一致同意"]
         }
 
-    def analyze(self, model: DocumentModel) -> Dict[str, any]:
+    def analyze(self, model: DocumentModel) -> Dict[str, Any]:
         """
         分析文档结构
 

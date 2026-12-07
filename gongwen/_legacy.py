@@ -16,7 +16,7 @@ from gongwen.cli.helpers import (
     parse_config_overrides as _parse_config_overrides,
     load_rules_with_overrides as _load_rules_with_overrides,
 )
-__version__ = "2.31.0"
+__version__ = "2.32.0"
 # 版本号应与 gongwen/__init__.py 保持一致，每次发版同步更新
 """
 中文公文全流程处理专家 —— 基于 GB/T 9704《党政机关公文格式》国家标准。
@@ -287,17 +287,21 @@ def cmd_optimize(args):
     p1 = [i for i in issues if i.severity == "P1"]
     p2 = [i for i in issues if i.severity == "P2"]
 
-    # 版式配置预读（失败不阻断主流程）
+    # 版式配置只解析一次；显式指定但不可读时，在任何输出前失败。
     layout_parts: list = []
+    layout_config: dict = {}
     if getattr(args, "layout", None):
         try:
-            lc = json.loads(Path(args.layout).read_text(encoding="utf-8"))
-            layout_parts = [k for k in ("header", "footer", "page_number") if k in lc]
+            layout_config = json.loads(Path(args.layout).read_text(encoding="utf-8"))
+            if not isinstance(layout_config, dict):
+                raise ValueError("版式配置必须是 JSON 对象")
+            layout_parts = [k for k in ("header", "footer", "page_number") if k in layout_config]
         except (OSError, ValueError) as e:  # 读文件失败 / JSON 非法（审计 P1-B 收窄）
-            print(f"  ⚠️ 版式配置读取失败（{e}），跳过版式注入", file=sys.stderr)
+            print(f"  ❌ 版式配置读取失败（{e}），未生成输出", file=sys.stderr)
             from engine.diagnostics import add as _diag_add
-            _diag_add("layout_config_read_failed", "版式配置读取失败，跳过版式注入",
+            _diag_add("layout_config_read_failed", "版式配置读取失败，未生成输出",
                       file=str(args.layout), error=str(e)[:100])
+            return 2
 
     result = {
         "command": "optimize",
@@ -359,7 +363,16 @@ def cmd_optimize(args):
 
     # === 执行模式 ===
     selected = args.selected_rules.split(",") if args.selected_rules else None
-    _, fixed = engine.check_and_fix(model, doc_type, selected)
+    try:
+        _, fixed = engine.check_and_fix(model, doc_type, selected)
+    except ValueError as exc:
+        print(f"❌ 规则选择/执行参数错误：{exc}", file=sys.stderr)
+        return 2
+    fix_stats = engine.get_last_fix_stats()
+    if fix_stats["errors"]:
+        print(f"❌ 有 {fix_stats['errors']} 条规则修复失败，已停止生成以避免不完整输出",
+              file=sys.stderr)
+        return 1
     # 清理路径 B 遗留的修改说明段落和删除线标记（确保干净成品）
     from engine.core.document.modifier import clean_path_b_markers, bold_first_sentence_of_body
     cleaned = clean_path_b_markers(fixed)
@@ -383,14 +396,17 @@ def cmd_optimize(args):
         _diag_add("blank_lines_failed", "补空行步骤失败，已跳过", error=str(e)[:100])
     generate_docx(fixed, str(out), no_ai_declaration=getattr(args, "remove_ai_declaration", False))
 
-    result["fixed"] = len(issues)
+    result["fixed"] = fix_stats["applied"]
+    result["fix_skipped"] = fix_stats["skipped"]
+    result["fix_errors"] = fix_stats["errors"]
     result["cleaned"] = cleaned
     result["bolded"] = n_bold
     result["blank_lines"] = n_blank
 
     if not is_json:
         print(f"✅ 优化完成: {out}")
-        print(f"  修复 {len(issues)} 项 (P0:{len(p0)}, P1:{len(p1)}, P2:{len(p2)})")
+        print(f"  实际修复 {fix_stats['applied']} 项；跳过 {fix_stats['skipped']} 项；"
+              f"失败 {fix_stats['errors']} 项（原检查 P0:{len(p0)}, P1:{len(p1)}, P2:{len(p2)}）")
         if cleaned:
             print(f"  清理 {cleaned} 处路径B标记")
         if n_bold:
@@ -401,7 +417,7 @@ def cmd_optimize(args):
             print("  AI声明段: 已移除（--remove-ai-declaration）")
 
     if getattr(args, "layout", None):
-        layout = json.loads(Path(args.layout).read_text(encoding="utf-8"))
+        layout = layout_config
         from engine.inject import inject_header, inject_footer, inject_page_number
         if layout.get("header"):
             inject_header(str(out), layout["header"])
@@ -453,7 +469,9 @@ def cmd_optimize(args):
     if is_json:
         print(json.dumps(result, ensure_ascii=False, indent=2))
 
-    # 验证闭环失败（存在 P0）→ 退出码非 0，供 Agent 判断交付质量
+    # 验证异常或存在 P0 都非零，供 Agent 判断交付质量
+    if result.get("verify_executed") and not result.get("verified"):
+        return 1
     if result.get("verified") and (result.get("verify_p0") or 0) > 0:
         return 1
     return 0
@@ -792,6 +810,7 @@ def _md2docx_inline_signature(model, insert_pos, typo, signer, doc_date):
         return insert_pos, False
 
     # 署名段前补足 2 个空行（GB/T 9704 落款区 P10）
+    insert_pos = _body_end
     _first_sig = _inline_sig_idxs[0]
     _blanks = 0
     _j = _first_sig - 1
@@ -1037,12 +1056,19 @@ def cmd_md2docx(args):
     )
     from engine.core.document.modifier import convert_markdown
 
+    def _load_generation_rules(kind: str):
+        """仅 md2docx 保留显式警告的通用规则回退；路径穿越在 manager 已拒绝。"""
+        from engine.core.rules.loader import list_available_types
+        if kind not in list_available_types():
+            _warn_unknown_doc_type(kind)
+            kind = ""
+        return _load_rules_with_overrides(kind, getattr(args, "config_overrides", ""))
+
     # 解析参数
     doc_type = args.doc_type or "notice"
-    _warn_unknown_doc_type(doc_type)  # 审计 P1-C：未知文种回退不再只走 stderr/静默
 
     # 加载规则（含 DSH 配置覆盖）
-    rules = _load_rules_with_overrides(doc_type, getattr(args, "config_overrides", ""))
+    rules = _load_generation_rules(doc_type)
     _rules_loaded_for = doc_type
 
     # 读取输入 + 解析 Front Matter（FIX-C001 剥 BOM；拆分见上方 _md2docx_* 子函数）
@@ -1052,7 +1078,7 @@ def cmd_md2docx(args):
     # v2.18 修复：Front Matter 的 doc_type 在规则加载之后才解析，此前被静默忽略
     # （`doc_type: speech` 仍按 notice 排版，朗读件大字号失效）→ 类型变化即重载规则
     if doc_type != _rules_loaded_for:
-        rules = _load_rules_with_overrides(doc_type, getattr(args, "config_overrides", ""))
+        rules = _load_generation_rules(doc_type)
         _rules_loaded_for = doc_type
 
     # 加载规则获取页边距等
@@ -1062,7 +1088,7 @@ def cmd_md2docx(args):
     typo = _md2docx_typography(rules)
 
     # 使用统一的解析工具（跨模块#3 修复：消除重复 _parse_margin/_parse_cm 实现）
-    from utils.parse import parse_mm
+    from engine.utils.parse import parse_mm
 
     # 构建 DocumentModel（改动1/10：页边距与页眉页脚距离取自 _common.yaml page_setup 配置）
     page_setup_cfg = rules.get("page_setup", {})

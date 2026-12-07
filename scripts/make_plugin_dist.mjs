@@ -2,15 +2,14 @@
 /**
  * 生成 DSH 插件副本（可分发目录 / zip）。
  *
- * 为什么需要这个脚本：仓库 `.gitattributes` 里 `assets/ export-ignore`（字体 11MB
- * 故意不进 git archive / npm 包），所以 `git archive` 出来的副本只有 2MB，缺
- * assets/fonts 会导致首次用字体时联网下载——内网直接卡死。手动 `cp -r assets`
- * 又容易漏、容易忘，且每次发布的清单要跟 package.json 的 `files` 白名单一致。
+ * 为什么需要这个脚本：仓库 `.gitattributes` 里 `assets/ export-ignore`，手动复制
+ * 容易漏模板，且每次发布的清单要跟 package.json 的 `files` 白名单一致。
+ * 授权不明的字体不得进入分发产物；只额外复制 assets/templates。
  *
  * 本脚本固化这一流程：
  *   1. 读 package.json 的 `files` 白名单（发布清单的单一真源）
  *   2. 只取 git 里确实存在的路径做 `git archive`
- *   3. 单独补 `assets/`（字体 + 模板）
+ *   3. 单独补 `assets/templates`
  *   4. 逐项校验关键文件，缺一即失败退出（避免"发布出去才发现少了东西"）
  *   5. 可选打成 zip，供本机安装 / 内网分发
  *
@@ -65,7 +64,7 @@ for (const entry of wanted) {
   else missing.push(clean);
 }
 if (missing.length) {
-  console.warn(`⚠️  package.json files 中这些路径 git 里没有（已跳过）：${missing.join(', ')}`);
+  throw new Error(`package.json files 白名单存在未跟踪/缺失路径：${missing.join(', ')}`);
 }
 if (!archivePaths.length) throw new Error('package.json files 白名单一个都没命中，检查仓库状态');
 
@@ -90,10 +89,11 @@ if (extract.status !== 0) {
 }
 fs.rmSync(tarFile, { force: true });
 
-// ---- 3. 单独补 assets/（export-ignore，git archive 拿不到）--------------
+// ---- 3. 只补模板（export-ignore，git archive 拿不到）----------------------
 const assetsSrc = path.join(ROOT, 'assets');
-if (!fs.existsSync(assetsSrc)) throw new Error('仓库里没有 assets/ 目录，无法补齐字体与模板');
-fs.cpSync(assetsSrc, path.join(outDir, 'assets'), { recursive: true });
+const templatesSrc = path.join(assetsSrc, 'templates');
+if (!fs.existsSync(templatesSrc)) throw new Error('仓库里没有 assets/templates 目录，无法补齐模板');
+fs.cpSync(templatesSrc, path.join(outDir, 'assets', 'templates'), { recursive: true });
 
 // ---- 4. 校验清单 --------------------------------------------------------
 const checks = [
@@ -106,7 +106,7 @@ const checks = [
   ['engine/font_embed.py', '字体嵌入模块'],
   ['engine/templates', '内置模板目录'],
   ['rules/official', '规则目录'],
-  ['assets/fonts', '字体目录'],
+  ['assets/templates', '模板目录'],
   ['references', '渐进加载操作手册目录（SKILL.md 拆分件，v2.25）'],
 ];
 const problems = [];
@@ -114,10 +114,9 @@ for (const [rel, label] of checks) {
   if (!fs.existsSync(path.join(outDir, rel))) problems.push(`${label} 缺失：${rel}`);
 }
 
-const fontFiles = fs.existsSync(path.join(outDir, 'assets', 'fonts'))
-  ? fs.readdirSync(path.join(outDir, 'assets', 'fonts')).filter((f) => /\.(ttf|otf|ttc)$/i.test(f))
-  : [];
-if (fontFiles.length < 3) problems.push(`assets/fonts 只有 ${fontFiles.length} 个字体文件（应 ≥3）`);
+if (fs.existsSync(path.join(outDir, 'assets', 'fonts'))) {
+  problems.push('授权不明字体不得打包：assets/fonts');
+}
 
 const ruleCount = fs.existsSync(path.join(outDir, 'rules', 'official'))
   ? fs.readdirSync(path.join(outDir, 'rules', 'official')).filter((f) => f.endsWith('.yaml')).length
@@ -160,7 +159,7 @@ if (problems.length) {
 }
 
 console.log(`✅ 插件副本已生成：${outDir}`);
-console.log(`   版本 ${version}  体积 ${sizeMB} MB  字体 ${fontFiles.length} 个  规则 ${ruleCount} 个`);
+console.log(`   版本 ${version}  体积 ${sizeMB} MB  规则 ${ruleCount} 个`);
 
 // ---- 5. 可选打 zip ------------------------------------------------------
 if (wantZip) {

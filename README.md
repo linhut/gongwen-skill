@@ -39,7 +39,7 @@ Licensed under the MIT License. See the LICENSE file for details.
 
 ```bash
 pip install gongwen-skill            # 最简：直接从 PyPI 装（Python 3.10+）
-python -m gongwen --version          # 验证，应显示 v2.31.0
+python -m gongwen --version          # 验证，应显示 v2.32.0
 python -m gongwen font install       # 装标准字体（方正小标宋/仿宋/楷体）
 ```
 
@@ -221,7 +221,7 @@ pip uninstall gongwen-skill      # 或卸载 pip 副本，只留源码
 | 场景 | 用什么 | 说明 |
 |------|--------|------|
 | 本机正常用 | **什么都不用做** | 直接生成/排版，用本机字体 |
-| 老电脑/缺字体的机器 | `font install` | 从内置或 Release 下载安装 3 个标准字体（见下方） |
+| 老电脑/缺字体的机器 | `font import` + `font install` | 从合法取得的本地字体导入并安装，不自动下载 |
 | 文档要发给别人 | `--embed-fonts` | 把用到的字符子集嵌进 docx，收文方不装字体也不走样（见下方） |
 
 **标准字体**（GB/T 9704 排版所需，可选安装）：
@@ -233,9 +233,9 @@ pip uninstall gongwen-skill      # 或卸载 pip 副本，只留源码
 | 楷体_GB2312 | 二级标题 | 3.9 MB |
 
 **安装方式**（仅本机缺字体时需要）：
-- **git clone 用户**：字体文件在 `assets/fonts/` 中，直接安装
-- **pip / npm 用户**：字体不打包进 pip/npm 包（11 MB），`font install` 会自动从本项目 [Release 附件](https://github.com/linhut/gongwen-skill/releases)（`gongwen-fonts.zip`，主源 latest / 备源固定 tag）下载到 `~/.gongwen-skill/fonts/` 缓存并经 SHA256 供应链校验后安装
-- **内网 / 无外网用户**：把字体文件拷到任意目录，`font import --from <目录>` 导入缓存，之后 `install` 与 `--embed-fonts` 都能取到；也可直接从 [Releases](https://github.com/linhut/gongwen-skill/releases) 下载 `gongwen-fonts.zip` 解压后导入
+- **所有用户**：从操作系统已有字体、单位合法提供的字体包或厂商授权渠道取得字体文件，再运行 `font import --from <目录>` 导入缓存；`install` 只安装本机/缓存已有字体，**不再自动下载**
+- **内网 / 无外网用户**：把合法字体文件拷到任意目录后导入即可；导入、安装和嵌入读取边界均复核 SHA256，缓存被篡改不会直接信任
+- **授权说明**：v2.32 起当前源码、PyPI/npm 和新 Release 均不再分发第三方字体文件。历史 Release 及其附件仅用于旧版本研究，不作为新的字体授权来源；字体 MIT 许可证之外的授权仍由使用方确认
 
 ```bash
 python -m gongwen font install                        # 安装 3 个标准字体（已装的自动跳过）
@@ -243,7 +243,7 @@ python -m gongwen font check                           # 检查安装状态
 python -m gongwen font import --from D:\内网共享\字体   # 从本地目录/文件导入
 ```
 
-> **v2.23 修复**：旧版 `font install` 把注册表值写成**相对文件名**，注册表有条目、文件也在，但 Word 的字体列表里根本看不到 → 公文照旧回退宋体。现在改为写绝对路径，并在 `install` 时自检修复历史上写坏的条目（会提示"已改为绝对路径"，重启 Word 生效）。
+> **v2.32 数据安全边界**：含既有修订的文档默认拒绝自动接受/改写；复杂或无法证明保真的结构会明确报错而不是静默删除。执行内容优化前请先在 Word/WPS 中逐条接受或拒绝修订。写回前强制校验原索引和原文，验证失败返回非零。
 
 **字体嵌入（`--embed-fonts`，可选，默认关闭）**
 
@@ -444,7 +444,7 @@ DSH 采用 **Cordis 模块化微内核架构**：技能体系基于本地文件�
 
 ```bash
 pip install gongwen-skill
-python -m gongwen --version       # 检验：gongwen-skill v2.31.0
+python -m gongwen --version       # 检验：gongwen-skill v2.32.0
 ```
 
 ### 方式一：作为 DSH Skill 注册（基于本地文件系统）
@@ -456,15 +456,15 @@ DSH Agent 启动时自动扫描 `{project}/.dsh/skills/`、`{project}/.agents/sk
 ```bash
 # A. 项目级：克隆到工程目录（跟随项目，推荐）
 git clone https://github.com/linhut/gongwen-skill.git ./third_party/gongwen-skill
-ln -s ./third_party/gongwen-skill/.dsh/skills/gongwen-skill  ./.dsh/skills/gongwen-skill
+ln -s ./third_party/gongwen-skill  ./.dsh/skills/gongwen-skill
 
 # B. 用户级：全局可用，所有 DSH 会话都能发现
 git clone https://github.com/linhut/gongwen-skill.git ~/skills/gongwen-skill
 mkdir -p ~/.dsh/skills/
-ln -s ~/skills/gongwen-skill/.dsh/skills/gongwen-skill  ~/.dsh/skills/gongwen-skill
+ln -s ~/skills/gongwen-skill  ~/.dsh/skills/gongwen-skill
 ```
 
-> 两种方式都会让 DSH Agent 在启动时自动发现并加载本技能；本仓库自带 `.dsh/skills/gongwen-skill/` 双格式（目录技能 + 单文件技能）兼容。
+> 两种方式都链接到包含根 `SKILL.md` 的仓库目录，不依赖未入库的 `.dsh` 本机副本。
 
 ### 方式二：作为 DSH Cordis 插件安装（注册到 Web Profile）
 
@@ -493,7 +493,7 @@ pnpm add -w gongwen-skill
   "dependencies": {
     "@deepseek-ai/dsh-base": "...",
     "@deepseek-ai/dsh-web-app": "...",
-    "gongwen-skill": "^2.31.0"
+    "gongwen-skill": "^2.32.0"
   },
   "dsh": {
     "profile": {
@@ -509,7 +509,7 @@ pnpm add -w gongwen-skill
 
 > **注意**：若 `add` 启动报错提示子包重复声明，请检查 `dsh.profile.bundles` 数组中**仅包含根包 `gongwen-skill`**，避免同时列入 `engine` 或 `gongwen` 等子目录。
 
-> **DSH 版本要求**：**支持 DSH ≥ 0.1.2-rc.1**。插件按 DeepSeek Harness 0.1.2-rc.1 官方开发文档（Bluebook · Developer Guide）实现——`ctx.tools.register(defineTool(...))`（模型工具）、`ctx.settings.register` + `settings.section` 平级菜单（配置，设置侧边栏「文档样式配置」）、`ctx.systemPrompt.section`、`ctx.skills.register`。需要承载这些 API 的 DSH 组合（`@deepseek-ai/dsh-base` 等），peerDependencies 已声明 `@deepseek-ai/cordis`、`@deepseek-ai/dsh-tools`、`@deepseek-ai/schemastery` 与 `@deepseek-ai/dsh-client-ui-settings-plugins`。**旧版宿主（installSettingsSection 时代）不兼容**：DSH 0.1.2-rc.1 之前（无上述官方 API / 尚用 installSettingsSection 注入设置卡片的版本）上安装会得到 pnpm peer 缺失警告，插件可能无法加载，请升级 DSH 到 ≥ 0.1.2-rc.1 或改用方式一（Skill 文件系统）。
+> **DSH 版本要求**：当前 Cordis 插件与「公文全流程处理专家」预设要求 **DSH ≥ 0.2.3-alpha.2 < 0.4.0**。早期 0.1.x 可尝试仅使用文件系统 Skill；不要按旧文档安装 `dsh-tool-office`，当前使用 `@deepseek-ai/dsh-tool-document`。
 
 ### 🖋️ 公文全流程处理专家（DSH Agent 预设，0.2.x）
 
@@ -548,7 +548,7 @@ dsh plugin --profile web add -w "link:/path/to/gongwen-skill"
 - `dsh/index.js` 的 `POSITIONAL_ARGS` 声明各命令的位置参数（如 `draft: ["input"]`）；新增/调整 CLI 命令位置参数时**必须同步更新该表**，否则插件转发会构造出 `--input` 而 CLI 只接受位置参数
 - 插件保持薄层：业务逻辑全在 CLI / engine，改动引擎不影响插件；改动 CLI 参数形态时需同步检查 `dsh/index.js` 转发（doctor 自检覆盖 DSH 文件存在性）
 - **模型工具注册**：插件通过官方 `ctx.tools.register(defineTool({...}))` 注册名为 `gongwen` 的模型工具，工具 schema 自动流入 DSH 系统提示词组装；`defineTool` 校验模型生成的参数后调用 `runCli()` 透传 Python CLI（详见上方「DSH 插件配置化」）
-- **客户端配置菜单**：`dsh/client.js` 注册进官方 `settings.section` list slot（id=`gongwen-styles`，order=20，label=`文档样式配置`），在「系统设置」侧边栏与通用设置/模型/插件平级；页面经 `ctx.settingsScope` 读写官方 settings 文档，UI 样式使用 `--dsw-alias-*` 语义 token（官方 Client UI & Slots 规范）
+- **客户端配置菜单**：`dsh/client.js` 注册进官方 `settings.section` list slot（id=`gongwen-styles`，order=20，label=`文档样式配置`），在「系统设置」侧边栏与通用设置/模型/插件平级；页面经 `configForms` 读写官方 settings 文档，UI 样式使用 `--dsw-alias-*` 语义 token。保存返回值、恢复默认和 CLI 镜像同步都有契约测试
 
 ### 🚀 启动 DSH Web 服务
 
@@ -566,15 +566,15 @@ dsh --profile web
 
 ### 🤖 Agent 预设「公文全流程处理专家」
 
-插件装载后会自动把 `presets/`（`preset.yml` + `agent.cordis.yml`）安装到 `~/.dsh/.agent-presets/gongwen-skill/`，DSH Web **新建会话 → 预设选择**中会出现 **「公文全流程处理专家」**，选中即可开箱即用：
+插件通过运行时 `agentPresets.register()` 注册「公文全流程处理专家」，不再写入无人读取的 legacy 预设目录。DSH Web **新建会话 → 预设选择**中即可使用：
 
-- **内置 Persona**：公文专家人设（25 类公文能力、A/B/C/D/E 路径判定：格式优化 / 内容优化 / 生成 / 一键修复 / 样式学习、硬性规则——`bold-first` 先于 `optimize`、交付前 `check` 复核 P0=0 等）
-- **完整工具链**：文件系统（fs/fs-search）、shell（Windows 用 pwsh / 其他用 bash，跑 `python -m gongwen`）、后台任务（jobs）、技能（skills + tool-skill）、目标（goal）、计划模式（plan-mode）、压缩（compaction）、委派（subagent/workflow/ralph）、问答（ask-user）、任务清单（todo）、联网（web）
+- **内置 Persona**：公文专家人设（27 类文种、A/B/C/D/E 路径判定：格式优化 / 内容优化 / 生成 / 一键修复 / 样式学习、执行前声明与数据保真硬规则）
+- **工具面**：文件读写 / 文件搜索 / 平台匹配的 shell（Windows 用 pwsh / 其他用 bash）/ Office 文档 / 联网查规范 / 提问 / 产出卡片 / 上下文压缩；刻意不含 subagent、workflow、goal、plan-mode
 - 业务能力由插件 host 平面注册的 `gongwen` 模型工具 + 运行时技能 `gongwen-skill` 提供，无需额外配置
 
-> **自定义预设**：如需修改该预设，可在 DSH 预设列表把它复制为新预设后再编辑（插件升级会覆盖原预设文件）。预设 id 为 `gongwen-skill`，源码在仓库 `presets/`。
+> **自定义预设**：可在 DSH 预设列表复制为新预设后再编辑；运行时注册的唯一真源为 `personas/gongwen-expert.md`，ID 为 `gongwen-expert`。
 
-> **DSH 版本要求**：需 DSH ≥ 0.1.2-rc.1。旧版宿主（无官方 `ctx.tools.register` / `settings.section` API 的版本）请升级 DSH，或改用方式一（Skill 文件系统）。
+> **DSH 版本要求**：需 DSH ≥ 0.2.3-alpha.2。旧版宿主请升级，或仅使用文件系统 Skill。
 
 ### DSH 插件配置化（v2.6.0+）
 
@@ -797,7 +797,7 @@ v2.21 起表格解析、段落格式、文本聚合均改为 OOXML 直读：
 
 ## 🌐 GitHub 不可达怎么办
 
-国内访问 GitHub 偶尔不稳定，本工具已内置自动兜底：下载字体、检查更新遇到网络问题时，会自动改用安全 DNS（DoH）直连重试，无需手动干预。如仍不可达，可：
+国内访问 GitHub 偶尔不稳定，本工具已内置自动兜底：下载已授权资源、检查更新遇到网络问题时，会自动改用安全 DNS（DoH）直连重试，无需手动干预。如仍不可达，可：
 
 1. 检查代理工具的 DNS 设置是否覆盖了 GitHub 域名
 2. 使用国内镜像仓库克隆/更新（见下方「镜像仓库」）
@@ -807,9 +807,9 @@ v2.21 起表格解析、段落格式、文本聚合均改为 OOXML 直读：
 新版本在你的环境里出问题时，可直接回退：
 
 ```bash
-pip install "gongwen-skill==2.31.0"     # Python CLI
-npm i -g gongwen-skill@2.31.0           # DSH 插件
-git checkout v2.31.0 && pip install -e . # 源码
+pip install "gongwen-skill==2.32.0"     # Python CLI
+npm i -g gongwen-skill@2.32.0           # DSH 插件
+git checkout v2.32.0 && pip install -e . # 源码
 ```
 
 回退后运行 `python -m gongwen --version` 确认版本，再生成一份样例文档验证即可。完整的触发条件与验证清单见 [ROLLBACK.md](ROLLBACK.md)。

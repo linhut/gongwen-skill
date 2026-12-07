@@ -23,6 +23,8 @@ import shutil
 import atexit
 import logging
 import os
+import stat
+import tempfile
 from pathlib import Path
 
 # ---------------------------------------------------------------------------
@@ -72,7 +74,6 @@ USER_RULES_DIR = APP_DATA_DIR / "user_rules"
 
 LOG_DIR = APP_DATA_DIR / "logs"
 HANDOFF_DIR = APP_DATA_DIR / "handoffs"   # 会话交接文档目录（跨会话上下文传递）
-TMP_DIR = APP_DATA_DIR / "tmp"   # 移到数据目录（安装目录可能只读，B8 修复）
 
 # ---------------------------------------------------------------------------
 #  自动创建可写目录
@@ -80,11 +81,41 @@ TMP_DIR = APP_DATA_DIR / "tmp"   # 移到数据目录（安装目录可能只读
 
 _log = logging.getLogger(__name__)
 
-for _d in (APP_DATA_DIR, CUSTOM_RULES_DIR, USER_RULES_DIR, LOG_DIR, HANDOFF_DIR, TMP_DIR):
+for _d in (APP_DATA_DIR, CUSTOM_RULES_DIR, USER_RULES_DIR, LOG_DIR, HANDOFF_DIR):
     try:
         _d.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         _log.warning("无法创建目录 %s: %s，功能将自动降级", _d, exc)
+
+
+def _is_link_or_junction(path: Path) -> bool:
+    """识别符号链接及 Windows 联接点/其他重解析点。"""
+    try:
+        if path.is_symlink():
+            return True
+        is_junction = getattr(path, "is_junction", None)
+        if is_junction is not None and is_junction():
+            return True
+        attrs = getattr(path.lstat(), "st_file_attributes", 0)
+        reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+        return bool(reparse and attrs & reparse)
+    except FileNotFoundError:
+        return False
+
+
+def _create_process_tmp_dir() -> Path:
+    """在共享根目录下创建仅供当前进程使用的临时目录。"""
+    tmp_root = APP_DATA_DIR / "tmp"
+    if _is_link_or_junction(tmp_root):
+        raise RuntimeError(f"拒绝使用符号链接或 junction 临时目录: {tmp_root}")
+    tmp_root.mkdir(parents=True, exist_ok=True)
+    # mkdir 后再次检查，避免已存在路径或目录替换被静默跟随。
+    if _is_link_or_junction(tmp_root):
+        raise RuntimeError(f"拒绝使用符号链接或 junction 临时目录: {tmp_root}")
+    return Path(tempfile.mkdtemp(prefix=f"process-{os.getpid()}-", dir=tmp_root))
+
+
+TMP_DIR = _create_process_tmp_dir()
 
 
 # ---------------------------------------------------------------------------
@@ -93,16 +124,16 @@ for _d in (APP_DATA_DIR, CUSTOM_RULES_DIR, USER_RULES_DIR, LOG_DIR, HANDOFF_DIR,
 
 
 def _cleanup_tmp_dir() -> None:
-    """进程退出时清空 TMP_DIR（保留目录本身，仅删除其中文件/子目录）。"""
-    if TMP_DIR.exists():
-        for item in TMP_DIR.iterdir():
-            try:
-                if item.is_file() or item.is_symlink():
-                    item.unlink()
-                elif item.is_dir():
-                    shutil.rmtree(item)
-            except OSError as exc:
-                _log.warning("清理临时文件失败 %s: %s", item, exc)
+    """仅删除本进程独占目录，绝不遍历共享 tmp 根目录。"""
+    if _is_link_or_junction(TMP_DIR):
+        _log.warning("临时目录已被替换为链接，拒绝递归清理: %s", TMP_DIR)
+        return
+    try:
+        shutil.rmtree(TMP_DIR)
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        _log.warning("清理本进程临时目录失败 %s: %s", TMP_DIR, exc)
 
 
 atexit.register(_cleanup_tmp_dir)

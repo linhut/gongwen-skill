@@ -202,25 +202,32 @@ def _check_fonts() -> dict:
     注意：doctor 是诊断命令，保持只读；字体缺失时提示运行 font install，
     而不是在这里静默下载（下载属于 repair/font install 的职责）。
     """
-    from gongwen.cli.font_cmds import GONGWEN_FONTS, _get_fonts_dir
+    from gongwen.cli.font_cmds import GONGWEN_FONTS, _get_fonts_dir, _ensure_font_file
 
     fonts_dir = _get_fonts_dir()
     available = 0
     missing = []
 
     for font_name, ttf_file in GONGWEN_FONTS.items():
-        local = fonts_dir / ttf_file
-        if local.exists() and local.stat().st_size > 10000:
+        # 与 font import / 嵌入搜索保持一致：项目缓存、环境目录和系统字体均可，
+        # 不再把“只存在于 assets/fonts”误当成唯一可用来源。
+        local = _ensure_font_file(ttf_file, fonts_dir)
+        if local is not None and local.exists() and local.stat().st_size > 10000:
             available += 1
         else:
             missing.append(font_name)
 
-    ok = len(missing) == 0
+    # 字体是可选增强：新版本不再随包分发第三方字体，缺字体时仍能正常出文
+    # （仅本机渲染回退），因此按 warning（ok=None）提示，不阻断 doctor/CI。
+    ok = True if not missing else None
     return {
         "name": "字体文件",
         "ok": ok,
-        "detail": f"{available}/{len(GONGWEN_FONTS)} 可用（缺失: {', '.join(missing) if missing else '无'}）",
-        "hint": None if ok else "运行: python -m gongwen font install",
+        "detail": (f"{available}/{len(GONGWEN_FONTS)} 可用（缺失: {', '.join(missing)}）"
+                   if missing else f"{available}/{len(GONGWEN_FONTS)} 可用（缺失: 无）"),
+        "hint": (None if not missing else
+                 "可选：缺字体不影响出文。需要本机标准字体时从合法来源导入: "
+                 "python -m gongwen font import --from <目录>"),
     }
 
 
@@ -553,7 +560,7 @@ def _check_pycodestyle() -> dict:
         r = subprocess.run(
             [sys.executable, "-m", "pycodestyle",
              "--max-line-length=120",
-             "--exclude=__pycache__,.git,dist,build,tmp_*,*.pyc,.workbuddy",
+             "--exclude=__pycache__,.git,dist,build,tmp_*,*.pyc,.workbuddy,.research,.dsh",
              str(_PROJECT_ROOT)],
             capture_output=True, text=True, timeout=30,
         )
@@ -574,7 +581,7 @@ def _check_pycodestyle() -> dict:
         hint = None if ok else (
             "运行: python -m pycodestyle"
             + " --max-line-length=120"
-            + " --exclude=__pycache__,.git,dist,build,tmp_*,*.pyc,.workbuddy ."
+            + " --exclude=__pycache__,.git,dist,build,tmp_*,*.pyc,.workbuddy,.research,.dsh ."
         )
         return {
             "name": "代码风格 (pycodestyle)",
@@ -624,24 +631,24 @@ def _check_npm_package() -> dict:
 
     try:
         r = subprocess.run(
-            [cmd, "pack", "--dry-run"],
+            [cmd, "pack", "--dry-run", "--ignore-scripts", "--json"],
             capture_output=True, text=True, timeout=30,
             cwd=str(_PROJECT_ROOT),
         )
         ok = r.returncode == 0
-        # npm pack --dry-run 的输出在 stderr（npm notice），stdout 只有 prepack 脚本输出
-        combined = r.stdout + "\n" + r.stderr
-        size_m = (
-            re.search(r"package size:\s+([\d.]+ kB)", combined)
-            or re.search(r"npm notice package size:\s+([\d.]+ kB)", combined)
-        )
-        files_m = (
-            re.search(r"total files:\s+(\d+)", combined)
-            or re.search(r"npm notice total files:\s+(\d+)", combined)
-        )
-        size_str = size_m.group(1) if size_m else "?"
-        files_str = files_m.group(1) if files_m else "?"
-        detail = f"{size_str}, {files_str} 文件" if ok else f"构建失败: {r.stderr.strip()[:80]}"
+        # ignore-scripts 不会执行 prepack 清理，JSON 清单中排除缓存后才等于真实包内容。
+        files_count = None
+        try:
+            import json
+            payload = json.loads(r.stdout)
+            entries = payload[0].get("files", []) if isinstance(payload, list) else []
+            files_count = sum(1 for item in entries
+                              if "__pycache__" not in item.get("path", "")
+                              and not item.get("path", "").lower().endswith(".pyc"))
+        except (ValueError, TypeError, KeyError, AttributeError):
+            files_count = None
+        detail = (f"{files_count} 文件（已排除缓存）" if files_count is not None
+                  else "构建清单已生成（详见 npm pack 输出）") if ok else f"构建失败: {r.stderr.strip()[:80]}"
         return {
             "name": "npm 包 (dry-run)",
             "ok": ok,
@@ -1095,6 +1102,7 @@ def cmd_repair(args):
 
     fixes = 0
     total = 0
+    failures = 0
 
     # 1. 修复 Python 依赖
     total += 1
@@ -1125,8 +1133,10 @@ def cmd_repair(args):
                 fixes += 1
             else:
                 print(f"   安装失败: {r.stderr.strip()[:200]}")
+                failures += 1
         except Exception as e:
             print(f"   安装失败: {e}")
+            failures += 1
     else:
         print("   所有依赖已安装")
 
@@ -1159,8 +1169,10 @@ def cmd_repair(args):
                 fixes += 1
             else:
                 print("   字体安装可能未完全成功")
+                failures += 1
         except Exception as e:
             print(f"   安装失败: {e}")
+            failures += 1
     else:
         print("   所有字体可用")
 
@@ -1177,6 +1189,7 @@ def cmd_repair(args):
 
     if not root_skill.exists():
         print("   根目录 SKILL.md 不存在，无法同步")
+        failures += 1
     else:
         synced = 0
         for target in dsh_targets:
@@ -1213,4 +1226,4 @@ def cmd_repair(args):
     print(f"修复完成: {fixes}/{total} 项已修复")
     if fixes > 0:
         print("建议重新运行 python -m gongwen doctor 确认修复结果")
-    return 0
+    return 1 if failures else 0

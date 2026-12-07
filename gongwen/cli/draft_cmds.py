@@ -70,6 +70,14 @@ def cmd_draft(args: argparse.Namespace) -> int:
     verify = bool(getattr(args, "verify", True))
     is_json = bool(getattr(args, "json", False))
 
+    # stdin 只读一次：先落临时 Markdown，再让 Front Matter 同时驱动两个阶段。
+    tmp_dir = Path(tempfile.mkdtemp(prefix="gongwen_draft_"))
+    original_input = getattr(args, "input", "")
+    if original_input == "-":
+        stdin_md = tmp_dir / "stdin.md"
+        stdin_md.write_text(sys.stdin.read(), encoding="utf-8")
+        args.input = str(stdin_md)
+
     # 类型解析：显式 -t > Front Matter doc_type > 默认 notice
     # （两阶段共用同一类型，避免 md2docx 内部 Front Matter 覆盖导致 optimize 类型不一致）
     doc_type = _resolve_fm_doc_type(getattr(args, "input", ""), args.doc_type) or "notice"
@@ -79,7 +87,6 @@ def cmd_draft(args: argparse.Namespace) -> int:
         today = _dt.today().strftime("%Y-%m-%d")
         out = Path(f"{doc_type}-成品_{today}_v1.docx")
 
-    tmp_dir = Path(tempfile.mkdtemp(prefix="gongwen_draft_"))
     interim = tmp_dir / "初稿.docx"
     md2docx_ok = True
     try:
@@ -87,7 +94,7 @@ def cmd_draft(args: argparse.Namespace) -> int:
         md_args = argparse.Namespace(
             input=args.input,
             output=str(interim),
-            doc_type=args.doc_type,
+            doc_type=doc_type,
             recipients=getattr(args, "recipients", None) or [],
             signer=getattr(args, "signer", ""),
             date=getattr(args, "date", ""),
@@ -116,7 +123,7 @@ def cmd_draft(args: argparse.Namespace) -> int:
         opt_args = argparse.Namespace(
             input=str(interim),
             output=str(out),
-            doc_type=args.doc_type,
+            doc_type=doc_type,
             selected_rules=None,
             layout=None,
             apply=True,
@@ -153,7 +160,7 @@ def cmd_draft(args: argparse.Namespace) -> int:
         if is_json:
             result = {
                 "command": "draft",
-                "input": args.input,
+                "input": original_input,
                 "output": str(out),
                 "doc_type": doc_type,
                 "interim": str(interim),

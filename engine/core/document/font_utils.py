@@ -246,7 +246,7 @@ def detect_font_from_run(run, *, rpr=None, text=None) -> dict[str, str | None]:
     Returns:
         dict with keys: ascii, hAnsi, eastAsia, cs, font_name
     """
-    result = {
+    result: dict[str, str | None] = {
         "ascii": None,
         "hAnsi": None,
         "eastAsia": None,

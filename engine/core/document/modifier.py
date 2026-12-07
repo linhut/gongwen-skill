@@ -300,8 +300,10 @@ def clean_path_b_markers(model: DocumentModel) -> int:
     """
     # 1. 删除修改说明段落
     before = len(model.paragraphs)
-    model.paragraphs = [p for p in model.paragraphs if p.role != 'annotation']
+    removed = {i for i, p in enumerate(model.paragraphs) if p.role == 'annotation'}
+    model.paragraphs = [p for i, p in enumerate(model.paragraphs) if i not in removed]
     removed_paras = before - len(model.paragraphs)
+    _remap_table_anchors_after_delete(model, removed)
 
     # 2. 删除 strikethrough run（路径 B 的灰色删除线标记）
     removed_runs = 0
@@ -741,6 +743,7 @@ def remove_extra_blank_lines(model: DocumentModel, mode: str = 'delete_single',
 
         # P2-8 修复：用列表重建代替循环 pop（pop(idx) 是 O(N)，循环总复杂度 O(N²)）
         model.paragraphs = [p for i, p in enumerate(model.paragraphs) if i not in to_remove]
+        _remap_table_anchors_after_delete(model, to_remove)
     else:
         to_remove: set[int] = set()
         for i, para in enumerate(model.paragraphs):
@@ -753,9 +756,20 @@ def remove_extra_blank_lines(model: DocumentModel, mode: str = 'delete_single',
 
         # P2-8 修复：列表重建代替 pop 循环
         model.paragraphs = [p for i, p in enumerate(model.paragraphs) if i not in to_remove]
+        _remap_table_anchors_after_delete(model, to_remove)
 
     for i, p in enumerate(model.paragraphs):
         p.index = i
+
+
+def _remap_table_anchors_after_delete(model: DocumentModel, removed: set[int]) -> None:
+    """删除段落后，把表格锚点移到最近的保留段（文首则为 -1）。"""
+    if not removed:
+        return
+    for table in model.tables:
+        anchor = getattr(table, 'insert_after_index', -1)
+        if anchor >= 0:
+            table.insert_after_index = anchor - sum(i <= anchor for i in removed)
 
 
 def _insert_blank_lines(model: DocumentModel, rules: dict | None = None) -> int:
@@ -891,7 +905,7 @@ def split_numbered_paragraphs(model: DocumentModel) -> int:
     """
     rebuilt: list[Paragraph] = []
     changes = 0
-    for para in model.paragraphs:
+    for old_idx, para in enumerate(model.paragraphs):
         text = para.text or ""
         if not text.strip():
             rebuilt.append(para)
@@ -949,18 +963,17 @@ def split_numbered_paragraphs(model: DocumentModel) -> int:
         para.runs = first_runs
         rebuilt.append(para)
         for seg_text, runs in merged[1:]:
-            rebuilt.append(Paragraph(
-                index=0,
-                text=seg_text,
-                style_name=para.style_name,
-                is_heading=False if is_numbered_body else para.is_heading,
-                heading_level=None if is_numbered_body else para.heading_level,
-                role=para.role,
-                runs=runs,
-                format=copy.deepcopy(para.format),
-                page_break=False,
-            ))
+            new_para = copy.deepcopy(para)
+            new_para.text = seg_text
+            new_para.runs = runs
+            new_para.page_break = False
+            rebuilt.append(new_para)
             changes += 1
+        # 原段后的表格应落在最后一个新段之后；后续锚点同步后移。
+        added = len(merged) - 1
+        for table in model.tables:
+            if table.insert_after_index >= old_idx:
+                table.insert_after_index += added
 
     # 统一重排段落与 run 索引
     for i, p in enumerate(rebuilt):
@@ -1041,15 +1054,13 @@ def fix_bold_range(model: DocumentModel, doc_type: str | None = None) -> int:
         # 按索引倒序执行分裂操作，避免索引偏移
         for run_idx, first_part, second_part in reversed(insertions):
             para.runs[run_idx].text = first_part
-            from engine.core.document.models import Run as _Run, RunFormat as _RF
+            from engine.core.document.models import Run as _Run
+            new_format = copy.deepcopy(para.runs[run_idx].format)
+            new_format.bold = False
             new_run = _Run(
                 index=run_idx + 1,
                 text=second_part,
-                format=_RF(
-                    font_name=para.runs[run_idx].format.font_name,
-                    font_size_pt=para.runs[run_idx].format.font_size_pt,
-                    bold=False,
-                ),
+                format=new_format,
             )
             para.runs.insert(run_idx + 1, new_run)
 

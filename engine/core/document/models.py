@@ -17,7 +17,7 @@ from typing import Optional
 from pydantic import field_validator
 
 
-def _validate_rgb_color(v) -> str:
+def _validate_rgb_color(v) -> str | None:
     """S6 修复：校验 RGB 颜色格式（RRGGBB 或 #RRGGBB），只校验不改写值。"""
     if v is None:
         return v

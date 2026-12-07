@@ -121,7 +121,7 @@ def build_default_template(output_path: Path | None = None) -> Path:
         para.alignment = WD_ALIGN_PARAGRAPH.CENTER
         run = para.add_run(PLACEHOLDER)
         run.font.name = FONT_NAME
-        run._element.rPr.rFonts.set(qn("w:eastAsia"), FONT_NAME)
+        run._element.get_or_add_rPr().get_or_add_rFonts().set(qn("w:eastAsia"), FONT_NAME)
         run.font.size = Pt(FONT_SIZE_PT)
         run.font.bold = False
         # 段落无缩进，垂直方向尽量居中
