@@ -191,13 +191,13 @@ jobs:
           if-no-files-found: error
 
   publish:
-    name: Publish to PyPI (OIDC)
+    name: Publish to PyPI
     needs: [build]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      id-token: write
+      id-token: write  # 预留：注册 Trusted Publisher 后可切纯 OIDC
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -209,14 +209,18 @@ jobs:
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
         with:
           packages-dir: dist
+          # 本项目 PyPI 侧尚未注册 Trusted Publisher，继续用 API Token（历史发布已验证）；
+          # 注册后删除 password 即自动切换到 OIDC + 数字公证。
+          password: ${{ secrets.PYPI_API_TOKEN }}
 
   publish-npm:
-    name: Publish to npm (OIDC)
+    name: Publish to npm
     needs: [build]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      packages: write
       id-token: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -230,18 +234,28 @@ jobs:
         run: |
           npm install -g npm@^11.5.1
           npm --version
-      - name: Verify npm artifact and publish with OIDC
+      - name: Verify npm artifact and publish (token, else OIDC)
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           set -e
           PKG_VERSION=$(node -p "require('./package.json').version")
-          PKG="npm-dist/gongwen-skill-${PKG_VERSION}.tgz"
+          # 必须带 ./ 前缀：否则 npm 会把 "npm-dist/xxx.tgz" 当成 GitHub 仓库简写并尝试 git ls-remote
+          PKG="./npm-dist/gongwen-skill-${PKG_VERSION}.tgz"
           test -f "$PKG"
           if npm view "gongwen-skill@${PKG_VERSION}" version >/dev/null 2>&1; then
             echo "gongwen-skill@${PKG_VERSION} already exists; skipping"
             exit 0
           fi
-          test -n "$ACTIONS_ID_TOKEN_REQUEST_URL"
-          npm publish "$PKG" --access public --provenance
+          if [ -n "$NODE_AUTH_TOKEN" ]; then
+            echo "auth mode: NPM_TOKEN (granular token)"
+            echo '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}' >> .npmrc
+            npm publish "$PKG" --access public
+          else
+            echo "auth mode: Trusted Publishing / OIDC"
+            test -n "$ACTIONS_ID_TOKEN_REQUEST_URL"
+            npm publish "$PKG" --access public --provenance
+          fi
 
   release:
     name: Create GitHub Release from Published Artifacts
