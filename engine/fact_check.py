@@ -414,7 +414,7 @@ def _extract_text_from_background(path: str) -> str:
             return ""
     if path_obj.suffix.lower() == '.pdf':
         try:
-            import fitz  # pymupdf
+            import fitz  # pyright: ignore[reportMissingImports]  # pymupdf，可选 PDF 读取后端
             doc = fitz.open(str(path_obj))
             return '\n'.join(str(page.get_text()) for page in doc)
         except Exception as e:

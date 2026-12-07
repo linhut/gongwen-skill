@@ -258,6 +258,7 @@ python -m gongwen template notice --embed-fonts
 
 - **无需先下载字体**：嵌入会依次搜索 环境变量目录 → 项目内置 → 导入缓存 → **本机系统字体**（Windows/macOS/Linux），个人电脑上已装的仿宋/楷体（fsType 允许嵌入）直接可用；设 `GONGWEN_EMBED_NO_SYSTEM_FONTS=1` 可排除系统目录
 - 需要 `fonttools`：`pip install "gongwen-skill[embed]"`；未安装时会提示并跳过，不影响出文档
+- `render` 的 PDF 转图后端需要 PyMuPDF：`pip install "gongwen-skill[render]"`；缺失时自动降级到 docx2pdf / LibreOffice
 - 只嵌"文档真的用到"的字符，实测一篇 42 字的通知三套字体合计增加约 50 KB（全量嵌入要 11 MB）
 - 按 OpenType `OS/2.fsType` 检查嵌入许可：`0x0002` Restricted License、许可不明和仅位图嵌入均跳过（如宋体 simsun.ttc 会自动跳过）；`0x0100` 禁止子集化时改为完整嵌入；`0x0004` Preview & Print 因当前不生成只读保护文档而跳过
 - 宋体/黑体/Times New Roman 等系统常见字体不嵌（对方一定已有），只提示不报错

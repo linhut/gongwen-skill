@@ -778,7 +778,7 @@ python -m gongwen layout 公文.docx --no-settings --org-name "XX单位" --cc "�
 | 命令 | 用途 | 最小用法 |
 |------|------|---------|
 | `table-signs` | 从名单批量生成会议桌签 | `python -m gongwen table-signs 名单.txt -o 桌签.docx` |
-| `render` | .docx 渲染为图片（jpeg/png，需本机 LibreOffice/Word） | `python -m gongwen render 公文.docx --format png` |
+| `render` | .docx 渲染为图片（jpeg/png，需 LibreOffice/Word；PDF 转图可用 `pip install "gongwen-skill[render]"` 的 PyMuPDF） | `python -m gongwen render 公文.docx --format png` |
 | `policy-search` | 政策关键词搜索（返回结构化结果，供起草引用） | `python -m gongwen policy-search 乡村振兴 --max 5` |
 | `review` | 生成公文审稿流转单（五/三角色） | `python -m gongwen review report -o 审稿单.docx` |
 | `handoff` | 跨会话交接（长任务收尾必写） | `python -m gongwen handoff --write` |

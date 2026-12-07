@@ -40,6 +40,8 @@ dependencies = [
 [project.optional-dependencies]
 # --embed-fonts（把字体子集嵌进 docx）需要 fonttools；不装则自动跳过，不影响其他功能
 embed = ["fonttools>=4.40"]
+# render 命令（docx → 逐页图片）需要 PyMuPDF；缺失时自动降级到 docx2pdf/LibreOffice
+render = ["pymupdf>=1.23"]
 dev = ["pytest>=7.0", "pycodestyle>=2.11"]
 
 [project.urls]

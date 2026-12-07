@@ -89,7 +89,7 @@ def _render_pdf_to_images(pdf_path: Path, outdir: Path, dpi: int, fmt: str, page
 
     # 降级：PyMuPDF 渲染
     try:
-        import fitz  # pymupdf
+        import fitz  # pyright: ignore[reportMissingImports]  # pymupdf，可选渲染后端
         doc = fitz.open(str(pdf_path))
         page_nums = list(range(len(doc)))
         if pages:
