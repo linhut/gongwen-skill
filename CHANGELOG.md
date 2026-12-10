@@ -4,6 +4,30 @@
   Licensed under the MIT License. See the LICENSE file for details.
 -->
 
+## v2.34.0 (2026-12-10)
+
+### Changed
+- **`font install` 恢复自动下载安装（个人学习使用定位）**：字体获取从"仅本地导入"
+  恢复为命令模块一站式下载安装。本地（项目槽位/导入缓存/环境变量目录/系统字体）
+  缺失时，自动从本项目 Release 字体包（`gongwen-fonts.zip`）下载并安装；
+  三级回退 `releases/latest` → 固定 tag（v2.26.1）直连 → DoH 安全 DNS 兜底；
+  缓存命中零网络。
+- **供应链校验不减配**：整包 20MB 大小上限 + 包内逐字体 SHA256 比对内置哈希表
+  （`BUILTIN_FONT_SHA256`），仿冒/损坏文件拒绝落盘；下载落盘用户缓存
+  `~/.gongwen-skill/fonts/`，不写仓库与 site-packages；`.gitignore` 补
+  `assets/fonts/`（本机自备字体槽位不入库）。
+- **用途声明**：`font install` 入口打印"个人学习使用"声明；字体版权与再分发
+  授权由使用方自行确认，商用请自行取得授权。README / SKILL.md 字体节口径同步。
+
+### Tests
+- `tests/test_netcheck.py`（本地）`_download_font` 契约翻转并扩充：latest 直连 /
+  固定 tag 降级 / 缓存复用 / SHA 拒绝 / DoH 兜底 / 全源失败 / 超限拒绝 7 例。
+- `tests/public/test_network_font_safety.py` install 契约翻转：缺失字体必须触发
+  自动下载且入口带个人学习用途声明。全量 486 passed。
+
+### Added
+- README 重构（v2.33.0 后续）：QQ 交流群二维码（`docs/assets/qq-group.jpg`）。
+
 ## v2.33.0 (2026-12-10)
 
 ### Added
