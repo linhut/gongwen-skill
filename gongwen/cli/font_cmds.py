@@ -46,6 +46,9 @@ from engine.net import TIMEOUT_ENHANCED  # noqa: E402
 #: v2.26 起对齐 engine.net 分级表（TIMEOUT_ENHANCED = 15，含义不变）。
 _DL_TIMEOUT = TIMEOUT_ENHANCED
 
+#: 字体包大小上限（zip 压缩包约 6.6MB，留余量防异常超大响应）
+MAX_FONT_ZIP_BYTES = 20 * 1024 * 1024
+
 
 def _get_fonts_dir() -> Path:
     """定位项目内 assets/fonts/ 目录。
@@ -96,23 +99,72 @@ def _read_font_from_zip(zip_path: Path, ttf_file: str) -> bytes | None:
 
 
 def _download_release_zip(zip_path: Path) -> bool:
-    """保留兼容入口，但授权不明字体不再自动下载。"""
-    print("  ⏭  已停止自动下载字体，请从合法来源取得后使用 font import")
+    """拉取 Release 字体包到缓存（latest → 固定 tag 两级 + DoH 兜底）。
+
+    个人学习使用定位：本工具不设会员墙，字体包随 Release 附件提供，
+    下载仅拉本项目自己的 Release 资产（不触碰第三方分发渠道），
+    落盘前逐字节 SHA256 供应链校验（哈希不匹配一律拒绝）。
+    """
+    import urllib.request as _ur
+    from engine.net import download_with_doh_fallback
+
+    zip_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = zip_path.with_suffix(zip_path.suffix + ".part")
+    # 路径 1：latest 直连
+    try:
+        with _ur.urlopen(FONT_RELEASE_LATEST_URL, timeout=_DL_TIMEOUT) as resp:
+            tmp.write_bytes(resp.read(MAX_FONT_ZIP_BYTES + 1))
+        if tmp.stat().st_size <= MAX_FONT_ZIP_BYTES:
+            tmp.replace(zip_path)
+            return True
+        tmp.unlink(missing_ok=True)
+        print("  ❌ 字体包超过大小上限，已拒绝")
+        return False
+    except OSError:
+        pass
+    # 路径 2：固定 tag 直连
+    try:
+        with _ur.urlopen(FONT_RELEASE_PINNED_URL, timeout=_DL_TIMEOUT) as resp:
+            tmp.write_bytes(resp.read(MAX_FONT_ZIP_BYTES + 1))
+        if tmp.stat().st_size <= MAX_FONT_ZIP_BYTES:
+            tmp.replace(zip_path)
+            return True
+        tmp.unlink(missing_ok=True)
+        print("  ❌ 字体包超过大小上限，已拒绝")
+        return False
+    except OSError:
+        pass
+    # 路径 3：GitHub 不可达时的安全 DNS 直连兜底
+    try:
+        data = download_with_doh_fallback(FONT_RELEASE_LATEST_URL,
+                                          timeout=_DL_TIMEOUT,
+                                          max_bytes=MAX_FONT_ZIP_BYTES)
+        if data and len(data) <= MAX_FONT_ZIP_BYTES:
+            tmp.write_bytes(data)
+            tmp.replace(zip_path)
+            return True
+    except OSError as e:
+        print(f"  ⚠️ 字体包下载失败（latest/固定 tag/DoH 兜底均不可达）：{e}")
+    tmp.unlink(missing_ok=True)
     return False
 
 
 def _download_font(ttf_file: str, dest: Path) -> bool:
-    """从本项目 Release 附件提取单个字体到 dest，返回是否成功。
+    """从本项目 Release 字体包提取单个字体到 dest，返回是否成功。
 
-    流程：缓存字体包（有则复用，无则 latest→固定 tag 两级下载）→ 解包取字体
-    → 大小校验 → SHA256 供应链校验（BUILTIN_FONT_SHA256）→ 原子落盘。
-    超时 15s：字体是"锦上添花"的可选项，内网无外网时不该让一条命令卡几分钟。
+    流程：缓存字体包（有则复用，无则 latest → 固定 tag → DoH 兜底拉取）
+    → 解包取字体 → 大小校验 → SHA256 供应链校验（BUILTIN_FONT_SHA256）
+    → 原子落盘。个人学习使用定位；字体版权与再分发授权由使用方自行确认。
     """
     zip_path = _get_cache_fonts_dir() / FONT_RELEASE_ASSET
     data = _read_font_from_zip(zip_path, ttf_file)
     if data is None:
-        print("  ⏭  本地字体包不可用；不会自动下载，请使用 font import 合法导入")
-        return False
+        if not _download_release_zip(zip_path):
+            return False
+        data = _read_font_from_zip(zip_path, ttf_file)
+        if data is None:
+            print(f"  ❌ 字体包中未包含 {ttf_file}")
+            return False
     # SEC-V168-03 修复：完整性校验——字体文件应 >1MB
     if len(data) < 1_000_000:
         print(f"  ❌ 下载文件过小 ({len(data)} bytes)，可能不完整")
@@ -519,17 +571,17 @@ def cmd_font(args):
         return _cmd_font_import(args)
 
     if action == "list":
-        print("📋 公文标准字体清单：")
+        print("📋 公文标准字体清单（个人学习使用）：")
         print(f"{'─' * 60}")
         for font_name, ttf_file in GONGWEN_FONTS.items():
             local = _local_font_file(ttf_file)
-            has_file = f"📦 本地 {local.parent.name}" if local else "📥 可合法导入"
+            has_file = f"📦 本地 {local.parent.name}" if local else "📥 可从 Release 下载"
             installed = _is_font_installed(font_name)
             status = "✅ 已安装" if installed else "❌ 未安装"
             print(f"  {font_name:<16} {has_file}  {status}")
         print(f"{'─' * 60}")
-        print("提示：运行 `python -m gongwen font install` 安装缺失字体")
-        print("     字体来源：assets/fonts/ 或 font import 合法导入的缓存目录，不自动下载")
+        print("提示：运行 `python -m gongwen font install` 自动下载并安装缺失字体")
+        print("     字体版权与再分发授权由使用方自行确认（个人学习用途请自行评估）")
         return
 
     if action == "check":
@@ -542,18 +594,20 @@ def cmd_font(args):
             if not installed:
                 all_ok = False
             status = "✅" if installed else "❌"
-            source = f"（{local}）" if local else "（请通过 font import 合法导入）"
+            source = f"（{local}）" if local else "（font install 将自动下载）"
             print(f"  {status} {font_name:<16} {source}")
         print(f"{'─' * 60}")
         if all_ok:
             print("✅ 所有公文标准字体已安装")
         else:
-            print("❌ 部分字体未安装，运行 `python -m gongwen font install` 安装")
+            print("❌ 部分字体未安装，运行 `python -m gongwen font install` 自动下载并安装")
             print("   内网无外网时先 `font import --from <字体目录>`，再 `font install`")
         return 0 if all_ok else 1
 
     if action == "install":
-        print("📥 安装公文标准字体...")
+        print("📥 安装公文标准字体（个人学习使用）...")
+        print("   字体随本项目 Release 附件提供，落盘前逐字节 SHA256 校验；")
+        print("   字体版权与再分发授权由使用方自行确认。")
         print(f"{'─' * 60}")
 
         installed_count = 0
@@ -571,13 +625,17 @@ def cmd_font(args):
                 skipped_count += 1
                 installed_count += 1
                 continue
-            # 仅使用项目内置 / 显式导入缓存 / 本机已有字体。
+            # 本地已有（项目槽位/导入缓存/环境变量目录）直接用；
+            # 缺失才走 Release 下载——落盘用户缓存目录，不写仓库/site-packages
             ttf_path = _ensure_font_file(ttf_file, fonts_dir)
             if ttf_path is None:
-                print(f"  ❌ {font_name}: 本地字体文件不可用，不会自动下载")
-                print("     请从合法来源取得字体后执行 `font import --from <目录>`")
-                failed_count += 1
-                continue
+                cache_dir = _get_cache_fonts_dir()
+                if not _download_font(ttf_file, cache_dir / ttf_file):
+                    print(f"  ❌ {font_name}: 下载失败（网络不可达或校验未通过）")
+                    print("     内网环境可先 `font import --from <字体目录>` 导入本地字体")
+                    failed_count += 1
+                    continue
+                ttf_path = cache_dir / ttf_file
             if _install_font_file(ttf_path, font_name):
                 installed_count += 1
             else:

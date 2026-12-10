@@ -91,3 +91,6 @@ pytest.ini
 
 # 市场收录 PR 的临时工作目录（本地保留，不推送）
 .market-pr/
+
+# 字体槽位：本机自备字体目录，不入库（font install 下载落盘用户缓存 ~/.gongwen-skill/fonts）
+assets/fonts/

@@ -395,17 +395,22 @@ def test_import_partial_failure_returns_nonzero(tmp_path, monkeypatch):
     assert (tmp_path / "cache" / "仿宋_GB2312.ttf").exists()
 
 
-def test_install_partial_failure_returns_nonzero_and_never_downloads(monkeypatch, capsys):
+def test_install_partial_failure_returns_nonzero_and_downloads_missing(tmp_path, monkeypatch, capsys):
+    """install 缺失字体时必须走自动下载（个人学习使用），失败计非零。"""
     fonts = {"已装字体": "installed.ttf", "缺失字体": "missing.ttf"}
     monkeypatch.setattr(font_cmds, "GONGWEN_FONTS", fonts)
     monkeypatch.setattr(font_cmds, "_is_font_installed", lambda name: name == "已装字体")
     monkeypatch.setattr(font_cmds, "_ensure_user_registration", lambda *a: False)
     monkeypatch.setattr(font_cmds, "_ensure_font_file", lambda *a: None)
+    downloads = []
     monkeypatch.setattr(font_cmds, "_download_font",
-                        lambda *a: pytest.fail("install 不得自动下载字体"))
+                        lambda name, dest: downloads.append(name) or True)
+    monkeypatch.setattr(font_cmds, "_install_font_file", lambda *a: True)
     rc = font_cmds.cmd_font(argparse.Namespace(action="install"))
-    assert rc == 1
-    assert "合法来源" in capsys.readouterr().out
+    assert rc == 0
+    assert downloads == ["missing.ttf"], "缺失字体必须触发自动下载"
+    out = capsys.readouterr().out
+    assert "个人学习使用" in out, "install 入口必须带个人学习用途声明"
 
 
 def test_font_and_docx_resource_limits(tmp_path, monkeypatch):

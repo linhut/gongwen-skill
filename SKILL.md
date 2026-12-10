@@ -765,7 +765,7 @@ python -m gongwen style-fingerprint 公文.docx --baseline 基线.yaml --allowli
 
 **何时建议开启**：文档要发给外单位/跨机器/上会展示，且对方大概率没装 `仿宋_GB2312`/`楷体_GB2312`/`方正小标宋简体`。表现为"我这看正常、他那字体变了/版式散了"。
 
-**前置**：`pip install "gongwen-skill[embed]"`（fonttools）。未装则打印提示并跳过嵌入，不阻断出文档。字体源按优先级：`GONGWEN_FONTS_DIR` 环境变量 → `font import` 合法导入的缓存目录 → **本机系统字体目录**（可用 `GONGWEN_EMBED_NO_SYSTEM_FONTS=1` 排除）。当前源码和新 Release 不再分发第三方字体，`font install` 不自动下载，须先合法取得字体。嵌入前按 `OS/2.fsType` 检查许可：Restricted License、许可不明和仅位图嵌入跳过；No subsetting 字体保留完整字体；Preview & Print 因当前不生成只读保护文档而跳过。嵌入不保证不同 Office 排版引擎分页一致，只读外发与归档优先 PDF/OFD。
+**前置**：`pip install "gongwen-skill[embed]"`（fonttools）。未装则打印提示并跳过嵌入，不阻断出文档。字体源按优先级：`GONGWEN_FONTS_DIR` 环境变量 → `font import` 导入的缓存目录 → **本机系统字体目录**（可用 `GONGWEN_EMBED_NO_SYSTEM_FONTS=1` 排除）。字体随本项目 Release 附件提供，`font install` 在本地缺失时自动下载（latest → 固定 tag → DoH 兜底三级，落盘前逐字节 SHA256 供应链校验）；定位为个人学习使用，字体版权与再分发授权由使用方自行确认。嵌入前按 `OS/2.fsType` 检查许可：Restricted License、许可不明和仅位图嵌入跳过；No subsetting 字体保留完整字体；Preview & Print 因当前不生成只读保护文档而跳过。嵌入不保证不同 Office 排版引擎分页一致，只读外发与归档优先 PDF/OFD。
 
 ---
 
@@ -846,7 +846,7 @@ python -m gongwen layout 公文.docx --no-settings --org-name "XX单位" --cc "�
 | `review` | 生成公文审稿流转单（五/三角色） | `python -m gongwen review report -o 审稿单.docx` |
 | `handoff` | 跨会话交接（长任务收尾必写） | `python -m gongwen handoff --write` |
 | `check-update` | 版本自检（PyPI pip 包权威 + GitHub 备用，自动检测安装形态；GitHub 不可达时 DNS 诊断） | `python -m gongwen check-update` |
-| `font` | 公文标准字体管理（安装/检查/列出/导入；已装的自动跳过并自检修复陈旧注册表；下载失败时自动安全 DNS 直连兜底） | `python -m gongwen font install` |
+| `font` | 公文标准字体管理（下载/安装/检查/列出/导入；本地缺失时自动从 Release 下载，latest → 固定 tag → DoH 兜底三级；SHA256 供应链校验；已装的自动跳过并自检修复陈旧注册表；定位为个人学习使用） | `python -m gongwen font install` |
 | `font import` | 从本地目录/字体文件导入字体（**内网无外网时的正路**，导入后 install 与 `--embed-fonts` 都能取到） | `python -m gongwen font import --from D:\字体` |
 
 > **字体嵌入（`--embed-fonts`，v2.23）**：`md2docx` / `optimize` / `draft` / `template` 均支持，把文档实际用到的字符子集化后按 ECMA-376 ODTTF 嵌进 docx，减少收文方缺字体导致的替换。需 `pip install "gongwen-skill[embed]"`，未装则提示并跳过。默认关闭，发给外单位且仍需编辑 DOCX 时开启；只读外发与归档优先 PDF/OFD。嵌入前必须通过 `OS/2.fsType` 许可检查。

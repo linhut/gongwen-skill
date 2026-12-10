@@ -356,7 +356,7 @@ http://127.0.0.1:3080/ 即可让 Agent 自动加载本技能。
 | 版头 / 版记 / 页码 | `header` / `footer` / `pagenum` | 单独注入；页码为 Word PAGE 域动态页码（单右双左） |
 | 桌签生成 | `table-signs` | 从名单批量生成 A5 横版会议桌签 |
 | 渲染验收 | `render` | docx → 逐页图片，检查分页/表格劈裂/签章区（需 LibreOffice 或 docx2pdf） |
-| 字体管理 | `font` | 安装 / 检查 / 从本地导入标准字体（不自动下载） |
+| 字体管理 | `font` | 标准字体自动下载并安装 / 检查 / 本地导入（个人学习使用，SHA256 校验） |
 
 **⚙️ 运维**
 
@@ -501,7 +501,7 @@ python -m gongwen rule-list --source all
 2. **人事信息准确性铁律**：领导姓名/机构全称/职务等只有"确定"或"`[XXX]` 占位"两种状态，严禁推理填造
 3. **不编造政策依据、数据、结论**：缺失信息用占位符，`--no-fabrication` 机检辅助把关
 4. **三防线**（新增检查能力共同遵守）：默认关闭、显式开启；评测回归兜底（`evals/`）；只提示不阻断
-5. **字体版权**：方正小标宋简体等字体可能受版权约束，缺少时 Word 会回退；项目不分发字体文件
+5. **字体版权**：`font install` 的自动下载定位为**个人学习使用**；字体版权与再分发授权由使用方自行确认，商用请自行取得授权
 
 ## 字体管理
 
@@ -510,24 +510,34 @@ python -m gongwen rule-list --source all
 | 场景 | 用什么 | 说明 |
 |------|--------|------|
 | 本机正常用 | **什么都不用做** | 直接生成/排版，用本机字体 |
-| 老电脑/缺字体的机器 | `font import` + `font install` | 从合法取得的本地字体导入并安装，不自动下载 |
+| 缺字体的机器 | `font install` | **自动下载并安装**：从本项目 Release 字体包拉取（latest → 固定 tag → DoH 兜底三级），落盘前逐字节 SHA256 校验 |
+| 内网/无外网环境 | `font import` + `font install` | 从本地字体目录导入缓存后安装，零网络 |
 | 文档要发给别人 | `--embed-fonts` | 字符子集嵌入 docx，收文方不装字体也不走样 |
 
 ```bash
-python -m gongwen font install                        # 安装标准字体（已装的自动跳过）
+python -m gongwen font install                        # 缺失字体自动下载并安装（个人学习使用）
 python -m gongwen font check                          # 检查安装状态
-python -m gongwen font import --from D:\内网共享\字体  # 从本地目录/文件导入
+python -m gongwen font import --from D:\内网共享\字体  # 内网环境：从本地目录/文件导入
 ```
 
 <details>
-<summary><strong>字体嵌入（--embed-fonts）技术细节</strong></summary>
+<summary><strong>字体下载供应链与嵌入（--embed-fonts）技术细节</strong></summary>
 
-- 嵌入按 ECMA-376 ODTTF 标准做法，Word 原生识别；搜索顺序：环境变量目录 → 项目内置 → 导入缓存 → 本机系统字体（设 `GONGWEN_EMBED_NO_SYSTEM_FONTS=1` 排除系统目录）
+**下载链路（个人学习使用定位）**：
+
+- 下载源仅限**本项目自己的 GitHub Release 附件**（`gongwen-fonts.zip`，当前锚点 v2.26.1），不触碰任何第三方分发渠道
+- 三级回退：`releases/latest` → 固定 tag 直连 → GitHub 不可达时安全 DNS（DoH）直连兜底
+- 落盘前双重校验：整包 ≤20MB 大小上限 + 包内每个字体逐字节 SHA256 比对内置哈希表（`BUILTIN_FONT_SHA256`），哈希不匹配一律拒绝，仿冒/损坏文件进不了系统
+- 缓存位置 `~/.gongwen-skill/fonts/`（可 `GONGWEN_FONTS_DIR` 指向内网共享目录）；缓存命中零网络
+- 字体版权与再分发授权由使用方自行确认，MIT 许可证不等同于字体授权
+
+**嵌入细节**：
+
+- 嵌入按 ECMA-376 ODTTF 标准做法，Word 原生识别；搜索顺序：环境变量目录 → 项目槽位 → 导入缓存 → 本机系统字体（设 `GONGWEN_EMBED_NO_SYSTEM_FONTS=1` 排除系统目录）
 - 需要 fonttools：`pip install "gongwen-skill[embed]"`；未安装时提示并跳过，不影响出文档
 - 只嵌"文档真的用到"的字符：一篇 42 字通知三套字体合计约 +50 KB（全量嵌入要 11 MB）
 - 按 OpenType `OS/2.fsType` 检查嵌入许可：Restricted License、许可不明和仅位图嵌入跳过；宋体/黑体/Times New Roman 等系统常见字体不嵌（对方一定已有）
 - 嵌入只减少字体替换，不保证 Word / WPS / LibreOffice 分页逐像素一致；只读外发与归档优先 PDF/OFD
-- 字体安装与嵌入是不同动作；字体文件再分发授权需单独确认，MIT 许可证不等同于字体授权
 - `render` 的 PDF 转图后端需要 PyMuPDF：`pip install "gongwen-skill[render]"`，缺失时自动降级
 
 </details>
