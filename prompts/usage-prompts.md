@@ -201,7 +201,7 @@ python -m gongwen optimize 文件.docx -o 优化版.docx
 **Agent 响应**：
 ```
 📋 合规自检报告
-Skill 版本: v2.32.1$2$2
+Skill 版本: v2.33.0$2$2$2
 路径判定: B（内容优化）
 依据: 用户提供纯文本+优化要求，无已有文档
 命令调用: 将原文保存为临时文件后执行 optimize-content --apply --paragraphs "1-3"
@@ -350,6 +350,13 @@ python -m gongwen template notice -o 通知模板.docx
 
 # Markdown 转公文（✏️ 只改内容不改格式）
 python -m gongwen md2docx 草稿.md -o 公文.docx -t report --signer "XX局" --date "2026年7月24日"
+
+# 文风量化指纹（🔍 只读，O2：四维指标+评分，只提示不阻断）
+python -m gongwen style-fingerprint 公文.docx -t notice
+
+# 防编造机检（🔧 生成类命令可选开关，O1：只提示不阻断）
+python -m gongwen draft 草稿.md -o 成品.docx --no-fabrication
+python -m gongwen md2docx 草稿.md -o 公文.docx --no-fabrication --json
 
 # 规则管理（🔍 只读）
 python -m gongwen rule-list

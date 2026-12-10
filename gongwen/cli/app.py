@@ -72,7 +72,7 @@ COMMAND_GROUPS = [
     ("🏗️ 生成", ["list-types", "template", "generate", "md2docx", "draft", "style-learn", "style-list"]),
     ("🔧 格式", ["parse", "check", "optimize", "fix-common", "bold-first"]),
     ("✍️ 内容", ["optimize-content", "review", "handoff", "wizard"]),
-    ("🔎 审校", ["full-review", "audit"]),
+    ("🔎 审校", ["full-review", "audit", "style-fingerprint"]),
     ("🔎 检索", ["policy-search"]),
     ("🖼️ 渲染", ["render"]),
     ("🎨 版式", ["layout", "header", "footer", "pagenum", "font", "table-signs"]),
@@ -239,6 +239,9 @@ def main():
     p = sub.add_parser("generate", help="从 DocumentModel JSON 生成 .docx")
     p.add_argument("input", help="输入 model.json 路径")
     p.add_argument("-o", "--output", help="输出 .docx 路径")
+    p.add_argument("--no-fabrication", action="store_true",
+                   help="O1 防编造机检（词表级 MVP）：检出疑似编造/高风险表达并提示，"
+                        "只提示不阻断（默认关闭）")
     p.set_defaults(func=cmd_generate)
 
     p = sub.add_parser("header", help="注入版头：发文机关标志 + 发文字号 + 签发人 + 红色反线")
@@ -304,6 +307,9 @@ def main():
                    help="P1: 生成文档不追加 AI 声明段（默认追加）")
     p.add_argument("--embed-fonts", action="store_true",
                    help="把文档实际使用的字体子集嵌入 docx（减少缺字体替换，不保证跨应用分页一致）")
+    p.add_argument("--no-fabrication", action="store_true",
+                   help="O1 防编造机检（词表级 MVP）：检出疑似编造/高风险表达并提示，"
+                        "只提示不阻断（默认关闭）")
     p.add_argument("--config-overrides", default="",
                    help="规则覆盖 JSON（DSH 插件注入）")
     p.add_argument("--json", action="store_true",
@@ -328,6 +334,9 @@ def main():
     p.add_argument("--embed-fonts", action="store_true",
                    help="把文档实际使用的字体子集嵌入 docx（减少缺字体替换，不保证跨应用分页一致）")
     p.add_argument("--json", action="store_true", help="JSON 结构化输出（Agent 可机器解析）")
+    p.add_argument("--no-fabrication", action="store_true",
+                   help="O1 防编造机检（词表级 MVP）：对成品检出疑似编造/高风险表达并提示，"
+                        "只提示不阻断（默认关闭）")
     p.add_argument("--config-overrides", default="",
                    help="DSH 配置覆盖 JSON 字符串（页边距/行距/字体）")
     p.set_defaults(func=cmd_draft)
@@ -377,8 +386,26 @@ def main():
                    help="O7：预检模式——逐段比对 changes.json 与原文，输出不匹配清单和相似度诊断（不生成文档）")
     p.add_argument("--json", action="store_true",
                    help="JSON 输出（与 --precheck 配合输出结构化预检结果）")
+    p.add_argument("--no-fabrication", action="store_true",
+                   help="O1 防编造机检（词表级 MVP）：检出疑似编造/高风险表达并以批注提示，"
+                        "只提示不阻断（默认关闭；tracked 模式生效）")
     # P1-8 修复：移除从未使用的 --verbose 参数（cmd 函数内无任何引用）
     p.set_defaults(func=cmd_optimize_content)
+
+    # ---- 文风量化指纹（O2：四维指标 + 评分，只读只提示） ----
+    p = sub.add_parser("style-fingerprint",
+                       help="文风量化指纹（O2）：AI腔词密度/空洞修饰/元话语/句型四维指标+评分，"
+                            "只提示不阻断（只读）")
+    p.add_argument("input", help="输入 .docx / .md 路径，或 '-' 从标准输入读取")
+    p.add_argument("-t", "--doc-type", default="",
+                   help="文种（决定分文种语料基线，默认 notice；未知文种回退通用基线）")
+    p.add_argument("--baseline", default="",
+                   help="基线覆盖 YAML/JSON 路径（ai_density/filler_density/avg_len/long_ratio）")
+    p.add_argument("--allowlist", default="",
+                   help="白名单文件（每行一个短语，或 YAML/JSON 列表），保护行业规范词")
+    p.add_argument("-o", "--output", help="报告输出 JSON 路径（缺省打印）")
+    p.add_argument("--json", action="store_true", help="JSON 输出（Agent 可解析）")
+    p.set_defaults(func=_lazy_command("gongwen.cli.style_cmds", "cmd_style_fingerprint"))
 
     p = sub.add_parser("bold-first", help="正文段落首句加粗（符合公文规范：点题第一句话默认加粗）")
     p.add_argument("input", help="输入 .docx 路径")

@@ -157,6 +157,16 @@ def cmd_draft(args: argparse.Namespace) -> int:
             rc2 = cmd_optimize(opt_args)
         # cmd_optimize 透传 --json 时打印 JSON；此处 json=False，返回 0/1
 
+        # O1 防编造机检（词表级 MVP）：对最终成品检查（--no-fabrication 显式开启，
+        # 初稿阶段不重复检查）；只提示不阻断
+        fab_report = None
+        if getattr(args, "no_fabrication", False):
+            from engine.fabrication_check import check_docx
+            fab_report = check_docx(str(out))
+            if not is_json:
+                print("🔍 防编造机检（O1 词表级 MVP）：")
+                print(fab_report.summary_text())
+
         if is_json:
             result = {
                 "command": "draft",
@@ -168,6 +178,7 @@ def cmd_draft(args: argparse.Namespace) -> int:
                 "optimize_rc": rc2,
                 "verified": bool(verify and rc2 == 0),
                 "optimize": _opt_json,
+                "fabrication_check": fab_report.to_dict() if fab_report else None,
             }
             # 审计 P1-C：聚合子命令（optimize）的 diagnostics——draft 入口已在 app.main 清场，
             # 此处快照包含 optimize 阶段产生的事件（含嵌入 optimize payload 里的重复信息，

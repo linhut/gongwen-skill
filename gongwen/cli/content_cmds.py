@@ -455,6 +455,52 @@ def _tracked_fact_check_suggestions(args, fc_report, suggestions):
     return _m
 
 
+def _tracked_fabrication_suggestions(args, suggestions, _m):
+    """O1：--no-fabrication 防编造机检批注合并（词表级 MVP，只提示不阻断）。
+
+    口径：P1 编造风险 → 事实核验员；P2 表达风险 → 用语审校员（resolve_role）。
+    与 fact_check 互补：本函数为词表级确定性拦截（无网络/LLM 依赖），
+    检出项均需人工确认，不影响退出码。
+    """
+    from engine.core.document.annotator import CommentSuggestion
+    from engine.core.document.reviewer_comments import get_author, resolve_role
+
+    if _m is None:
+        try:
+            from engine.core.document.parser import parse_docx
+            _m = parse_docx(str(args.input))
+        except Exception as e:
+            _logger.warning(f"防编造检查解析失败: {e}")
+            return
+    from engine.fabrication_check import check_paragraph_texts
+    report = check_paragraph_texts([p.text for p in _m.paragraphs],
+                                   source=str(args.input))
+    if report.p1_count or report.p2_count:
+        print(report.summary_text())
+    fc_author = get_author("事实核验员")
+    n_paras = len(_m.paragraphs)
+    for f in report.findings:
+        para_text = (_m.paragraphs[f.paragraph_index].text
+                     if 0 <= f.paragraph_index < n_paras else "")
+        s_off = e_off = 0
+        if para_text and f.match_text:
+            pos = para_text.find(f.match_text)
+            if pos >= 0:
+                s_off, e_off = pos, pos + len(f.match_text)
+        if f.severity == "P1":
+            cat, author = "事实核验", fc_author
+        else:
+            cat, author = resolve_role({"category": "用语优化"})
+        suggestions.append(CommentSuggestion(
+            para_index=f.paragraph_index,
+            start_offset=s_off,
+            end_offset=e_off,
+            comment_text=f"【防编造{f.severity}】{f.message}。{f.suggestion}",
+            category=cat,
+            author=author,
+        ))
+
+
 def _tracked_structure_focus_suggestions(args, suggestions, content_rules, doc_type, _m):
     """结构完整性检查 + focus_checks 自动检查 → 批注注入。
 
@@ -536,8 +582,12 @@ def _tracked_inject(args, tc_changes, suggestions, fc_report, out_name, revision
     # N3 修复：所有批注（内容优化 + 事实核验）统一经 tracked 路径一次注入
     # S1-A 修复：注入前打印批注构成，注入后验证实际批注数（防止批注静默丢失）
     n_fc = len(fc_report.doubtful) + len(fc_report.unverified)
-    print(f"  批注列表: {len(suggestions)} 条（内容优化{len(tc_changes)} + 事实核验{n_fc} + "
-          f"结构/焦点{len(suggestions) - len(tc_changes) - n_fc}）")
+    # O1：--no-fabrication 批注单独列示（批注文本以【防编造开头）
+    n_fab = sum(1 for s in suggestions
+                if getattr(s, 'comment_text', '').startswith('【防编造'))
+    rest = len(suggestions) - len(tc_changes) - n_fc - n_fab
+    print(f"  批注列表: {len(suggestions)} 条（内容优化{len(tc_changes)} + 事实核验{n_fc}"
+          f" + 防编造{n_fab} + 结构/焦点{rest}）")
     result = safe_write_output(Path(out_name), lambda p: inject_tracked_with_comments(
         args.input, tc_changes, suggestions, p,
         author=revision_author,
@@ -671,6 +721,10 @@ def _run_tracked_mode(args, changes, style_name, style_prompt, content_rules, do
         fc_report = run_fact_check(str(args.input), list(bg_paths) if bg_paths else None)
         print(fc_report.summary_text())
         _m = _tracked_fact_check_suggestions(args, fc_report, suggestions)
+
+        # O1 防编造机检（词表级 MVP）：--no-fabrication 显式开启；批注随 tracked 一次注入
+        if getattr(args, 'no_fabrication', False):
+            _tracked_fabrication_suggestions(args, suggestions, _m)
 
         # 改进 B+C+F：结构完整性检查 + focus_checks 自动检查 → 批注注入
         # B6 修复：_m 预解析复用（事实核验阶段已解析则不重复 parse_docx）

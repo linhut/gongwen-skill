@@ -1,4 +1,4 @@
-// 公文全流程处理专家 - DSH plugin bridge (gongwen-skill, v2.32.1+)
+// 公文全流程处理专家 - DSH plugin bridge (gongwen-skill, v2.33.0+)
 // (c) 2026 Jose AI (https://www.linhut.cn)
 // https://github.com/linhut/gongwen-skill
 // Licensed under the MIT License. See the LICENSE file for details.
@@ -187,6 +187,7 @@ const POSITIONAL_ARGS = {
   "table-signs": ["input"],
   "full-review": ["input"],
   "style-learn": ["input"],
+  "style-fingerprint": ["input"],
   audit: ["input"],
   review: ["doc_type", "docType", "doc-type", "type"],
   "rule-export": ["type"],

@@ -39,7 +39,7 @@ Licensed under the MIT License. See the LICENSE file for details.
 
 ```bash
 pip install gongwen-skill            # 最简：直接从 PyPI 装（Python 3.10+）
-python -m gongwen --version          # 验证，应显示 v2.32.1
+python -m gongwen --version          # 验证，应显示 v2.33.0
 python -m gongwen font install       # 装标准字体（方正小标宋/仿宋/楷体）
 ```
 
@@ -80,6 +80,7 @@ python -m gongwen font install       # 装标准字体（方正小标宋/仿宋/
 | 🔄 检查更新 | `check-update` | 检查是否有新版本（PyPI 为准，GitHub 备用，支持国内镜像提示） |
 | 🩺 环境诊断 | `doctor` / `repair` | 检查运行环境（Python、依赖、字体、网络），自动修复常见问题 |
 | 🕵️ 文档审计 | `audit` | 检查删除线/加粗/AI 声明等痕迹 |
+| 🧭 文风指纹 | `style-fingerprint` | AI 腔词密度/空洞修饰/元话语/句型四维指标+评分，只提示不阻断（只读）；生成类命令可加 `--no-fabrication` 做防编造机检（O1，词表级 MVP） |
 | 🤝 会话交接 | `handoff` | 跨会话上下文传递（`--list` / `--latest` / Agent 长任务收尾必写） |
 | ⚙️ 规则管理 | `rule-export/import/list` | YAML 规则三层定制（官方/单位/用户） |
 | 🧭 向导式交互 | `wizard` | 交互式路径引导（A/B/C/D/E）+ 一键执行；Agent 用 `--answers` 非交互 / `--dry-run` 只打印命令 |
@@ -445,7 +446,7 @@ DSH 采用 **Cordis 模块化微内核架构**：技能体系基于本地文件�
 
 ```bash
 pip install gongwen-skill
-python -m gongwen --version       # 检验：gongwen-skill v2.32.1
+python -m gongwen --version       # 检验：gongwen-skill v2.33.0
 ```
 
 ### 方式一：作为 DSH Skill 注册（基于本地文件系统）
@@ -494,7 +495,7 @@ pnpm add -w gongwen-skill
   "dependencies": {
     "@deepseek-ai/dsh-base": "...",
     "@deepseek-ai/dsh-web-app": "...",
-    "gongwen-skill": "^2.32.1"
+    "gongwen-skill": "^2.33.0"
   },
   "dsh": {
     "profile": {
@@ -808,9 +809,9 @@ v2.21 起表格解析、段落格式、文本聚合均改为 OOXML 直读：
 新版本在你的环境里出问题时，可直接回退：
 
 ```bash
-pip install "gongwen-skill==2.32.1"     # Python CLI
-npm i -g gongwen-skill@2.32.1           # DSH 插件
-git checkout v2.32.1 && pip install -e . # 源码
+pip install "gongwen-skill==2.33.0"     # Python CLI
+npm i -g gongwen-skill@2.33.0           # DSH 插件
+git checkout v2.33.0 && pip install -e . # 源码
 ```
 
 回退后运行 `python -m gongwen --version` 确认版本，再生成一份样例文档验证即可。完整的触发条件与验证清单见 [ROLLBACK.md](ROLLBACK.md)。

@@ -16,7 +16,7 @@ from gongwen.cli.helpers import (
     parse_config_overrides as _parse_config_overrides,
     load_rules_with_overrides as _load_rules_with_overrides,
 )
-__version__ = "2.32.1"
+__version__ = "2.33.0"
 # 版本号应与 gongwen/__init__.py 保持一致，每次发版同步更新
 """
 中文公文全流程处理专家 —— 基于 GB/T 9704《党政机关公文格式》国家标准。
@@ -490,6 +490,12 @@ def cmd_generate(args):
         stem = Path(args.input).stem.replace(".model", "").replace("_model", "")
         out = Path(args.input).parent / f"{stem}_生成.docx"
     generate_docx(model, out)
+    # O1 防编造机检（词表级 MVP）：--no-fabrication 显式开启；只提示不阻断
+    if getattr(args, "no_fabrication", False):
+        from engine.fabrication_check import check_paragraph_texts
+        fab = check_paragraph_texts([p.text for p in model.paragraphs],
+                                    source=str(out))
+        print(fab.summary_text())
     print(f"文档已生成: {out}")
 
 
@@ -1143,6 +1149,15 @@ def cmd_md2docx(args):
     # 生成后要素完整性自检（函号占位 / 答复函来文字号缺失），输出到 warnings
     element_hints = _md2docx_element_check(model, doc_type)
 
+    # O1 防编造机检（词表级 MVP）：--no-fabrication 显式开启；只提示不阻断
+    fab_report = None
+    if getattr(args, "no_fabrication", False):
+        from engine.fabrication_check import check_paragraph_texts
+        fab_report = check_paragraph_texts(
+            [p.text for p in model.paragraphs], source=str(out))
+        if not getattr(args, "json", False):
+            print(fab_report.summary_text())
+
     # 可选：字体子集嵌入（收文方没装仿宋/楷体也能原样显示）
     _font_embed = None
     if getattr(args, "embed_fonts", False):
@@ -1167,6 +1182,7 @@ def cmd_md2docx(args):
             "source": source_desc if source_desc != "stdin" else "stdin",
             "fonts_embedded": sorted(_emb2) if isinstance(_emb2, dict) else None,
             "element_check": element_hints,
+            "fabrication_check": fab_report.to_dict() if fab_report else None,
             "warnings": _diag_json(),
         }, ensure_ascii=False))
     else:

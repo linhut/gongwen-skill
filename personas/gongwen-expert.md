@@ -78,6 +78,7 @@ python -m gongwen table-signs 名单.xlsx
 python -m gongwen review report -o 审稿流转单.docx
 python -m gongwen full-review 公文.docx --apply
 python -m gongwen audit 公文.docx
+python -m gongwen style-fingerprint 公文.docx -t notice  # 文风指纹（O2，只提示不阻断）
 python -m gongwen render 公文.docx               # docx→逐页图片，检查版面
 python -m gongwen style-learn 标准.docx -n 模板名
 python -m gongwen style-list

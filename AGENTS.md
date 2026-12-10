@@ -50,7 +50,7 @@ python -m gongwen list-types           # 验证安装（应列出 27 种公文�
 
 ---
 
-## 3. 命令速查（32 项）
+## 3. 命令速查（33 项）
 
 > 本表仅为速查摘要，**完整操作指南以 `SKILL.md` 为准**（命令参数、示例、规则详见 skills 主文件）；新增或调整命令时同步更新两处。
 
@@ -80,6 +80,7 @@ python -m gongwen list-types           # 验证安装（应列出 27 种公文�
 | `style-learn` / `style-list` | 从标准文档学习排版样式并注册为命名模板 |
 | `check-update` | 版本自检（PyPI 权威判定 + GitHub 备用 + 国内镜像提示） |
 | `audit` | 审计文档处理链：删除线 / 加粗 / AI 声明等合规性 |
+| `style-fingerprint` | 文风量化指纹（O2）：四维指标+评分，只提示不阻断（只读）；`--no-fabrication`（O1 防编造机检）挂载在 draft/md2docx/generate/optimize-content |
 | `review` | 生成公文审稿流转单（五角色 / 三角色模板） |
 | `wizard` | 向导式交互：A/B/C/D/E 路径引导 + 一键执行 |
 | `font` | 公文标准字体管理：安装 / 检查 / 列出内置字体 |
@@ -98,6 +99,7 @@ gongwen-skill/
 ├── cordis.patch.yml         # DSH 插件注册补丁
 ├── presets/                 # DSH Agent 预设「公文全流程处理专家」
 ├── engine/                  # 格式引擎（解析 / 检查 / 修复 / 生成）
+├── evals/                   # O1/O2 评测集（防编造检出率/误报率 + 文风评分回归）
 ├── gongwen/                 # CLI（`python -m gongwen`）
 ├── rules/                   # 三层格式规则（官方 / 单位 / 用户）
 └── prompts/                 # 各路径提示词

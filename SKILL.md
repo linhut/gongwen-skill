@@ -694,6 +694,68 @@ python -m gongwen fix-common 文件.docx -o 成品.docx
 | `optimize` | `--remove-ai-declaration` | 修复输出的文档不追加 AI 声明段 |
 | `fix-common` | （内置） | 固定不追加 AI 声明段 |
 
+### 防编造机检与文风量化（v2.33.0，O1/O2）
+
+> 依据《gongwen-skill 优化升级收益与风险决策分析》（2026-12-02）落地的两个优化点。
+> **三防线铁律**：默认关闭、显式开启；评测回归兜底（`evals/`）；**只提示不阻断**——
+> 检出项全部为人工确认建议，永不改变退出码、永不静默改写内容。
+
+#### O1 防编造机检（`--no-fabrication`，词表级 MVP）
+
+挂载在**生成类命令**（`draft` / `md2docx` / `generate`）与 `optimize-content`：
+
+| 命令 | 行为 |
+|------|------|
+| `draft` / `md2docx` | 对成品段落做词表级检查；人读摘要打印 + `--json` 输出 `fabrication_check` 字段 |
+| `optimize-content` | 检出项转为批注（P1 编造风险 → 事实核验员；P2 表达风险 → 用语审校员），随 tracked 一次注入 |
+
+检出规则与置信度分级（低置信不判编造，只提示人工确认）：
+
+| 规则 | 级别 | 置信度 | 说明 |
+|------|------|--------|------|
+| FAB-DOC-001 | P1 | 高 | 疑似发文字号（如"X政发〔2024〕12号"）——发文字号不得凭记忆填写 |
+| FAB-DATA-001 | P1 | 中 | 无出处精确数据（亿元/万元/%/万人等，缺"据统计/截至"类出处） |
+| FAB-PERSON-001 | P1 | 中 | 疑似人物+职务+讲话行为（如"XX局长指出"）——人事信息须来源明确 |
+| FAB-STYLE-001 | P2 | 低 | AI 腔表达（赋能/抓手/闭环等，与 O2 共用词表） |
+| FAB-META-001 | P2 | 低 | 元话语/旁白式表达（值得注意的是/可以说等） |
+| FAB-OUT-001 | P2 | 中 | 过度承诺/夸张表述（万无一失/百分之百等） |
+
+误报压制：引号内引用原文放行；`[XXX]` 占位符放行；"县水务局长指出"类
+职务组合放行；行业规范词（闭环管理/闭环整改）白名单放行；用户可用
+`engine.fabrication_check.load_allowlist` 加载自定义放行清单。
+
+```bash
+python -m gongwen draft 草稿.md -o 成品.docx --no-fabrication
+python -m gongwen md2docx 草稿.md -o 公文.docx --no-fabrication --json   # fabrication_check 字段
+```
+
+> **局限**：词表级退化模式（无素材事实池），检出项均需人工确认；
+> 事实池比对与评测集扩容属后续版本。
+
+#### O2 文风量化（`style-fingerprint`，只读）
+
+```bash
+python -m gongwen style-fingerprint 公文.docx                # 人读报告
+python -m gongwen style-fingerprint 草稿.md -t speech --json # 指定文种基线 + 结构化输出
+python -m gongwen style-fingerprint 公文.docx --baseline 基线.yaml --allowlist 白名单.txt
+```
+
+四维指标 + 综合评分（分文种语料基线，未知文种回退通用基线）：
+
+| 指标 | 说明 | 基线（notice 示例） |
+|------|------|---------------------|
+| AI 腔词密度 | 每千字命中数（词表与 O1 唯一同源） | ≤ 2.0 |
+| 空洞修饰密度 | 切实/扎实/持续等（基线相对，只提示） | ≤ 40/千字 |
+| 元话语 | 值得注意的是/可以说等旁白式表达 | 0 |
+| 句型 | 平均句长区间 / 超长句占比 / 排比三连 | 18~45 字 / ≤15% / 0 组 |
+
+评分 ≥90 优、75~89 良、60~74 中、<60 偏 AI 味。**分工口径**：风格提示词
+（prompts/style-prompts.md）管"怎么写"，本命令管"写得对不对 AI"；
+评分只作 P1 级建议，不得据评分阻断交付。
+
+评测集与验收口径（检出率 ≥95%、误报率 ≤5%）见 `evals/README.md`；
+运行 `python evals/run_evals.py` 回归。
+
 ### 字体嵌入控制（v2.23）
 
 | 命令 | 参数 | 效果 |
@@ -707,7 +769,7 @@ python -m gongwen fix-common 文件.docx -o 成品.docx
 
 ---
 
-## 附录：全部命令速查（32 个，按用途分组）
+## 附录：全部命令速查（33 个，按用途分组）
 
 > Agent 遇到用户需求时，先在此表定位对应命令；命令用法不明确时运行 `python -m gongwen <命令> --help` 查看完整参数。
 
@@ -736,6 +798,7 @@ python -m gongwen fix-common 文件.docx -o 成品.docx
 | `parse` | .docx → 结构化 DocumentModel JSON（含文本框/修订摘要） | `python -m gongwen parse 公文.docx` |
 | `check` | 按国标检查格式（只读，分级 P0/P1/P2） | `python -m gongwen check 公文.docx -t notice` |
 | `audit` | 审计文档：检查删除线/加粗/AI 声明等痕迹 | `python -m gongwen audit 公文.docx` |
+| `style-fingerprint` | 文风量化指纹（O2）：AI腔词密度/空洞修饰/元话语/句型四维指标+评分，只提示不阻断（只读） | `python -m gongwen style-fingerprint 公文.docx -t notice` |
 
 ### 🔧 修复与优化
 

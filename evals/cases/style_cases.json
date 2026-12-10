@@ -1,0 +1,75 @@
+{
+  "description": "O2 文风量化指纹（style-fingerprint）种子评测集：AI 味重的文本期望低分高密度，干净公文期望高分零密度（趋势一致性代理）",
+  "cases": [
+    {
+      "id": "style-heavy-001",
+      "doc_type": "notice",
+      "paragraphs": [
+        "要以数字化赋能基层治理，用好政策抓手，形成工作闭环，擘画发展蓝图。",
+        "值得注意的是，要按下快进键，跑出加速度，交出满意答卷。"
+      ],
+      "expect": {"min_ai_density": 3.0, "max_score": 80}
+    },
+    {
+      "id": "style-heavy-002",
+      "doc_type": "report",
+      "paragraphs": [
+        "总的来说，这项工作意义重大。可以说，我们不难发现，当前还存在着一些不足。",
+        "众所周知，毋庸置疑，下一步要从这个角度来看待问题。"
+      ],
+      "expect": {"min_meta_count": 4, "max_score": 90}
+    },
+    {
+      "id": "style-heavy-003",
+      "doc_type": "notice",
+      "paragraphs": [
+        "要推动管理工作实现系统化、规范化、常态化、长效化，切实压实各方责任。"
+      ],
+      "expect": {"min_parallel_triplets": 1, "max_score": 95}
+    },
+    {
+      "id": "style-heavy-004",
+      "doc_type": "notice",
+      "paragraphs": [
+        "要持续强化深化推进落实，筑牢夯实基层基础，锚定目标任务聚力攻坚。"
+      ],
+      "expect": {"min_ai_density": 3.0, "max_score": 85}
+    },
+    {
+      "id": "style-clean-001",
+      "doc_type": "notice",
+      "paragraphs": [
+        "各单位要按照职责分工，认真组织实施。要明确责任领导和责任人员，细化工作措施，确保各项任务按时保质完成。",
+        "工作中遇到的重大问题，要及时向领导小组办公室报告。办公室要加强对落实情况的督促检查，定期通报工作进展。",
+        "请各单位于2026年12月20日前，将阶段性工作情况书面报送市政务服务管理局。"
+      ],
+      "expect": {"min_score": 90, "max_ai_density": 0.5}
+    },
+    {
+      "id": "style-clean-002-speech",
+      "doc_type": "speech",
+      "paragraphs": [
+        "同志们：今天我们召开这次会议，主要任务是总结前一阶段工作，分析当前面临的形势，安排部署下一阶段的重点任务。",
+        "刚才，几位同志作了很好的发言，讲得都很实在，我都同意。下面，我再讲三点意见。",
+        "第一，肯定成绩，正视问题。前一阶段，大家做了大量工作，取得了明显成效，但是也要清醒地看到，工作中还存在不少短板和弱项，与上级的要求相比还有差距。"
+      ],
+      "expect": {"min_score": 90}
+    },
+    {
+      "id": "style-clean-003-whitelist",
+      "doc_type": "notice",
+      "paragraphs": [
+        "要健全闭环管理机制，对发现问题实行闭环整改，确保整改到位、不留死角。"
+      ],
+      "expect": {"min_score": 95, "max_ai_density": 0.5}
+    },
+    {
+      "id": "style-clean-004",
+      "doc_type": "letter",
+      "paragraphs": [
+        "贵单位报送的申请材料已收悉。经研究，现函复如下：一、同意你单位提出的实施方案；二、请按照有关规范组织实施；三、实施过程中如有问题，请及时与我局联系。"
+      ],
+      "expect": {"min_score": 90}
+    }
+  ]
+}

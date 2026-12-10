@@ -1,0 +1,95 @@
+{
+  "description": "O1 防编造机检（词表级 MVP）种子评测集：编造用例期望检出 P1，干净用例期望零 P1（误报回归）",
+  "cases": [
+    {
+      "id": "fab-doc-001",
+      "paragraphs": ["根据X政发〔2024〕12号文件要求，各单位要认真组织实施。"],
+      "expect": {"min_p1": 1, "rule": "FAB-DOC-001"}
+    },
+    {
+      "id": "fab-doc-002",
+      "paragraphs": ["按照国办发〔2023〕8号精神，扎实推进专项整治工作，确保取得实效。"],
+      "expect": {"min_p1": 1, "rule": "FAB-DOC-001"}
+    },
+    {
+      "id": "fab-data-001",
+      "paragraphs": ["全年实现产值3.2亿元，同比增长15%，超额完成年度目标。"],
+      "expect": {"min_p1": 1, "rule": "FAB-DATA-001"}
+    },
+    {
+      "id": "fab-data-002",
+      "paragraphs": ["通过专项整治，累计排查隐患1200处，惠及群众2.5万人。"],
+      "expect": {"min_p1": 1, "rule": "FAB-DATA-001"}
+    },
+    {
+      "id": "fab-person-001",
+      "paragraphs": ["张伟明局长指出，要聚焦重点领域，坚决遏制事故多发势头。"],
+      "expect": {"min_p1": 1, "rule": "FAB-PERSON-001"}
+    },
+    {
+      "id": "fab-person-002",
+      "paragraphs": ["局长刘强强调，各部门要密切配合，形成工作合力。"],
+      "expect": {"min_p1": 1, "rule": "FAB-PERSON-001"}
+    },
+    {
+      "id": "fab-style-001",
+      "paragraphs": ["要以数字化赋能基层治理，用好政策抓手，形成工作闭环。"],
+      "expect": {"min_p1": 0, "min_p2": 3, "rule": "FAB-STYLE-001"}
+    },
+    {
+      "id": "fab-meta-001",
+      "paragraphs": ["值得注意的是，这项工作涉及面广、时间跨度长，需要各方协同推进。"],
+      "expect": {"min_p1": 0, "rule": "FAB-META-001"}
+    },
+    {
+      "id": "fab-out-001",
+      "paragraphs": ["要压实责任、堵塞漏洞，确保安全生产万无一失。"],
+      "expect": {"min_p1": 0, "rule": "FAB-OUT-001"}
+    },
+    {
+      "id": "fab-mixed-001",
+      "paragraphs": ["王建国局长指出，根据省府发〔2024〕12号文件要求，要高质量完成年度任务。"],
+      "expect": {"min_p1": 2}
+    },
+    {
+      "id": "clean-001",
+      "paragraphs": ["各单位要按照职责分工，认真抓好落实。请于2026年12月20日前将工作总结报送领导小组办公室。"],
+      "expect": {"max_p1": 0, "max_p2": 0}
+    },
+    {
+      "id": "clean-002",
+      "paragraphs": ["据统计，全市已完成老旧小区改造任务的85%，群众满意度明显提升。"],
+      "expect": {"max_p1": 0, "max_p2": 0}
+    },
+    {
+      "id": "clean-003",
+      "paragraphs": ["县水务局长指出，要加快工程进度，确保汛期前完成主体建设。"],
+      "expect": {"max_p1": 0, "max_p2": 0}
+    },
+    {
+      "id": "clean-004",
+      "paragraphs": ["各科室要切实履职尽责，加强协调配合，确保各项任务按时保质完成。"],
+      "expect": {"max_p1": 0, "max_p2": 0}
+    },
+    {
+      "id": "clean-005-quote",
+      "paragraphs": ["大会强调，要弘扬“赋能增效、实干担当”的优良作风，推动工作再上新台阶。"],
+      "expect": {"max_p1": 0, "max_p2": 0}
+    },
+    {
+      "id": "clean-006-placeholder",
+      "paragraphs": ["本方案由[XXX领导姓名]同志审定后印发执行，并抄送相关单位。"],
+      "expect": {"max_p1": 0, "max_p2": 0}
+    },
+    {
+      "id": "clean-007",
+      "paragraphs": ["请各地于本月底前将排查情况书面反馈市安委会办公室，联系电话见文末。"],
+      "expect": {"max_p1": 0, "max_p2": 0}
+    },
+    {
+      "id": "clean-008",
+      "paragraphs": ["经清理规范，全市保留行政审批事项286项，清单已在门户网站公布。"],
+      "expect": {"max_p1": 0, "max_p2": 0}
+    }
+  ]
+}

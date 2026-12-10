@@ -14,7 +14,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SKIP_PARTS = {"node_modules", ".git", ".research", ".workbuddy", "dist", "build",
-              ".dist", ".pytest_cache", "__pycache__", "site-packages", "docs"}
+              ".dist", ".pytest_cache", "__pycache__", "site-packages", "docs",
+              ".market-pr"}
 
 MD_LINK = re.compile(r"\[[^\]]*\]\((?P<dest>[^)]*)\)")
 BAD_IN_DEST = re.compile(r"[)）,，;；、\s。！!？?]")

@@ -4,6 +4,45 @@
   Licensed under the MIT License. See the LICENSE file for details.
 -->
 
+## v2.33.0 (2026-12-08)
+
+### Added
+- **O1 防编造机检（词表级 MVP，`--no-fabrication`）**：依据《优化升级收益与风险决策
+  分析》（2026-12-02）落地的第一个优化点。挂载在生成类命令 `draft` / `md2docx` /
+  `generate` 与 `optimize-content`，**默认关闭、显式开启、只提示不阻断**（不改写内容、
+  不影响退出码）。规则与置信度分级：FAB-DOC-001 疑似发文字号（P1 高）、FAB-DATA-001
+  无出处精确数据（P1 中，有"据统计/截至"类出处放行）、FAB-PERSON-001 疑似人物+职务+
+  讲话（P1 中，"县水务局长"类职务组合放行）、FAB-STYLE-001 AI 腔表达（P2 低，词表与
+  O2 唯一同源）、FAB-META-001 元话语（P2 低）、FAB-OUT-001 过度承诺/夸张（P2 中）。
+  引号内引用原文与 `[XXX]` 占位符放行。`md2docx --json` 新增 `fabrication_check`
+  字段；optimize-content 检出项转为批注（P1 → 事实核验员，P2 → 用语审校员）随
+  tracked 一次注入，批注统计单独列示"防编造"计数。局限：词表级退化模式（无素材
+  事实池），检出项均需人工确认；事实池比对属后续版本。
+- **O2 文风量化指纹（`style-fingerprint` 命令）**：四维确定性指标——AI 腔词密度
+  （/千字）、空洞修饰密度（基线相对）、元话语清单、句型（平均句长区间/超长句占比/
+  排比三连）+ 综合评分（≥90 优 / 75~89 良 / 60~74 中 / <60 偏 AI 味）。分文种语料
+  基线（notice/letter/request/report/summary/speech/news/minutes，未知文种回退通用
+  基线）；`--baseline` YAML/JSON 覆盖基线、`--allowlist` 白名单保护行业规范词
+  （内置"闭环管理/闭环整改"等）、`-o` 报告落盘。**分工口径**：风格提示词管"怎么写"，
+  指纹管"写得对不对 AI"；评分只作 P1 级建议，不得据评分阻断交付。命令注册进
+  审校分组与 DSH 插件位置参数表。
+- **evals/ 评测基建**：`evals/run_evals.py` 跑分器 + 种子评测集 26 例
+  （`cases/fabrication_cases.json` 18 例 / `cases/style_cases.json` 8 例）。验收
+  口径：编造检出率 ≥95%、误报率 ≤5%、文风评分逐用例断言（人工判断趋势一致性
+  代理）；**局限声明：题目自设计、评审是程序化断言（非人工评审）**。当前词表级
+  MVP 实测：检出率 100%、误报率 0%。
+
+### Fixed
+- `tests/public/test_docs_links.py` 跳过清单补齐 `.market-pr/`（本地市场 PR 工作
+  目录，上一提交已 gitignore 但链接完整性测试仍扫描其内第三方 README 导致误报）。
+
+### Tests
+- 新增回归 `tests/test_o1_fabrication_check.py`（11 项）/ `tests/test_o2_style_fingerprint.py`
+  （10 项）/ `tests/test_o1o2_cli_wiring.py`（9 项，含 `--no-fabrication` 参数注册、
+  md2docx/draft JSON 契约、默认关闭、style-fingerprint 输出契约）。
+- 文档同步：SKILL.md 新增「防编造机检与文风量化（v2.33.0，O1/O2）」章节与命令速查
+  （32→33 项）、AGENTS.md / README / personas / prompts/usage-prompts.md 同步。
+
 ## v2.32.1 (2026-12-07)
 
 ### Fixed
