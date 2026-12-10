@@ -4,7 +4,7 @@
   Licensed under the MIT License. See the LICENSE file for details.
 -->
 
-## v2.33.0 (2026-12-08)
+## v2.33.0 (2026-12-10)
 
 ### Added
 - **O1 防编造机检（词表级 MVP，`--no-fabrication`）**：依据《优化升级收益与风险决策
