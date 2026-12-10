@@ -35,6 +35,16 @@
 ### Fixed
 - `tests/public/test_docs_links.py` 跳过清单补齐 `.market-pr/`（本地市场 PR 工作
   目录，上一提交已 gitignore 但链接完整性测试仍扫描其内第三方 README 导致误报）。
+- **领句段标题判定震荡（QA 全要素检查发现）**：`_detect_heading_heuristic` 的
+  `_H1` 两分支（加粗/短文本）未排除句末标点结尾段——optimize 首句加粗把
+  "一、xxx。正文…"领句段升级判为 heading-1，CHK-C009 要求黑体而 FIX-C006
+  在加粗前快照上选段修不到，`--verify` 残留 2 个 P0 且退出码 1。已与黑体分支
+  P2-16 修复同构排除（公文规范：独立小标题不写句号）；修复后残留 0、退出码 0。
+- **style-learn 模板页边距永久震荡（QA 全要素检查发现）**：模板覆盖
+  `page_setup` 配置段后 CHK expected 已同步而 FIX-C003（set_page_margins，
+  无 ref_check）/FIX-C054（set_paper_size）复合 value 不同步，fixer 按 GB/T
+  默认修、verify 按模板配置查，永久残留 5 个 P0。`_sync_style_expected`
+  新增 page_setup.margins / 纸张同步通道（默认配置幂等，GB/T 标准值不变）。
 
 ### Tests
 - 新增回归 `tests/test_o1_fabrication_check.py`（11 项）/ `tests/test_o2_style_fingerprint.py`
