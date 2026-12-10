@@ -94,7 +94,7 @@ E 样式学习（从单位定稿学出命名模板）。Agent 装载 `SKILL.md` 
 
 ```bash
 pip install gongwen-skill            # 最简：直接从 PyPI 装（Python 3.10+）
-python -m gongwen --version          # 验证，应显示 v2.33.0
+python -m gongwen --version          # 验证，应显示 v2.34.0
 python -m gongwen font install       # 装标准字体（方正小标宋/仿宋/楷体，可选）
 
 # 生成一份标准通知模板
@@ -607,9 +607,9 @@ python -m gongwen font import --from D:\内网共享\字体  # 内网环境：�
 新版本在你的环境里出问题时，可直接回退：
 
 ```bash
-pip install "gongwen-skill==2.33.0"     # Python CLI
-npm i -g gongwen-skill@2.33.0           # DSH 插件
-git checkout v2.33.0 && pip install -e . # 源码
+pip install "gongwen-skill==2.34.0"     # Python CLI
+npm i -g gongwen-skill@2.34.0           # DSH 插件
+git checkout v2.34.0 && pip install -e . # 源码
 ```
 
 回退后运行 `python -m gongwen --version` 确认版本，再生成一份样例文档验证即可。完整清单见 [ROLLBACK.md](ROLLBACK.md)。
