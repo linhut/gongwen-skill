@@ -352,6 +352,39 @@ def _sync_style_expected(rules: dict[str, Any]) -> None:
         else:
             rule['value'] = resolved
 
+    # 3) QA bug 修复（2026-12-10，BUG-2）：page_setup 修复规则的复合 value
+    #    从配置段 page_setup 同步。FIX-C003（set_page_margins，无 ref_check）与
+    #    FIX-C054（set_paper_size）此前不在同步范围——style-learn 模板覆盖配置段
+    #    页边距/纸张后，fixer 仍按 GB/T 默认值修复，而 verify 按模板配置检查，
+    #    造成"修完必残留 P0"的永久震荡（实测 5 个 P0：C001/C002/C003/C011/C018）。
+    #    复合修复动作的 value 键与配置段键一一对应，仅覆盖配置段显式声明的键。
+    #    注意：页边距在配置段嵌套于 page_setup.margins，纸张在顶层。
+    ps_cfg = rules.get('page_setup')
+    if isinstance(ps_cfg, dict):
+        margins_cfg = ps_cfg.get('margins')
+        if isinstance(margins_cfg, dict):
+            for rule in rules.get('fix_rules', []):
+                if rule.get('action') not in ('set_page_margins', 'set_margins'):
+                    continue
+                value = rule.get('value')
+                if not isinstance(value, dict):
+                    continue
+                for vk in ('top', 'bottom', 'left', 'right'):
+                    if (vk in value and vk in margins_cfg
+                            and not isinstance(margins_cfg[vk], (dict, list))):
+                        value[vk] = margins_cfg[vk]
+        for rule in rules.get('fix_rules', []):
+            if rule.get('action') != 'set_paper_size':
+                continue
+            value = rule.get('value')
+            if not isinstance(value, dict):
+                continue
+            for vk, ck in (('width_mm', 'paper_width_mm'),
+                           ('height_mm', 'paper_height_mm')):
+                if (vk in value and ck in ps_cfg
+                        and not isinstance(ps_cfg[ck], (dict, list))):
+                    value[vk] = ps_cfg[ck]
+
 
 def _dedup_extend(base_list: list, new_items: list, dedup_key) -> None:
     """Extend base_list with new_items, replacing duplicates by dedup_key."""

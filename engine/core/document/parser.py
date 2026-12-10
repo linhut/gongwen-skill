@@ -195,7 +195,14 @@ def _detect_heading_heuristic(
             return True, 1
 
     # 格式信号："一、" + 加粗或黑体
-    if _H1_PATTERN.match(text_stripped) and len(text_stripped) < 50:
+    # QA bug 修复（2026-12-10）：与上方黑体分支的 P2-16 修复同构——排除以句末
+    # 标点结尾的段落。公文规范里独立小标题不写句号；"一、小标题。正文…"
+    # 的领句正文段（尤其被首句加粗后）整段以句号结尾，不是一级标题。
+    # 若不排除，optimize 的首句加粗会把领句段升级判为 heading-1，checker
+    # 随即要求黑体（CHK-C009），而 FIX-C006 在加粗前的解析快照上选段修不到，
+    # 造成 --verify 残留 P0 的口径震荡。
+    if (_H1_PATTERN.match(text_stripped) and len(text_stripped) < 50
+            and not text_stripped.endswith(_SENTENCE_END)):
         if is_bold or "黑体" in font_lower:
             return True, 1
     # 改动7：罗马数字序号 "I. II." → 一级标题（无条件，优先于英文字母 H2 判断——
@@ -246,7 +253,10 @@ def _detect_heading_heuristic(
         return True, 0
 
     # B-1: "一、" 开头 + 短文本 → 一级标题（无需加粗/黑体）
-    if _H1_PATTERN.match(text_stripped) and len(text_stripped) < 40:
+    # QA bug 修复（2026-12-10）：同上——以句末标点结尾的领句正文段不是标题，
+    # 排除后与"独立小标题不写句号"的公文规范一致，消除 CHK-C009 误报。
+    if (_H1_PATTERN.match(text_stripped) and len(text_stripped) < 40
+            and not text_stripped.endswith(_SENTENCE_END)):
         return True, 1
     # 改动7：罗马数字 "I." 开头 + 短文本 → 一级标题
     if _H1_WESTERN_PATTERN.match(text_stripped) and len(text_stripped) < 40:
