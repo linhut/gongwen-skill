@@ -347,3 +347,42 @@ test("manifest and generated persona match current DSH requirements", () => {
   const persona = readFileSync(new URL("../../personas/gongwen-expert.md", import.meta.url), "utf8");
   assert.match(persona, /python -m gongwen review report -o 审稿流转单\.docx/);
 });
+
+// issue #7：预设子插件按包名解析，写死一个宿主没有的文档工具包会让整个预设 never started。
+const documentToolNames = (definition) =>
+  definition.plugins.filter((p) => /dsh-tool-(office|document)$/.test(p.name)).map((p) => p.name);
+
+test("writing preset adds only the document tool the host mounts", () => {
+  assert.deepEqual(documentToolNames(bridge.__test.writingPresetDefinition()), []);
+  assert.deepEqual(documentToolNames(bridge.__test.writingPresetDefinition(null)), []);
+  const office = bridge.__test.writingPresetDefinition({ id: "tool-office", name: "@deepseek-ai/dsh-tool-office" });
+  assert.deepEqual(documentToolNames(office), ["@deepseek-ai/dsh-tool-office"]);
+  const position = office.plugins.findIndex((p) => p.name === "@deepseek-ai/dsh-tool-office");
+  assert.equal(office.plugins[position - 1].name, "@deepseek-ai/dsh-tool-fs-search");
+  assert.equal(office.plugins[position + 1].name, "@deepseek-ai/dsh-tool-web");
+});
+
+test("host document tool follows the host's built-in presets", async () => {
+  const row = (name) => ({ entryId: name, moduleName: name, enabled: true });
+  const inventory = (...presets) => async () => presets;
+  const standard = (rows) => ({ id: "standard", rows });
+
+  assert.deepEqual(
+    await bridge.__test.hostDocumentTool({ compositionInventory: inventory(standard([row("@deepseek-ai/dsh-tool-office")])) }),
+    { id: "tool-office", name: "@deepseek-ai/dsh-tool-office" });
+  assert.deepEqual(
+    await bridge.__test.hostDocumentTool({ compositionInventory: inventory(standard([row("@deepseek-ai/dsh-tool-document")])) }),
+    { id: "tool-document", name: "@deepseek-ai/dsh-tool-document" });
+  assert.equal(
+    await bridge.__test.hostDocumentTool({ compositionInventory: inventory(standard([row("@deepseek-ai/dsh-tool-fs")])) }),
+    null);
+  // 读不到宿主清单：不加文档工具行
+  assert.equal(await bridge.__test.hostDocumentTool({}), null);
+  assert.equal(await bridge.__test.hostDocumentTool({ compositionInventory() { throw new Error("unsupported"); } }), null);
+  // 本预设自己声明的包不算宿主能力
+  assert.equal(
+    await bridge.__test.hostDocumentTool({
+      compositionInventory: inventory({ id: "gongwen-expert", rows: [row("@deepseek-ai/dsh-tool-document")] }),
+    }),
+    null);
+});

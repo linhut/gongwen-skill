@@ -1070,7 +1070,45 @@ CLI \`python -m gongwen <命令>\` 调用，不要自行拼装底层脚本。
 `;
 // END GENERATED PERSONA
 
-function _writing_preset_definition() {
+// 宿主侧「文档工具」的包名随 DSH 版本变化：0.2.3 的标准预设挂 dsh-tool-office，
+// 0.3.0-rc 又换回 dsh-tool-document，0.2.2-rc.5 的安装包里则没有 dsh-tool-document。
+// 预设子插件按包名解析，解析不到的那一行会让整个预设 never started（issue #7），
+// 所以不写死包名，注册前读宿主内置预设实际声明的包名，按宿主能力选一个。
+const DOCUMENT_TOOL_CANDIDATES = [
+  { id: "tool-office", name: "@deepseek-ai/dsh-tool-office" },
+  { id: "tool-document", name: "@deepseek-ai/dsh-tool-document" },
+];
+
+/**
+ * 读取宿主内置预设声明的子插件包名，返回宿主具备的文档工具行。
+ * 内置预设是异步注册的，启动瞬间清单可能为空，轮询到有内容为止；
+ * 读不到宿主清单或宿主没有任一候选时返回 null（不加文档工具行），
+ * 公文处理的入口是 python -m gongwen，不依赖这一行。
+ */
+async function _host_document_tool(svc) {
+  if (typeof svc.compositionInventory !== "function") return null;
+  for (let attempt = 0; attempt < 20; attempt++) {
+    try {
+      const inventory = await svc.compositionInventory();
+      const names = new Set();
+      for (const preset of Array.isArray(inventory) ? inventory : []) {
+        if (!preset || preset.id === WRITING_PRESET_ID) continue;
+        for (const row of Array.isArray(preset.rows) ? preset.rows : []) {
+          if (typeof row?.moduleName === "string") names.add(row.moduleName);
+        }
+      }
+      if (names.size > 0) {
+        return DOCUMENT_TOOL_CANDIDATES.find((tool) => names.has(tool.name)) || null;
+      }
+    } catch {
+      // 读清单失败：稍后重试
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  return null;
+}
+
+function _writing_preset_definition(documentTool = null) {
   // 工具面保持精简：文件读写 / 一个 shell / Office 文档 / 联网查规范 / 提问 / 产出卡片 / 压缩。
   // 刻意不含 subagent、workflow、goal、plan-mode —— 工具面越小，公文处理越专注。
   const shell =
@@ -1095,7 +1133,8 @@ function _writing_preset_definition() {
         name: "@deepseek-ai/dsh-tool-fs-search",
         config: { sampleOverCapGlobResults: false },
       },
-      { id: "tool-document", name: "@deepseek-ai/dsh-tool-document" },
+      // 文档工具行按宿主能力插入（见 _host_document_tool），写死包名会让整个预设加载失败
+      ...(documentTool ? [documentTool] : []),
       {
         id: "tool-web",
         name: "@deepseek-ai/dsh-tool-web",
@@ -1132,12 +1171,16 @@ function _install_writing_preset(ctx) {
     }
     if (!svc || typeof svc.register !== "function") return;
     Promise.resolve()
-      .then(() => svc.register(_writing_preset_definition()))
-      .then((dispose) => {
+      .then(() => _host_document_tool(svc))
+      .then((documentTool) =>
+        svc.register(_writing_preset_definition(documentTool)).then((dispose) => ({ dispose, documentTool })))
+      .then(({ dispose, documentTool }) => {
         if (typeof dispose === "function") {
           c.effect(() => dispose, "gongwen-skill: expert preset");
         }
-        c.logger?.info?.(`gongwen-skill: 预设 ${WRITING_PRESET_ID}（公文全流程处理专家）已注册`);
+        c.logger?.info?.(
+          `gongwen-skill: 预设 ${WRITING_PRESET_ID}（公文全流程处理专家）已注册（文档工具: ${documentTool ? documentTool.name : "无"}）`,
+        );
       })
       .catch((e) => {
         c.logger?.warn?.(`gongwen-skill: 专家预设注册失败: ${e.message}`);
@@ -1293,4 +1336,5 @@ export const __test = Object.freeze({
   setPython(value) { _PY = value; },
   runCli,
   writingPresetDefinition: _writing_preset_definition,
+  hostDocumentTool: _host_document_tool,
 });

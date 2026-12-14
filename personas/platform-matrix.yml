@@ -23,7 +23,9 @@ platforms:
     tools:
       - tool-fs
       - tool-fs-search
-      - tool-document
+      # 文档工具行不写死：注册前读宿主内置预设声明的包名，宿主有 dsh-tool-office 或
+      # dsh-tool-document 才加入对应的一行，都没有则不加（见 issue #7）
+      - tool-office|tool-document
       - tool-web
       - tool-ask-user
       - tool-present
