@@ -4,6 +4,28 @@
   Licensed under the MIT License. See the LICENSE file for details.
 -->
 
+## v2.35.0 (2026-12-14)
+
+### Fixed
+- **DSH 插件（npm / 商店安装）调用 CLI 时找不到 `gongwen` 模块**：桥接层启动
+  `python -m gongwen` 时把插件包根放进子进程 `PYTHONPATH`（排在用户已有值之前）。
+  此前只经 npm 安装、未单独 `pip install` 的用户，在包根之外的工作区调用工具会报
+  `No module named gongwen`；或回落到宿主机全局 pip 的旧版本，出现「参数不存在」类假故障。
+- **客户端依赖声明补全**：`package.json` 的 `dsh.client.inject` 声明
+  `@deepseek-ai/dsh-client-ui-renderer`（提供 `slots`）与 `@deepseek-ai/dsh-client-ui-settings`
+  （提供 `configForms`）。只列 DSH 0.2.3 ~ 0.3.x Web 组合里都存在的行：已移除的
+  `settings-plugins` 与 0.2.x 里尚不是独立行的 `ui-slots` 均不列入，避免条目永久 pending。
+- **插件停用 / 热重载后的状态残留**：模块级 settings 服务引用、配置镜像去抖定时器、
+  旧配置迁移标记收敛为按实例持有的状态，停用时经 `ctx.effect` 按持有者身份释放。
+
+### Tests
+- `tests/public/test_dsh_contract.mjs` 新增 3 项契约：`runCli` 在用户工作区调用时
+  `PYTHONPATH` 以包根打头并保留用户已有值；停用释放 settings 引用与待触发的去抖定时器；
+  旧实例晚于新实例停用时不误清新实例状态。manifest 断言由「无 inject」改为精确列表。
+- DSH 0.2.3-alpha.2 真实宿主验收：未安装 `gongwen` 的 venv 在包根外工作区调用
+  `list-types` 成功；设置分区「文档样式配置」正常渲染（数据源 configForms），无 pending。
+  本地 pytest 486 passed / 20 skipped，`node --test` 46 项通过。
+
 ## v2.34.0 (2026-12-10)
 
 ### Changed
