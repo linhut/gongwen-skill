@@ -18,7 +18,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { existsSync, readFileSync, writeFileSync, mkdirSync, copyFileSync, renameSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 import { StringDecoder } from "node:string_decoder";
@@ -483,7 +483,17 @@ function _build_settings_schema() {
 }
 
 // settings → dsh-config.json 镜像（派生缓存，原子写 + 去抖）
-let _syncTimer = null;
+//
+// 模块级状态集中在 _state，每次 apply() 新建一个持有者。插件停用 / 热重载时由
+// _release_state 按持有者身份释放：既不把上一实例的 settings 服务引用和去抖定时器
+// 留给下一个实例，也不会在「新实例先激活、旧实例后停用」时误清新实例的状态。
+const _idle_state = () => ({ syncTimer: null, settingsSvc: null, settingsMigration: null });
+let _state = _idle_state();
+function _release_state(lease) {
+  if (_state !== lease) return;
+  if (lease.syncTimer) clearTimeout(lease.syncTimer);
+  _state = _idle_state();
+}
 let _lastSynced = null;
 function _mirrorToCliConfig(config, options) {
   const writeNow = () => {
@@ -506,25 +516,23 @@ function _mirrorToCliConfig(config, options) {
   };
   // 工具调用前必须同步落盘：CLI 子进程紧接着就要读这个文件，去抖会引入竞态
   if (options && options.immediate) {
-    if (_syncTimer) {
-      clearTimeout(_syncTimer);
-      _syncTimer = null;
+    if (_state.syncTimer) {
+      clearTimeout(_state.syncTimer);
+      _state.syncTimer = null;
     }
     writeNow();
     return;
   }
-  if (_syncTimer) clearTimeout(_syncTimer);
-  _syncTimer = setTimeout(() => {
-    _syncTimer = null;
+  if (_state.syncTimer) clearTimeout(_state.syncTimer);
+  _state.syncTimer = setTimeout(() => {
+    _state.syncTimer = null;
     writeNow();
   }, 300);
-  if (typeof _syncTimer.unref === "function") _syncTimer.unref();
+  if (typeof _state.syncTimer.unref === "function") _state.syncTimer.unref();
 }
 
 // 0.2.x：设置文档是唯一真相，启动快照 config 不会随文档更新。
 // 这里保存服务引用，供「真正调用 CLI 之前」重新取有效值并同步 CLI 缓存。
-let _settingsSvc = null;
-let _settingsMigration = null;
 function _settingsEntry(svc) {
   try {
     if (!svc || typeof svc.describe !== "function") return null;
@@ -546,22 +554,22 @@ function _managedConfig(source) {
 }
 
 async function _migrateLegacyToSettings(desc) {
-  if (_settingsMigration || !_settingsSvc || typeof _settingsSvc.update !== "function") return;
+  if (_state.settingsMigration || !_state.settingsSvc || typeof _state.settingsSvc.update !== "function") return;
   const legacy = _read_config();
   if (!legacy || legacy._settings_migration === "0.2") return;
-  _settingsMigration = (async () => {
+  _state.settingsMigration = (async () => {
     const managed = _managedConfig(legacy);
     if (Object.keys(managed).length) {
-      await _settingsSvc.update(SETTINGS_NS, managed, desc?.revision);
+      await _state.settingsSvc.update(SETTINGS_NS, managed, desc?.revision);
     }
     const current = _read_config() || {};
     current._settings_migration = "0.2";
     _write_config(current);
   })();
   try {
-    await _settingsMigration;
+    await _state.settingsMigration;
   } catch (e) {
-    _settingsMigration = null;
+    _state.settingsMigration = null;
     throw e;
   }
 }
@@ -569,8 +577,8 @@ async function _migrateLegacyToSettings(desc) {
 // 把设置文档里的有效值同步到 CLI 缓存（~/.gongwen-skill/dsh-config.json）。
 // 空用户层表示“恢复默认”，仍须镜像有效默认值；首次遇到旧 CLI 文件时先迁移。
 async function _syncCliFromSettings(reason, options) {
-  if (!_settingsSvc) return;
-  let desc = _settingsEntry(_settingsSvc);
+  if (!_state.settingsSvc) return;
+  let desc = _settingsEntry(_state.settingsSvc);
   if (!desc) return;
   const user = desc.user;
   if (!user || typeof user !== "object" || Object.keys(user).length === 0) {
@@ -579,7 +587,7 @@ async function _syncCliFromSettings(reason, options) {
     } catch (e) {
       console.warn("[gongwen-skill] 旧 CLI 配置迁移失败:", e?.message || e);
     }
-    desc = _settingsEntry(_settingsSvc) || desc;
+    desc = _settingsEntry(_state.settingsSvc) || desc;
   }
   const effective = desc.value && typeof desc.value === "object" ? desc.value : user;
   _mirrorToCliConfig(effective, options);
@@ -595,7 +603,7 @@ function _install_settings(ctx, config) {
 
       // 0.2.x：Config 即数据源；声明本插件不使用自动生成页
       if (typeof svc.configure === "function") {
-        _settingsSvc = svc;
+        _state.settingsSvc = svc;
         try {
           const off = svc.configure({ auto: false }, c.fiber);
           if (typeof off === "function") c.effect(() => off, "gongwen-skill: settings configure");
@@ -846,9 +854,14 @@ async function runCli(command, args = {}, options = {}) {
       finish({ success: false, error: "命令已取消", aborted: true, cli: `${py.cmd} ${py.args.concat(cliArgs).join(" ")}` });
     };
     try {
+      // 仅经 npm/商店安装（未单独 pip install）时，gongwen 包不在 site-packages。
+      // 工具调用的 cwd 是用户工作区，`python -m gongwen` 只靠 cwd 找不到包；
+      // 把包根放进 PYTHONPATH 后，无论 cwd 在哪都定位到与本桥接同版本的包
+      // （也优先于宿主机上全局 pip 安装的旧版本），并保留用户已有的 PYTHONPATH。
+      const pythonPath = [projectRoot, process.env.PYTHONPATH].filter(Boolean).join(delimiter);
       child = spawn(py.cmd, [...py.args, ...cliArgs], {
         cwd,
-        env: { ...process.env, PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" },
+        env: { ...process.env, PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1", PYTHONPATH: pythonPath },
         windowsHide: true,
         detached: process.platform !== "win32",
       });
@@ -1228,6 +1241,15 @@ export const inject = ["tools"];
 
 // apply() — Cordis 生命周期管理（所有注册均为可逆副作用）
 export function apply(ctx, config) {
+  // 本实例的模块级状态持有者；停用时经 ctx.effect 释放
+  const lease = _idle_state();
+  _state = lease;
+  try {
+    ctx.effect(() => () => _release_state(lease), "gongwen-skill: release module state");
+  } catch {
+    // 无 effect 服务时忽略（旧版）
+  }
+
   let projectRoot = null;
   try {
     projectRoot = _resolve_gongwen_root();
@@ -1266,7 +1288,8 @@ export const __test = Object.freeze({
   readConfig: _read_config,
   preflightOutput: _preflightOutput,
   syncCliFromSettings: _syncCliFromSettings,
-  setSettingsService(value) { _settingsSvc = value; },
+  setSettingsService(value) { _state.settingsSvc = value; },
+  moduleState: () => _state,
   setPython(value) { _PY = value; },
   runCli,
   writingPresetDefinition: _writing_preset_definition,

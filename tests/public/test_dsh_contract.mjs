@@ -1,11 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 
 const scratch = mkdtempSync(join(tmpdir(), "gongwen-dsh-contract-"));
+const projectRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 process.env.GONGWEN_CONFIG_DIR = join(scratch, "config");
 const bridge = await import("../../dsh/index.js");
 const { __test: api } = bridge;
@@ -149,6 +151,8 @@ if (mode === "split") {
   setImmediate(() => process.stdout.write(data.subarray(at)));
 } else if (mode === "huge") {
   process.stdout.write(Buffer.alloc(9 * 1024 * 1024, 97));
+} else if (mode === "env") {
+  process.stdout.write(JSON.stringify({ cwd: process.cwd(), pythonpath: process.env.PYTHONPATH || "" }));
 } else {
   process.stdout.write(JSON.stringify({ args }));
 }
@@ -198,6 +202,84 @@ test("runCli does not spawn for an already-aborted signal", async () => {
   } finally {
     delete process.env.FAKE_MARKER;
   }
+});
+
+// npm/商店安装（未 pip install）时 gongwen 包不在 site-packages；工具调用的 cwd 是用户工作区，
+// 只靠 cwd 找不到包。包根必须进 PYTHONPATH，且排在用户已有的 PYTHONPATH 之前。
+test("runCli puts the package root first on PYTHONPATH when cwd is the user workspace", async () => {
+  const workspace = join(scratch, "user-workspace");
+  mkdirSync(workspace, { recursive: true });
+  const previous = process.env.PYTHONPATH;
+  process.env.FAKE_MODE = "env";
+  try {
+    delete process.env.PYTHONPATH;
+    const bare = await api.runCli("list-types", {}, { cwd: workspace });
+    assert.equal(bare.success, true);
+    assert.equal(bare.data.cwd, workspace);
+    assert.deepEqual(bare.data.pythonpath.split(delimiter), [projectRoot]);
+
+    const userPath = join(scratch, "user-path");
+    process.env.PYTHONPATH = userPath;
+    const inherited = await api.runCli("list-types", {}, { cwd: workspace });
+    assert.deepEqual(inherited.data.pythonpath.split(delimiter), [projectRoot, userPath]);
+  } finally {
+    if (previous === undefined) delete process.env.PYTHONPATH;
+    else process.env.PYTHONPATH = previous;
+    delete process.env.FAKE_MODE;
+  }
+});
+
+// 最小宿主上下文：只记录 ctx.effect 登记的清理函数，可选服务（inject）一律不满足。
+function fakeHostContext() {
+  const disposers = [];
+  return {
+    ctx: {
+      logger: { info() {}, warn() {} },
+      effect(fn) {
+        const dispose = fn();
+        if (typeof dispose === "function") disposers.push(dispose);
+        return dispose;
+      },
+      inject() {},
+    },
+    dispose() { for (const dispose of disposers.splice(0)) dispose(); },
+  };
+}
+
+test("plugin dispose releases the settings service reference and the pending debounce timer", async () => {
+  const host = fakeHostContext();
+  bridge.apply(host.ctx, {});
+  const service = {
+    describe() {
+      return [{ ns: "gongwen-skill", revision: 1, user: { default_doc_type: "notice" }, value: { default_doc_type: "notice" } }];
+    },
+  };
+  api.setSettingsService(service);
+  await api.syncCliFromSettings("test");
+  const live = api.moduleState();
+  assert.equal(live.settingsSvc, service);
+  assert.notEqual(live.syncTimer, null);
+
+  host.dispose();
+  const released = api.moduleState();
+  assert.notEqual(released, live);
+  assert.equal(released.settingsSvc, null);
+  assert.equal(released.settingsMigration, null);
+  assert.equal(released.syncTimer, null);
+});
+
+test("disposing a stale instance leaves the newer instance state intact", () => {
+  const older = fakeHostContext();
+  bridge.apply(older.ctx, {});
+  const newer = fakeHostContext();
+  bridge.apply(newer.ctx, {});
+  const service = { describe() { return []; } };
+  api.setSettingsService(service);
+
+  older.dispose();
+  assert.equal(api.moduleState().settingsSvc, service);
+  newer.dispose();
+  assert.equal(api.moduleState().settingsSvc, null);
 });
 
 test("client configForms mutate(false) remains dirty and reports failure", async () => {
@@ -253,7 +335,13 @@ test("manifest and generated persona match current DSH requirements", () => {
   const manifest = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
   assert.equal(manifest.engines.dsh, ">=0.2.3-alpha.2 <0.4.0");
   assert.equal("@deepseek-ai/dsh-client-ui-settings-plugins" in manifest.peerDependencies, false);
-  assert.equal("inject" in manifest.dsh.client, false);
+  // 客户端依赖 slots（ui-renderer 提供）与 configForms（ui-settings 提供）两个服务，
+  // 必须声明为包名依赖边；只列 0.2.3 ~ 0.3.x 都在 Web 组合里的行，已移除的
+  // settings-plugins 与 0.2.x 尚不是独立行的 ui-slots 都不能出现，否则条目永久 pending。
+  assert.deepEqual(manifest.dsh.client.inject, [
+    "@deepseek-ai/dsh-client-ui-renderer",
+    "@deepseek-ai/dsh-client-ui-settings",
+  ]);
   assert.equal(existsSync(new URL("../../presets/agent.cordis.yml", import.meta.url)), false);
   assert.match(bridge.__test.writingPresetDefinition().plugins[0].config.prefix, /执行前声明（硬门控，不可跳过）/);
   const persona = readFileSync(new URL("../../personas/gongwen-expert.md", import.meta.url), "utf8");
