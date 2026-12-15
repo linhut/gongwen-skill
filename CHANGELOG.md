@@ -4,6 +4,22 @@
   Licensed under the MIT License. See the LICENSE file for details.
 -->
 
+## v2.36.0 (2026-12-15)
+
+### Fixed
+- **DSH Agent 预设「公文全流程处理专家」加载失败（`tool-document: never started`，#7）**：
+  预设子插件按包名解析，此前写死 `@deepseek-ai/dsh-tool-document`；该包在部分 DSH 版本里
+  已不存在，这一行解析不到会让整个预设不可用。宿主侧文档工具的包名本身随版本变化
+  （0.2.3 的标准预设挂 `dsh-tool-office`，0.3.0-rc 又换回 `dsh-tool-document`），因此改为
+  注册前读取宿主内置预设声明的包名，按宿主能力选择其一；宿主两者都没有或读不到清单时
+  不加文档工具行（公文处理的入口是 `python -m gongwen`，不依赖这一行）。
+
+### Tests
+- `tests/public/test_dsh_contract.mjs` 新增 2 项契约：预设只加入宿主具备的文档工具；
+  按宿主内置预设选择，无清单 / 无候选 / 仅本预设自己声明时不加。
+- DSH 0.2.3-alpha.2 真实宿主验收：预设声明的文档工具为 `dsh-tool-office`（与宿主标准预设
+  一致），`broken` 为空。本地 pytest 486 passed / 20 skipped，`node --test` 48 项通过。
+
 ## v2.35.0 (2026-12-14)
 
 ### Fixed
