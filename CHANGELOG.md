@@ -20,6 +20,11 @@
 - DSH 0.2.3-alpha.2 真实宿主验收：预设声明的文档工具为 `dsh-tool-office`（与宿主标准预设
   一致），`broken` 为空。本地 pytest 486 passed / 20 skipped，`node --test` 48 项通过。
 
+### Docs
+- README 新增「各版本对应的 DSH 兼容范围」对照表，按 npm 已发布包体核对 2.15.x 起的
+  `engines.dsh`、客户端设置接入和预设文档工具三项，说明 `engines.dsh` 只决定能否安装、
+  不保证运行时设置页与预设可用，并标注 2.36.0 起为推荐版本。
+
 ## v2.35.0 (2026-12-14)
 
 ### Fixed

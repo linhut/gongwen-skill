@@ -245,6 +245,19 @@ http://127.0.0.1:3080/ 即可让 Agent 自动加载本技能。
 
 > **DSH 版本要求**：Cordis 插件与专家预设需 **DSH ≥ 0.2.3-alpha.2 < 0.4.0**。早期 0.1.x 可仅使用文件系统 Skill。
 
+**各版本对应的 DSH 兼容范围**（下表按 npm 已发布包体核对，选版本或排查老版本问题时查这里）：
+
+| gongwen-skill | `engines.dsh` | 设置页/客户端接入 | 专家预设的文档工具 | 说明 |
+|:---|:---|:---|:---|:---|
+| ≤ 2.15.x | 未声明 | `settingsScope`（0.2.x 已移除） | 无预设 | 0.2.x 上客户端条目不激活，仅建议纯 CLI |
+| 2.16.0 – 2.26.x | `>=0.1.2-0 <0.4.0` | `configForms`→`settingsScope` 双探测；`dsh.client.inject` 仍指向已移除的 `dsh-client-ui-settings-plugins` | 2.16 用 `dsh-tool-office` | 客户端条目在 0.2.x 上 pending，设置页可能不出现 |
+| 2.27.0 – 2.31.x | `>=0.1.2-0 <0.4.0` | 同上 | `dsh-tool-document`（写死） | 宿主缺该包时预设 `never started`，其余能力正常 |
+| 2.32.0 – 2.34.0 | `>=0.2.3-alpha.2 <0.4.0` | 去掉错误的 `settings-plugins`（暂不声明 inject） | `dsh-tool-document`（写死） | 同 `never started` 风险 |
+| 2.35.0 | `>=0.2.3-alpha.2 <0.4.0` | `dsh-client-ui-renderer` + `dsh-client-ui-settings`（正确） | `dsh-tool-document`（写死） | 客户端已正确，预设仍有 `never started` 风险 |
+| **2.36.0 起** | `>=0.2.3-alpha.2 <0.4.0` | 同上 | **按宿主内置预设动态选择**（office / document / 省略） | **推荐**：兼容 0.2.3 与 0.3.0-rc 两条线 |
+
+> 注意：`engines.dsh` 只决定「能否安装」，不保证运行时设置页与专家预设可用。遇到「设置里没有文档样式配置」或「预设显示加载失败」时，先对照上表确认版本；**升级到 2.36.0 及以上**可同时解决这两类问题。更早版本如仍在使用，建议升级。
+
 </details>
 
 ### 方式五：纯对话 LLM（提示词知识库）
