@@ -8,6 +8,8 @@ Licensed under the PolyForm Noncommercial License 1.0.0. See the LICENSE file fo
 
 # 公文全流程处理专家（gongwen-skill）
 
+**简体中文** · [English](./README_EN.md)
+
 <img src="./logo/2026-08-19_11-17-43.png" alt="公文全流程处理专家" width="760">
 
 中文公文**生成与优化一体化**工具——基于 **GB/T 9704《党政机关公文格式》** 国家标准，33 项子命令覆盖
