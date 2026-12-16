@@ -340,7 +340,7 @@ http://127.0.0.1:3080/ 即可让 Agent 自动加载本技能。
 | 解析 | `parse` | `.docx` → 结构化 DocumentModel（含文本框/修订摘要） |
 | 模型生成 | `generate` | 从 JSON 模型生成 `.docx`（可加 `--no-fabrication`） |
 | Markdown 转公文 | `md2docx` | Markdown 直接转格式化 `.docx`（支持 Front Matter；可加 `--no-fabrication`） |
-| 一站式生成 | `draft` | Markdown 草稿 → 国标成品 + 自动验证（四步合一；可加 `--no-fabrication`） |
+| 四步合一生成 | `draft` | Markdown 草稿 → 国标成品 + 自动验证（可加 `--no-fabrication`） |
 | 样式学习 | `style-learn` / `style-list` | 从标准文档学三级样式生成命名模板，`optimize -t 模板名` 套用 |
 
 **🔍 格式检查与修复**
