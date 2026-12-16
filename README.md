@@ -43,8 +43,8 @@ Licensed under the PolyForm Noncommercial License 1.0.0. See the LICENSE file fo
 
 gongwen-skill 把"写公文"拆成 **5 条处理路径**：A 格式修复（不改文字只修排版）｜B 内容优化（润色并产出
 Word 原生修订+批注对比版）｜C 生成公文（草稿 → 国标成品四步合一）｜D 一键修复（常见格式问题一步到位）｜
-E 样式学习（从单位定稿学出命名模板）。Agent 装载 `SKILL.md` 后按你的自然语言自动路由；人也可以直接用
-`wizard` 菜单或 CLI 命令。
+E 样式学习（从单位定稿学出命名模板）。被 Agent 调用时，它读取 `SKILL.md`，按你的自然语言自动分派到
+对应路径；你也可以直接在 `wizard` 菜单里选，或用命令行调用。
 
 和直接让 AI 写的区别：
 
