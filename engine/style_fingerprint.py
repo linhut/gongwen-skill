@@ -2,7 +2,7 @@
 #
 # (c) 2026 Jose AI (https://www.linhut.cn)
 # https://github.com/linhut/gongwen-skill
-# Licensed under the MIT License. See the LICENSE file for details.
+# Licensed under the PolyForm Noncommercial License 1.0.0. See the LICENSE file for details.
 """文风量化指纹（O2 MVP）——四维确定性指标 + 评分，只提示不阻断。
 
 设计依据《gongwen-skill 优化升级收益与风险决策分析》（2026-12-02）O2：

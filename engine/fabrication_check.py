@@ -2,7 +2,7 @@
 #
 # (c) 2026 Jose AI (https://www.linhut.cn)
 # https://github.com/linhut/gongwen-skill
-# Licensed under the MIT License. See the LICENSE file for details.
+# Licensed under the PolyForm Noncommercial License 1.0.0. See the LICENSE file for details.
 """防编造机检（O1 MVP，词表级退化模式）——默认关闭、显式开启、只提示不阻断。
 
 设计依据《gongwen-skill 优化升级收益与风险决策分析》（2026-12-02）O1：

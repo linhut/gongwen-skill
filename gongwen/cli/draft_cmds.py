@@ -3,7 +3,7 @@
 #
 # (c) 2026 Jose AI (https://www.linhut.cn)
 # https://github.com/linhut/gongwen-skill
-# Licensed under the MIT License. See the LICENSE file for details.
+# Licensed under the PolyForm Noncommercial License 1.0.0. See the LICENSE file for details.
 #
 # gongwen draft —— 路径 C 一站式命令
 # Markdown 草稿 → 国标初稿 → 格式修复（路径 A）→ 验证，一条命令完成。

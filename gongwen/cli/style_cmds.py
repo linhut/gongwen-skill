@@ -3,7 +3,7 @@
 #
 # (c) 2026 Jose AI (https://www.linhut.cn)
 # https://github.com/linhut/gongwen-skill
-# Licensed under the MIT License. See the LICENSE file for details.
+# Licensed under the PolyForm Noncommercial License 1.0.0. See the LICENSE file for details.
 """gongwen style-fingerprint —— 文风量化指纹（O2）命令实现。
 
 四维指标（AI 腔词密度/空洞修饰/元话语/句型）+ 综合评分。

@@ -1,7 +1,7 @@
 # This file is part of the Official Document AI Assistant.
 # (c) 2026 Jose AI (https://www.linhut.cn)
 # https://github.com/linhut/gongwen-skill
-# Licensed under the MIT License. See the LICENSE file for details.
+# Licensed under the PolyForm Noncommercial License 1.0.0. See the LICENSE file for details.
 """
 Skeleton builder: 按 rules 的 skeleton.sections 生成"可复用长文档骨架" .docx。
 

@@ -1,7 +1,7 @@
 <!--
 (c) 2026 Jose AI (https://www.linhut.cn)
 https://github.com/linhut/gongwen-skill
-Licensed under the MIT License. See the LICENSE file for details.
+Licensed under the PolyForm Noncommercial License 1.0.0. See the LICENSE file for details.
 -->
 
 <div align="center">
@@ -15,13 +15,14 @@ Licensed under the MIT License. See the LICENSE file for details.
 事实核验 / 防编造机检 / 文风指纹）与**版式注入**（版头 / 版记 / 页码）全链路。完全自包含，克隆即用，
 原生支持 **DeepSeek Harness (DSH)** 与 Claude Code / Cursor / Codex 等 Agent 平台。
 
-作者：[linhut](https://github.com/linhut) · MIT 许可 · 源自开源桌面项目 [AI 公文智能优化助手](https://github.com/linhut/document-ai-assistant)。
+作者：[linhut](https://github.com/linhut) · PolyForm 非商业许可 · 源自开源桌面项目 [AI 公文智能优化助手](https://github.com/linhut/document-ai-assistant)。
 
 如果这个项目解决了你的实际问题，点一个 [Star](https://github.com/linhut/gongwen-skill/stargazers)，方便以后回来，也让更多有同样需求的人更容易发现它。
 
+<a href="https://qm.qq.com/cgi-bin/qm/qr?k=1105684117"><img src="https://img.shields.io/badge/QQ%E7%BE%A4-1105684117-12B7F5" alt="QQ群 1105684117"></a>
 [![CI](https://img.shields.io/badge/CI-Passing-brightgreen)](https://github.com/linhut/gongwen-skill/actions)
 [![PyPI](https://img.shields.io/pypi/v/gongwen-skill)](https://pypi.org/project/gongwen-skill/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
+[![License: PolyForm NC](https://img.shields.io/badge/License-PolyForm%20NC-orange.svg)](./LICENSE)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-blue.svg)
 ![GB/T 9704](https://img.shields.io/badge/standard-GB%2FT%209704-red.svg)
 ![DSH](https://img.shields.io/badge/DSH-Compatible-brightgreen)
@@ -541,7 +542,7 @@ python -m gongwen font import --from D:\内网共享\字体  # 内网环境：�
 - 三级回退：`releases/latest` → 固定 tag 直连 → GitHub 不可达时安全 DNS（DoH）直连兜底
 - 落盘前双重校验：整包 ≤20MB 大小上限 + 包内每个字体逐字节 SHA256 比对内置哈希表（`BUILTIN_FONT_SHA256`），哈希不匹配一律拒绝，仿冒/损坏文件进不了系统
 - 缓存位置 `~/.gongwen-skill/fonts/`（可 `GONGWEN_FONTS_DIR` 指向内网共享目录）；缓存命中零网络
-- 字体版权与再分发授权由使用方自行确认，MIT 许可证不等同于字体授权
+- 字体版权与再分发授权由使用方自行确认，本项目许可证（PolyForm NC）不等同于字体授权
 
 **嵌入细节**：
 
@@ -628,9 +629,13 @@ git checkout v2.36.0 && pip install -e . # 源码
 
 ## 许可证与出处
 
-MIT License · **(c) 2026 Jose AI** · https://www.linhut.cn
+**PolyForm Noncommercial License 1.0.0** · **(c) 2026 Jose AI** · https://www.linhut.cn
 
-本 Skill 源自开源项目 [AI 公文智能优化助手](https://github.com/linhut/document-ai-assistant)。格式引擎与规则 YAML 版权归原作者所有，依 MIT 许可证发行。
+源码公开。个人、学习、教育、研究及其它**非商业用途**可按许可证免费使用；**商业使用需事先取得商业授权**，包括商业集成、付费服务、SaaS、企业内部业务流程或商业再分发。政府机关、教育机构、公益组织、公共科研机构等按许可证定义属于非商业主体，可免费使用。商业授权请联系 [Issues](https://github.com/linhut/gongwen-skill/issues) 或邮件 hi@linhut.cn。
+
+> 版本说明：本项目自本版起由 MIT 许可证调整为 PolyForm Noncommercial 1.0.0；此前已发布的版本（v2.36.0 及更早）仍依原 MIT 许可证授权，不受影响。
+
+本 Skill 源自开源项目 [AI 公文智能优化助手](https://github.com/linhut/document-ai-assistant)。格式引擎与规则 YAML 版权归原作者所有，依原项目许可证发行。
 
 ### 镜像仓库
 

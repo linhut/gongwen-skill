@@ -4,7 +4,7 @@
 #
 # (c) 2026 Jose AI (https://www.linhut.cn)
 # https://github.com/linhut/gongwen-skill
-# Licensed under the MIT License. See the LICENSE file for details.
+# Licensed under the PolyForm Noncommercial License 1.0.0. See the LICENSE file for details.
 #
 """
 gongwen.cli.netcheck -- DNS 污染诊断（DoH 真实解析实现已下沉 engine.net）。

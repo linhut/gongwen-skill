@@ -2,7 +2,7 @@
 #
 # (c) 2026 Jose AI (https://www.linhut.cn)
 # https://github.com/linhut/gongwen-skill
-# Licensed under the MIT License. See the LICENSE file for details.
+# Licensed under the PolyForm Noncommercial License 1.0.0. See the LICENSE file for details.
 """轻量诊断收集器（审计 P1-C：静默失败必须机器可读）。
 
 背景：审计发现核心写路径有大量"降级不中断"的静默分支（打印 stderr 甚至

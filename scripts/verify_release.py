@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # (c) 2026 Jose AI (https://www.linhut.cn)
 # https://github.com/linhut/gongwen-skill
-# Licensed under the MIT License. See the LICENSE file for details.
+# Licensed under the PolyForm Noncommercial License 1.0.0. See the LICENSE file for details.
 """发布产物硬校验：版本/tag、wheel/sdist/npm 内容和隔离安装冒烟。
 
 本脚本只读取仓库与构建产物；冒烟安装在临时 venv 中执行，不触发发布。

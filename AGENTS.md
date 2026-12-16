@@ -14,7 +14,7 @@ AIGC:
 <!--
   (c) 2026 Jose AI (https://www.linhut.cn)
   https://github.com/linhut/gongwen-skill
-  Licensed under the MIT License. See the LICENSE file for details.
+  Licensed under the PolyForm Noncommercial License 1.0.0. See the LICENSE file for details.
 -->
 
 # 公文全流程处理专家（gongwen-skill）
@@ -23,7 +23,7 @@ AIGC:
 >
 > - **展示名（对外名称）**：公文全流程处理专家
 > - **标识名（机器标识，请勿改动）**：包名 `gongwen-skill`、命令名 `gongwen`、Skill 目录名 `gongwen-skill`
-> - **仓库**：https://github.com/linhut/gongwen-skill ｜ 许可：MIT
+> - **仓库**：https://github.com/linhut/gongwen-skill ｜ 许可：PolyForm Noncommercial 1.0.0（个人与非商业免费，商业使用需授权）
 
 ---
 
@@ -122,4 +122,4 @@ gongwen-skill/
 
 ## 6. 许可
 
-MIT License，详见 [LICENSE](./LICENSE)。
+PolyForm Noncommercial License 1.0.0，详见 [LICENSE](./LICENSE)。个人、学习、教育、研究及其它非商业用途可免费使用；商业使用（含商业集成、付费服务、SaaS、企业内部业务流程、商业再分发）需事先取得商业授权。详见 [README 许可证章节](./README.md#许可证与出处)。

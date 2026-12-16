@@ -1,8 +1,21 @@
 <!--
   (c) 2026 Jose AI (https://www.linhut.cn)
   https://github.com/linhut/gongwen-skill
-  Licensed under the MIT License. See the LICENSE file for details.
+  Licensed under the PolyForm Noncommercial License 1.0.0. See the LICENSE file for details.
 -->
+
+## Unreleased (2026-12-16)
+
+### License
+- **许可证由 MIT 调整为 PolyForm Noncommercial License 1.0.0**：个人、学习、教育、研究及其它
+  非商业用途免费使用；商业使用（含商业集成、付费服务、SaaS、企业内部业务流程、商业再分发）
+  需事先取得商业授权。政府机关、教育机构、公益组织、公共科研机构等按许可证定义属非商业主体。
+  同步更新 `LICENSE`、`pyproject.toml`、`package.json`、`.claude-plugin/plugin.json`、
+  `SKILL.md` frontmatter 及约 157 个源/配置文件头部版权行的许可证表述。
+- **历史版本不受影响**：v2.36.0 及更早版本仍依原 MIT 许可证授权。
+- 新增 `README_EN.md`（英文说明，含英文许可条款）与 `使用须知.md`（使用边界/商业授权/免责），
+  纳入 `MANIFEST.in` 与 `package.json` 打包清单。
+- README 顶部新增 QQ 交流群（1105684117）徽章置于徽章区首位；License 徽章改为 PolyForm NC。
 
 ## v2.36.0 (2026-12-15)
 

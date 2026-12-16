@@ -4,7 +4,7 @@
 #
 # (c) 2026 Jose AI (https://www.linhut.cn)
 # https://github.com/linhut/gongwen-skill
-# Licensed under the MIT License. See the LICENSE file for details.
+# Licensed under the PolyForm Noncommercial License 1.0.0. See the LICENSE file for details.
 #
 # 本模块从原项目 backend/api/routes/optimize.py 中抽取版头/版记/页码
 # 三大注入逻辑，剥离 FastAPI / 数据库依赖，使其可独立运行。

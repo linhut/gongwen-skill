@@ -6,7 +6,7 @@ user-invocable: true
 metadata:
   author: Jose AI
   repo: https://github.com/linhut/gongwen-skill
-  license: MIT
+  license: PolyForm-Noncommercial-1.0.0
   python: ">=3.10"
   dsh_version: compatible
   doc_types: 27
@@ -16,7 +16,7 @@ metadata:
 <!--
   (c) 2026 Jose AI (https://www.linhut.cn)
   https://github.com/linhut/gongwen-skill
-  Licensed under the MIT License. See the LICENSE file for details.
+  Licensed under the PolyForm Noncommercial License 1.0.0. See the LICENSE file for details.
 -->
 
 # 公文全流程处理专家（GB/T 9704）
@@ -1016,4 +1016,4 @@ python -m gongwen layout 公文.docx --no-settings --org-name "XX单位" --cc "�
 
 ---
 
-**版权**：(c) 2026 Jose AI（<https://www.linhut.cn>），MIT 许可证。完整命令速查见本文件「附录：全部命令速查」；各路径详细操作手册与附录见 `references/`。
+**版权**：(c) 2026 Jose AI（<https://www.linhut.cn>），PolyForm Noncommercial 1.0.0 许可证（个人与非商业免费，商业使用需授权）。完整命令速查见本文件「附录：全部命令速查」；各路径详细操作手册与附录见 `references/`。

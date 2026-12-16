@@ -18,7 +18,7 @@
  *   node scripts/make_plugin_dist.mjs --zip           # 再打一个 zip
  *   node scripts/make_plugin_dist.mjs --out D:/tmp/x  # 指定输出目录
  *
- * (c) 2026 Jose AI (https://www.linhut.cn) - MIT License
+ * (c) 2026 Jose AI (https://www.linhut.cn) - PolyForm Noncommercial License 1.0.0
  */
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';

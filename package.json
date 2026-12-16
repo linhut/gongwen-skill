@@ -44,7 +44,7 @@
     "config-panel"
   ],
   "author": "Jose AI",
-  "license": "MIT",
+  "license": "PolyForm-Noncommercial-1.0.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/linhut/gongwen-skill.git"
@@ -79,6 +79,8 @@
     "pyproject.toml",
     "requirements.txt",
     "README.md",
+    "README_EN.md",
+    "使用须知.md",
     "LICENSE",
     "CHANGELOG.md",
     "ROLLBACK.md",

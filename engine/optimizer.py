@@ -4,7 +4,7 @@
 #
 # (c) 2026 Jose AI (https://www.linhut.cn)
 # https://github.com/linhut/gongwen-skill
-# Licensed under the MIT License. See the LICENSE file for details.
+# Licensed under the PolyForm Noncommercial License 1.0.0. See the LICENSE file for details.
 #
 # 功能：将原文段落与优化后段落进行句子级 diff，生成带标注的 .docx 文档。
 # 原文内容以灰色+删除线标注，修改后内容以红色高亮，每段附修改说明 + 背景资料依据。

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # (c) 2026 Jose AI (https://www.linhut.cn)
 # https://github.com/linhut/gongwen-skill
-# Licensed under the MIT License. See the LICENSE file for details.
+# Licensed under the PolyForm Noncommercial License 1.0.0. See the LICENSE file for details.
 """发布供应链公共契约；只静态读取文件，不构建、不联网、不触发发布。"""
 from __future__ import annotations
 
@@ -138,8 +138,8 @@ def test_bump_is_transactional_and_verifies_every_field():
 
 def test_spdx_license_and_python_helpers_are_valid():
     pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    assert re.search(r'^license = "MIT"$', pyproject, re.MULTILINE)
-    assert 'license = {text = "MIT"}' not in pyproject
+    assert re.search(r'^license = "PolyForm-Noncommercial-1\.0\.0"$', pyproject, re.MULTILINE)
+    assert 'license = {text =' not in pyproject
     assert "License :: OSI Approved" not in pyproject
     assert 'requires = ["setuptools>=77.0"]' in pyproject
     for relative in ("scripts/pyright_baseline_check.py", "scripts/verify_release.py"):

@@ -2,7 +2,7 @@
 #
 # (c) 2026 Jose AI (https://www.linhut.cn)
 # https://github.com/linhut/gongwen-skill
-# Licensed under the MIT License. See the LICENSE file for details.
+# Licensed under the PolyForm Noncommercial License 1.0.0. See the LICENSE file for details.
 #
 # 本模块仅服务于 gongwen 的 md2docx 子命令。
 """md2docx 渲染器：直接用 python-docx 按 GB/T 9704 生成公文初稿。

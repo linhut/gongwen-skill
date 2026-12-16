@@ -3,7 +3,7 @@
 #
 # (c) 2026 Jose AI (https://www.linhut.cn)
 # https://github.com/linhut/gongwen-skill
-# Licensed under the MIT License. See the LICENSE file for details.
+# Licensed under the PolyForm Noncommercial License 1.0.0. See the LICENSE file for details.
 #
 # CLI 主入口与命令注册（整改 C：从 gongwen/_legacy.py 迁出）。
 # 命令实现在 gongwen/cli/ 各模块与 gongwen/_legacy.py（兼容层）。

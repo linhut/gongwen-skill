@@ -2,7 +2,7 @@
 #
 # (c) 2026 Jose AI (https://www.linhut.cn)
 # https://github.com/linhut/gongwen-skill
-# Licensed under the MIT License. See the LICENSE file for details.
+# Licensed under the PolyForm Noncommercial License 1.0.0. See the LICENSE file for details.
 """engine.core.document._ppr -- 按 OOXML schema 顺序写 ``<w:pPr>`` 子元素。
 
 为什么要这个模块：``<w:pPr>`` 的子元素在 ECMA-376 里是**有序序列**，

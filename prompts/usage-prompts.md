@@ -1,7 +1,7 @@
 <!--
   (c) 2026 Jose AI (https://www.linhut.cn)
   https://github.com/linhut/gongwen-skill
-  Licensed under the MIT License. See the LICENSE file for details.
+  Licensed under the PolyForm Noncommercial License 1.0.0. See the LICENSE file for details.
 -->
 
 # 公文生成与优化助手 · 使用提示词
@@ -391,4 +391,4 @@ python -m gongwen rule-export notice -o notice_rules.yaml
 ---
 
 > **项目地址**：https://github.com/linhut/gongwen-skill
-> **许可证**：MIT License · (c) 2026 Jose AI
+> **许可证**：PolyForm Noncommercial License 1.0.0 · (c) 2026 Jose AI

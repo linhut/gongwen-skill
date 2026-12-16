@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # (c) 2026 Jose AI (https://www.linhut.cn)
-# Licensed under the MIT License. See the LICENSE file for details.
+# Licensed under the PolyForm Noncommercial License 1.0.0. See the LICENSE file for details.
 """文档链接与仓库地址完整性：防止「正文被当成链接」「地址被写坏」回归。
 
 只做静态扫描，不联网。规则只作用于会参与渲染的正文：

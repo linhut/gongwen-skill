@@ -3,7 +3,7 @@
 #
 # (c) 2026 Jose AI (https://www.linhut.cn)
 # https://github.com/linhut/gongwen-skill
-# Licensed under the MIT License. See the LICENSE file for details.
+# Licensed under the PolyForm Noncommercial License 1.0.0. See the LICENSE file for details.
 #
 # CLI module - lazy import to avoid circular dependency
 # main() 入口已迁移至 gongwen.cli.app（整改 C）；_legacy.py 保留兼容转发

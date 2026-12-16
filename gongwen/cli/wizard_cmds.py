@@ -3,7 +3,7 @@
 #
 # (c) 2026 Jose AI (https://www.linhut.cn)
 # https://github.com/linhut/gongwen-skill
-# Licensed under the MIT License. See the LICENSE file for details.
+# Licensed under the PolyForm Noncommercial License 1.0.0. See the LICENSE file for details.
 #
 # gongwen wizard —— 向导式交互命令
 # A/B/C/D/E 路径引导 + 一键执行；终端交互 + --answers JSON 非交互双模式。

@@ -1,7 +1,7 @@
 // 公文全流程处理专家 - DSH plugin bridge (gongwen-skill, v2.36.0+)
 // (c) 2026 Jose AI (https://www.linhut.cn)
 // https://github.com/linhut/gongwen-skill
-// Licensed under the MIT License. See the LICENSE file for details.
+// Licensed under the PolyForm Noncommercial License 1.0.0. See the LICENSE file for details.
 //
 // 兼容目标：DSH 0.1.2+ ~ 0.2.3+（含预发布线）
 // 设计要点（0.2.x 适配）：

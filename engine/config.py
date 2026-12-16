@@ -4,7 +4,7 @@
 #
 # (c) 2026 Jose AI (https://www.linhut.cn)
 # https://github.com/linhut/gongwen-skill
-# Licensed under the MIT License. See the LICENSE file for details.
+# Licensed under the PolyForm Noncommercial License 1.0.0. See the LICENSE file for details.
 #
 # 本文件为独立发行版专用配置，替代原项目中依赖 PyInstaller / Electron /
 # SQLite 的 backend/config.py。它只解析路径，不引入任何数据库或桌面端耦合，

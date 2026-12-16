@@ -1,6 +1,6 @@
 # (c) 2026 Jose AI (https://www.linhut.cn)
 # https://github.com/linhut/gongwen-skill
-# Licensed under the MIT License. See the LICENSE file for details.
+# Licensed under the PolyForm Noncommercial License 1.0.0. See the LICENSE file for details.
 
 [build-system]
 requires = ["setuptools>=77.0"]
@@ -11,7 +11,7 @@ name = "gongwen-skill"
 version = "2.36.0"
 description = "公文全流程处理专家 - GB/T 9704 格式检查/修复/内容优化/模板生成/版式注入"
 readme = "README.md"
-license = "MIT"
+license = "PolyForm-Noncommercial-1.0.0"
 requires-python = ">=3.10"
 authors = [
     {name = "Jose AI", email = "hi@linhut.cn"},
