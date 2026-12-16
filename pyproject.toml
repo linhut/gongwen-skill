@@ -14,7 +14,7 @@ readme = "README.md"
 license = "PolyForm-Noncommercial-1.0.0"
 requires-python = ">=3.10"
 authors = [
-    {name = "Jose AI", email = "hi@linhut.cn"},
+    {name = "Jose AI", email = "root@linhut.cn"},
 ]
 classifiers = [
     "Development Status :: 4 - Beta",

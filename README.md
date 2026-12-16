@@ -631,7 +631,7 @@ git checkout v2.36.0 && pip install -e . # 源码
 
 **PolyForm Noncommercial License 1.0.0** · **(c) 2026 Jose AI** · https://www.linhut.cn
 
-源码公开。个人、学习、教育、研究及其它**非商业用途**可按许可证免费使用；**商业使用需事先取得商业授权**，包括商业集成、付费服务、SaaS、企业内部业务流程或商业再分发。政府机关、教育机构、公益组织、公共科研机构等按许可证定义属于非商业主体，可免费使用。商业授权请联系 [Issues](https://github.com/linhut/gongwen-skill/issues) 或邮件 hi@linhut.cn。
+源码公开。个人、学习、教育、研究及其它**非商业用途**可按许可证免费使用；**商业使用需事先取得商业授权**，包括商业集成、付费服务、SaaS、企业内部业务流程或商业再分发。政府机关、教育机构、公益组织、公共科研机构等按许可证定义属于非商业主体，可免费使用。商业授权请联系 [Issues](https://github.com/linhut/gongwen-skill/issues) 或邮件 root@linhut.cn。
 
 > 版本说明：本项目自本版起由 MIT 许可证调整为 PolyForm Noncommercial 1.0.0；此前已发布的版本（v2.36.0 及更早）仍依原 MIT 许可证授权，不受影响。
 

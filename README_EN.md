@@ -66,7 +66,7 @@ The source is public. **Personal, study, educational, research and other noncomm
 
 Government institutions, educational institutions, charitable organizations, public research organizations, public-safety/health and environmental-protection organizations are noncommercial parties under the license definition and may use the software free of charge.
 
-For commercial licensing, please contact us via [Issues](https://github.com/linhut/gongwen-skill/issues) or email hi@linhut.cn.
+For commercial licensing, please contact us via [Issues](https://github.com/linhut/gongwen-skill/issues) or email root@linhut.cn.
 
 > Versioning note: Starting from this release the project moves from the MIT License to PolyForm Noncommercial 1.0.0. Previously released versions (v2.36.0 and earlier) remain licensed under the original MIT License and are unaffected.
 
