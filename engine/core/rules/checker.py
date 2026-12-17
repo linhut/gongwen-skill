@@ -833,6 +833,21 @@ def _check_body(model, rule_id, severity, name, field_path, expected, message,
     return issues
 
 
+def _parse_cm(value) -> float | None:
+    """把 '2.3cm' / '23mm' / 2.3 统一解析为厘米数值，无法解析返回 None。"""
+    try:
+        s = str(value).strip().lower()
+        if s.endswith("cm"):
+            return float(s[:-2])
+        if s.endswith("mm"):
+            return float(s[:-2]) / 10
+        if s.endswith("pt"):
+            return float(s[:-2]) * 2.54 / 72
+        return float(s)
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
 def _check_page_setup(model, rule_id, severity, name, field_path, expected, message) -> list[CheckIssue]:
     """Check page setup values."""
     issues = []
@@ -884,6 +899,19 @@ def _check_page_setup(model, rule_id, severity, name, field_path, expected, mess
                 rule_id=rule_id, check_type="format", severity=severity,
                 name=name, location="page_setup",
                 original_text=f"{actual[0]}mm × {actual[1]}mm", suggested_fix=wanted,
+                reason=message,
+            ))
+    elif sub_field in ("header_distance", "footer_distance"):
+        # v2.36.1：页眉/页脚距页边界检查（CHK-C064/C065）。此前 models 有字段但解析器不填、
+        # 检查器无分支，单位规范里的 header_distance/footer_distance 实际处于无人校验状态。
+        attr_name = "header_distance_cm" if sub_field == "header_distance" else "footer_distance_cm"
+        actual = getattr(ps, attr_name, None)
+        exp_cm = _parse_cm(expected)
+        if actual is not None and exp_cm is not None and abs(actual - exp_cm) > 0.1:
+            issues.append(CheckIssue(
+                rule_id=rule_id, check_type="format", severity=severity,
+                name=name, location="page_setup",
+                original_text=f"{actual}cm", suggested_fix=str(expected),
                 reason=message,
             ))
 
@@ -1077,7 +1105,10 @@ _ENDING_KEYWORDS = {
     "request": ["妥否，请批示", "以上请示，请予批复", "请批示", "请批复"],
     "report":  ["特此报告"],
     "reply":   ["此复", "特此批复"],
-    "letter":  ["特此函复", "请予函复", "专此函达", "特此函达"],
+    "letter":  ["特此函复", "请予函复", "专此函达", "特此函达",
+                # v2.36.1：补函（去函/督办函）规范结语——SKILL.md 惯用语库收录但词表漏收，
+                # "特此函告，请遵照执行"此前误报 P1（用户实测）
+                "特此函告", "此函", "盼复", "为盼", "此复"],
 }
 
 # FIX-V153-02：各文种结语检查的尾段数（不同文种布局不同——
@@ -1126,10 +1157,13 @@ def _check_ending(model, rule_id: str, severity: str, name: str,
             text = getattr(p, 'text', '') or ''
             text = text.strip()
             role = getattr(p, 'role', '') or ''
-            # 排除标题、落款（signature/date）、批注（annotation）段——这些不是正文结语
+            # 排除标题、落款（signature/date）、批注（annotation）、版头/附件相关段——
+            # v2.36.1：附件页标题/表格此前混入尾段窗口，把"特此函告"挤出窗口造成误报
+            # （用户实测：督办函带附件时"结束语检查"误报 P1）。
             # P2-22 修复：模型属性是 is_heading 而非 is_title，标题段不应纳入结语统计
             if text and not getattr(p, 'is_heading', False) and role not in (
-                    'signature', 'date', 'annotation'):
+                    'signature', 'date', 'annotation', 'letterhead', 'doc_number',
+                    'attachment', 'attachment_label', 'attachment_title', 'notes'):
                 body_paras.append(text)
 
         if not body_paras:

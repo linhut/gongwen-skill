@@ -71,6 +71,11 @@ _LEADIN_END_RE = re.compile(r'(如下|如下事项|下列事项)[：:]\s*$')
 _H1_PATTERN = re.compile(r'^[一二三四五六七八九十]+、')
 # 二级标题序号模式（"（一）""（二）"等）
 _H2_PATTERN = re.compile(r'^（[一二三四五六七八九十]+）')
+# 起领句式二级小标题（"（一）小标题。正文…"）：序次语+≤30字小标题+句号+正文。
+# 这类段落是正文与标题合一的领句段（GB/T 9704 §7.3.3：小标题楷体、正文仿宋），
+# 即便整体超过 50 字也应判为二级标题，否则小标题会随正文套仿宋，出现"宋体/楷体混排"。
+_H2_LEADIN_PATTERN = re.compile(
+    r'^（[一二三四五六七八九十]+）[^。！？；]{1,30}。\S')
 # 三级标题序号模式（"1.""2."等阿拉伯数字+句点）
 # v2.19：(?!\d) 排除 "1.1""1.5倍" 这类多级编号/数值表达被误判为三级标题，
 # 多级编号交由 _match_tech_heading 按层级判定。
@@ -146,8 +151,11 @@ def _detect_heading_heuristic(
     返回: (is_heading, heading_level)
     """
     text_stripped = text.strip() if text else ""
-    if not text_stripped or len(text_stripped) > 80:
-        return False, None  # 空文本或超长文本不作为标题
+    # 起领句式二级小标题（"（一）小标题。正文…"）可能因正文长而整体超 80 字，
+    # 但小标题本身独立成句，仍应判为二级标题（否则小标题随正文套仿宋，宋体/楷体混排）。
+    _is_h2_leadin = bool(_H2_LEADIN_PATTERN.match(text_stripped))
+    if not text_stripped or (len(text_stripped) > 80 and not _is_h2_leadin):
+        return False, None  # 空文本或超长文本不作为标题（领句式二级小标题除外）
 
     # 跳过 AI 声明段落（如"（内容由GongWen-skill-AI生成，仅供参考）"）
     if text_stripped.startswith("（内容由") or text_stripped.startswith("(内容由"):
@@ -228,7 +236,13 @@ def _detect_heading_heuristic(
             return True, 2
 
     # "（一）" 格式（无论字体如何，此模式足够唯一）
+    # 注：不在此排除"以句末标点结尾"的领句段——否则"（一）小标题。正文…"会退化为 body，
+    # 导致 optimize 管线丢失二级标题楷体（test_leadin_heading_font_v2271 依赖此判为 heading_2）。
     if _H2_PATTERN.match(text_stripped) and len(text_stripped) < 50:
+        return True, 2
+    # 起领句式二级小标题：序次语+≤30字小标题+句号+正文，即使整体 >50 字也判二级标题，
+    # 使小标题统一上楷体（否则长领句段随"<50字"阈值退化，小标题被套仿宋 → 宋体/楷体混排）。
+    if _H2_LEADIN_PATTERN.match(text_stripped):
         return True, 2
     # 改动7：英文大写序号 "A. B." 短文本 → 二级标题
     if _H2_WESTERN_PATTERN.match(text_stripped) and len(text_stripped) < 50:
@@ -574,6 +588,10 @@ def _roles_signature_blocks(paragraphs: list[Paragraph], non_empty: list) -> Non
         # 已识别其他角色（如抄送/印发/attachment）→ 落款区到此为止
         if para.role:
             break
+        # v2.36.1：附件说明续行（"2.已逾期二级、三级子项明细表"等编号行）不是落款——
+        # 此前"2.xxx"短文本(<20字)被收进 signature 居中，附件说明编号错位（用户实测）。
+        if re.match(r'^\d+[.、]', text):
+            break
         # 句末标点结尾 = 正文收尾，不是落款单位
         if not text or text[-1] in '。？！；，、':
             break
@@ -653,6 +671,15 @@ def _roles_attachments(non_empty: list) -> None:
                 para.role = 'title'
             else:
                 para.role = 'attachment'
+                # v2.36.1：附件说明续行（紧邻下一非空段"2.xxx"编号行）同标 attachment，
+                # 使 CHK-C027 缩进检查与渲染左空二字对续行同样生效。
+                for nxt in range(pos + 1, min(pos + 2, len(non_empty))):
+                    n_idx, n_para = non_empty[nxt]
+                    if n_para.role:
+                        break
+                    if re.match(r'^\d+[.、]', n_para.text.strip()):
+                        n_para.role = 'attachment'
+                    break
 
     # v2.18：附件页"附 件"标识（顶格黑体三号）及其后的附件标题（居中小标宋二号）
     for pos, (idx, para) in enumerate(non_empty):
@@ -1086,7 +1113,21 @@ def _parse_page_setup(doc: DocumentObject) -> PageSetup:
         margin_left_mm=_safe_mm(section.left_margin, 27),
         margin_right_mm=_safe_mm(section.right_margin, 27),
         orientation="landscape" if section.orientation == 1 else "portrait",
+        header_distance_cm=_safe_cm(section.header_distance),
+        footer_distance_cm=_safe_cm(section.footer_distance),
     )
+
+def _safe_cm(value):
+    """页眉/页脚距页边界（cm）。取值缺失或异常返回 None，供检查器跳过判定。"""
+    try:
+        if value is None:
+            return None
+        cm = value.cm
+        if 0 <= cm <= 10:
+            return round(cm, 2)
+    except Exception as e:
+        logger.warning(f"页眉页脚距解析失败: {e}")
+    return None
 
 
 def _safe_mm(value, default: float) -> float:
@@ -1314,9 +1355,11 @@ _COVER_META_RE = re.compile(r'^(编制单位|编制日期|编制人|审核人|�
 _DOC_NUMBER_RE = re.compile(
     # 发文字号可含字母前缀（XX〔2026〕1号、GW〔2026〕5号）；上行文时与签发人**同行**排布
     # （"XX〔2026〕1号\t签发人：张三"），此前这两点都不匹配，整段被当正文套用缩进/对齐
-    r'^[A-Za-z\u4e00-\u9fff]{1,14}\s*〔\d{4}〕\s*\d{1,4}\s*号'
+    # v2.36.1：号序允许占位符（XX/××/×/〇/○）——红头注入占位文号"筹办函〔2026〕XX号"
+    # 此前不匹配，被误判为公文大标题（CHK-C007/C008 P0 误报）。
+    r'^[A-Za-z\u4e00-\u9fff]{1,14}\s*〔\d{4}〕\s*[\dXX×x〇○]{1,6}\s*号'
     r'(?:[\s\u3000]*签发人[\s\u3000]*[：:][\s\u3000]*\S{1,10})?$'
-    r'|^[A-Za-z\u4e00-\u9fff]{1,14}\s*[\[【（(]\d{4}[\]】）)]\s*\d{1,4}\s*号'
+    r'|^[A-Za-z\u4e00-\u9fff]{1,14}\s*[\[【（(]\d{4}[\]】）)]\s*[\dXX×x〇○]{1,6}\s*号'
     r'(?:[\s\u3000]*签发人[\s\u3000]*[：:][\s\u3000]*\S{1,10})?$')
 # 红头常用红色（发文机关标志）
 _RED_COLORS = {'FF0000', 'E00000', 'C00000', 'CC0000', 'FF3333', 'D9001B', 'E60012', 'FF0033', 'F00'}

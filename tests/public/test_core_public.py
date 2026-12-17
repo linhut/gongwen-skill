@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 import zipfile
@@ -397,10 +398,14 @@ def test_md2docx_unknown_doctype_warns_via_json():
         md = Path(td) / "in.md"
         md.write_text("# 关于测试的通知\n\n各处室：\n\n特此通知。\n", encoding="utf-8")
         out = Path(td) / "out.docx"
+        # v2.36.1：Windows 中文 locale 下 text=True 默认 GBK 解码，中文警告输出
+        # 触发 UnicodeDecodeError——显式约定子进程 UTF-8 输出并以 utf-8 读取。
+        env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
         proc = subprocess.run(
             [py, "-m", "gongwen", "md2docx", str(md), "-o", str(out),
              "-t", "不存在的文种XX", "--json"],
-            capture_output=True, text=True, cwd=str(ROOT), timeout=120,
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            env=env, cwd=str(ROOT), timeout=120,
         )
         payload = json.loads(proc.stdout)  # stdout 仍必须是纯 JSON（警告走 stderr）
         warns = payload.get("warnings") or []

@@ -63,6 +63,12 @@ def create_template_document(template_id: str, rules: dict) -> DocumentModel:
             margin_bottom_mm=_parse_margin(margins.get("bottom", "2.8cm")),
             margin_left_mm=_parse_margin(margins.get("left", "2.7cm")),
             margin_right_mm=_parse_margin(margins.get("right", "2.7cm")),
+            # v2.36.1：页眉/页脚距随规则配置下发，避免生成端回落 Word 默认 2.5cm
+            # 而 CHK-C064/C065 又按 2.3cm 判定，出现"自己生成、自己报警"。
+            header_distance_cm=_parse_margin(
+                page_setup_rules.get("header_distance", "1.5cm")) / 10,
+            footer_distance_cm=_parse_margin(
+                page_setup_rules.get("footer_distance", "2.3cm")) / 10,
         ),
     )
 

@@ -45,7 +45,10 @@ _MD_BOLD_UNDER_RE = re.compile(r'__(.+?)__')
 _MD_UL_RE = re.compile(r'^[-*+]\s+')
 
 # markdown 有序列表前缀：1. 2. 3. 或 1、2、3、
-_MD_OL_RE = re.compile(r'^\d+[.、]\s*')
+# v2.36.1：编号后必须有空格才算 Markdown 有序列表（CommonMark 规范）。
+# 公文附件说明续行"2.已逾期二级、三级子项明细表"等无空格编号行此前被当列表
+# 吞掉编号，导致该行被落款扫描误判为署名段（用户实测：督办函附件说明第二行错位）。
+_MD_OL_RE = re.compile(r'^\d+[.、]\s+')
 
 # markdown 表格行（支持单列：| a |；贪婪匹配到行尾，多列 | a | b | 亦能识别）
 _MD_TABLE_RE = re.compile(r'^\|.+\|$')

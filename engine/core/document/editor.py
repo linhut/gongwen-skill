@@ -431,14 +431,10 @@ def _get_bold_prefix(text: str) -> str:
     if not text:
         return ""
 
-    # 点题句：到第一个句号/叹号/问号/冒号（含），且边界后还有内容（不是段落结尾）
-    # B-02：使用统一边界正则 FIRST_SENTENCE_DELIMITERS（顿号/分号为并列关系不视为分句）
-    m = FIRST_SENTENCE_DELIMITERS.search(text)
-    if m and m.start() <= 30 and m.end() < len(text):
-        return text[:m.end()]
-
-    # 其他一律不加粗
-    return ""
+    # 与 modifier.first_sentence_bold_prefix 统一：只用 。！？ 为界（冒号不切句）、
+    # 首句 ≤ 30 字、段末/长句不加粗——避免"16:58"冒号或单句成段被整段加粗。
+    from engine.core.document.modifier import first_sentence_bold_prefix
+    return first_sentence_bold_prefix(text)
 
 
 def bold_first_sentence(paragraph: Paragraph, min_len: int = 1) -> Paragraph:

@@ -291,12 +291,20 @@ def _role_style(rules: dict, para) -> dict:
         }
     if role == "signature":
         c = cfg.get("signature", {})
+        # v2.36.1：署名"右空二字"（GB/T 9704 §7.3.5，与右空四字的成文日期右端近似对齐）；
+        # 规则值可能是数字 2 或字符串 "2em"，与日期分支同样统一解析为 em 数值
+        _sig_ri_raw = c.get("right_indent", 2)
+        try:
+            _sig_ri_em = float(str(_sig_ri_raw).replace("em", "").strip())
+        except (ValueError, TypeError):
+            _sig_ri_em = 2.0
         return {
             "font": c.get("font", "仿宋_GB2312"),
             "size": _to_pt(c.get("size", 18), 18),
             "bold": bool(c.get("bold", False)),
             "align": c.get("align", "center"),
             "indent_em": 0,
+            "right_indent_em": _sig_ri_em,
             "line": _to_pt(c.get("line_spacing", _DEFAULT_LINE), _DEFAULT_LINE),
         }
     if role == "date":

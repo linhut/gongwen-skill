@@ -6,6 +6,60 @@
 
 ## Unreleased (2026-12-16)
 
+### Fixed — 附件说明与落款排版（督办函实测反馈）
+- **md2docx 有序列表吞公文编号**：`_MD_OL_RE` 改为要求编号后有空白才算 Markdown 列表
+  （CommonMark 规范）——附件说明续行"2.已逾期二级、三级子项明细表"等无空格编号行此前
+  被当列表吞掉编号"2."，导致该行短文本被落款扫描收进署名。
+- **附件说明续行误判为落款（三处同步收口）**：`parser._roles_signature_blocks`（optimize
+  解析）、`_legacy._md2docx_inline_signature`（初稿内联落款）对 `数字+点/顿号` 开头行停止
+  收集；`parser._roles_attachments` 把附件说明段后紧邻的编号续行标为 attachment，使
+  CHK-C027 缩进检查与"左空二字"渲染对续行同样生效。
+- **占位发文字号被误判为公文大标题（P0 误报）**：`_DOC_NUMBER_RE` 允许号序占位符
+  （XX/××/×/〇/○）——红头注入"筹办函〔2026〕XX号"此前不匹配，被 `_roles_first_title`
+  当成 heading_level=0 标为 title，触发 CHK-C007/C008/C033 大标题字体/字号/行距误报。
+- **函结束语关键词补全**：`_ENDING_KEYWORDS["letter"]` 补"特此函告/此函/盼复/为盼/此复"
+  （SKILL.md 惯用语库收录但词表漏收）——督办函"特此函告，请遵照执行"此前误报 P1。
+- **结束语检查排除附件区**：`_check_ending` 尾段窗口排除 letterhead/doc_number/
+  attachment/attachment_label/attachment_title/notes 角色——附件页标题此前以非 heading
+  角色混入窗口，把正文结语挤出窗口造成误报。
+- **署名右空二字（GB/T 9704 §7.3.5）**：`signature.align` center → right、新增
+  `right_indent: 2em`；FIX-C013 同步改为 right+右缩进，`fix_paragraph_type` 新增
+  `right_indent` 字段（`modifier.modify_right_indent`），md2docx 渲染签名分支支持
+  `right_indent_em`。此前页面居中与右空四字的成文日期错位（用户实测：落款对齐问题）。
+  朗读件（speech/host_speech）自身的居中署名覆盖不受影响。
+- **测试健壮性**：`test_md2docx_unknown_doctype_warns_via_json` 显式约定子进程 UTF-8
+  输出并以 utf-8 读取——Windows 中文 locale 下 GBK 解码中文警告触发 UnicodeDecodeError。
+
+### Fixed — 首句加粗与领句小标题（用户实测反馈）
+- **结束语整段加粗**：`特此通知 / 特此函达，请遵照执行 / 妥否请批示` 等结语此前被"首句加粗"
+  整段加粗。新增段落类型 `closing`（结束语），`PARAGRAPH_TYPE_RULES` 设为不加粗；正则覆盖
+  "以上…/特此…/妥否请批示/请遵照执行/请批复"等常见结语，并优先于导语/过渡判断。
+- **首句加粗过多**：统一首句边界为 `first_sentence_bold_prefix`——只用 `。！？` 作边界
+  （**不再把冒号当边界**，修复"12月16日16:58"冒号把加粗区切成半句）、首句 ≤30 字、
+  边界在段末（单句成段）或超长不加粗。`modifier.bold_first_sentence_of_body`、
+  `modifier.fix_bold_range`、`editor._get_bold_prefix` 三处实现改为共用此函数，消除不一致。
+- **"（一）小标题。正文…"领句式字体/加粗不一致**：此前受 50/80 字上限影响，长领句段会被
+  parser 判为 body 而使小标题随正文套仿宋，三处（一）（二）（三）长短不一时出现"楷体/仿宋混排"
+  且加粗不一致。新增 `parser._H2_LEADIN_PATTERN`：序次语+≤30字小标题+句号+正文的领句段
+  即使整体 >50/>80 字也判二级标题，使小标题统一楷体加粗、正文仿宋；`bold_first_sentence_of_body`
+  对被判为 heading 的领句段仍执行小标题加粗；序次语小标题加粗上限放宽到 40 字。
+- 新增回归测试 `tests/public/test_bold_first_sentence_rules.py`（14 项），覆盖结束语、
+  时间冒号、单句成段、领句小标题楷体加粗一致性。整套测试 486 passed / 20 skipped。
+
+### 格式检查
+- **新增 CHK-C064/C065：页眉距/页脚距检查**。`_common.yaml` 早已定义
+  `page_setup.header_distance=1.5cm`、`footer_distance=2.3cm`，`PageSetup` 模型也有
+  `header_distance_cm/footer_distance_cm` 字段，但解析器不填充、检查器无分支，这两项长期
+  处于无人校验状态——Word 手工排版沿用默认 2.5cm 也不会报。现已补齐：解析器读取
+  `section.header_distance/footer_distance`，检查器按 1mm 容差比对（`_parse_cm` 统一解析
+  cm/mm/pt）。
+- **新增 FIX-C064/FIX-C065 与 `set_header_distance`/`set_footer_distance` 动作**，纳入
+  `fix-common` 一键修复。因 `fix_rules` 合并时按 `(target, action)` 去重，页眉/页脚若共用
+  同一 action 会互相覆盖，故拆为两个单项 action（另保留可同时改两项的 `set_page_distance`）。
+- **生成端同步下发页眉/页脚距**：`template_builder` 构造 `PageSetup` 时补
+  `header_distance_cm/footer_distance_cm`（取自 `page_setup` 配置），避免生成端回落 2.5cm、
+  检查端又要求 2.3cm 的"自己生成、自己报警"。
+
 ### License
 - **许可证由 MIT 调整为 PolyForm Noncommercial License 1.0.0**：个人、学习、教育、研究及其它
   非商业用途免费使用；商业使用（含商业集成、付费服务、SaaS、企业内部业务流程、商业再分发）

@@ -127,7 +127,10 @@ signature:
   font: "仿宋_GB2312"
   font_fallback: "FangSong"
   size: 18pt
-  align: center
+  # v2.36.1：署名右空二字（GB/T 9704 §7.3.5：署名居于成文日期上方、与日期右端近似对齐）。
+  # 此前 center 为页面居中，署名与右空四字的日期错位（用户实测：督办函落款错位）。
+  align: right
+  right_indent: 2em
 
 # --- 日期 ---
 date:
@@ -244,6 +247,19 @@ check_rules:
     field: page_setup.paper_width_mm
     expected: 210
     message: "纸张应为A4（宽210mm）"
+  # v2.36.1：页眉/页脚距页边界（取值对应 page_setup.header_distance / footer_distance）
+  - id: CHK-C064
+    name: "页眉距检查"
+    severity: P1
+    field: page_setup.header_distance
+    expected: "1.5cm"
+    message: "页眉距页边界应为1.5cm（单位排版规范）"
+  - id: CHK-C065
+    name: "页脚距检查"
+    severity: P1
+    field: page_setup.footer_distance
+    expected: "2.3cm"
+    message: "页脚距页边界应为2.3cm（单位排版规范）"
 
   # --- 公文大标题检查 (CHK-C007~C008, C021, C033) ---
   - id: CHK-C007
@@ -431,8 +447,8 @@ check_rules:
     name: "署名段对齐检查"
     severity: P1
     field: signature.align
-    expected: "center"
-    message: "署名段应居中编排（P4：署名段居中、18pt、不加粗）"
+    expected: "right"
+    message: "署名段应右空二字编排、与成文日期右端对齐（GB/T 9704标准）"
 
   - id: CHK-C017
     name: "日期右空四字检查"
@@ -730,6 +746,19 @@ fix_rules:
     value:
       width_mm: 210
       height_mm: 297
+  # v2.36.1：页眉/页脚距修复（对应 CHK-C064/C065）
+  - id: FIX-C064
+    ref_check: CHK-C064
+    action: set_header_distance
+    target: page_setup
+    value:
+      header_cm: 1.5
+  - id: FIX-C065
+    ref_check: CHK-C065
+    action: set_footer_distance
+    target: page_setup
+    value:
+      footer_cm: 2.3
 
   # V2.3 / v2.18：表格样式修复（set_table_style，对齐 _common.yaml table 配置块）
   # 一条修复规则覆盖 CHK-C051~C063：表头黑体14pt不加粗无底色、表体仿宋14pt、
@@ -910,7 +939,8 @@ fix_rules:
     action: fix_paragraph_type
     target: signature
     value:
-      alignment: center
+      alignment: right
+      right_indent: "2em"
       first_line_indent: 0
 
   - id: FIX-C038

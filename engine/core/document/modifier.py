@@ -246,6 +246,15 @@ def modify_first_line_indent(model: DocumentModel, target: str, indent_pt: float
         para.format.first_line_indent_pt = indent_pt
 
 
+def modify_right_indent(model: DocumentModel, target: str, indent_pt: float | None) -> None:
+    """修改指定段落的右缩进（v2.36.1：署名"右空二字"随 FIX-C013 修复）。
+
+    indent_pt 为磅值；None 表示清除右缩进。
+    """
+    for para in _select_paragraphs(model, target):
+        para.format.right_indent_pt = indent_pt
+
+
 def modify_bold(model: DocumentModel, target: str, bold: bool) -> None:
     """修改指定段落所有 run 的加粗状态。
 
@@ -285,6 +294,19 @@ def modify_paper_size(model: DocumentModel, width_mm: float | None = None,
         ps.paper_width_mm = float(width_mm)
     if height_mm is not None and 50 <= height_mm <= 1000:
         ps.paper_height_mm = float(height_mm)
+
+
+def modify_page_distance(model: DocumentModel, header_cm: float | None = None,
+                         footer_cm: float | None = None) -> None:
+    """修改页眉/页脚距页边界（厘米）。v2.36.1 新增：供 FIX-C064/FIX-C065 修复。
+
+    仅修改显式传入的维度，缺省维度保持不变；取值限定 0-10cm。
+    """
+    ps = model.page_setup
+    if header_cm is not None and 0 <= header_cm <= 10:
+        ps.header_distance_cm = float(header_cm)
+    if footer_cm is not None and 0 <= footer_cm <= 10:
+        ps.footer_distance_cm = float(footer_cm)
 
 
 def clean_path_b_markers(model: DocumentModel) -> int:
@@ -363,6 +385,7 @@ PARAGRAPH_TYPE_TRANSITION = 'transition'        # 过渡段：针对/基于/综�
 PARAGRAPH_TYPE_NUMBERED_BODY = 'numbered_body'  # 编号正文：一是/二是/第三...
 PARAGRAPH_TYPE_SIGNATURE = 'signature'          # 署名段（落款/日期）
 PARAGRAPH_TYPE_MEETING_DATE = 'meeting_date'    # 会议日期段：于XXXX年X月X日
+PARAGRAPH_TYPE_CLOSING = 'closing'              # 结束语段：特此通知/请遵照执行/妥否请批示等
 PARAGRAPH_TYPE_BODY = 'body'                    # 默认正文
 PARAGRAPH_TYPE_TITLE = 'title'                  # 标题（P2-9：常量代替字面量）
 PARAGRAPH_TYPE_ANNOTATION = 'annotation'        # 注释/修改说明段（P2-9）
@@ -371,6 +394,8 @@ PARAGRAPH_TYPE_ANNOTATION = 'annotation'        # 注释/修改说明段（P2-9�
 # bold_first_sentence_of_body / editor._get_bold_prefix）统一使用此常量。
 # 边界字符：句号/叹号/问号/冒号（顿号、分号是并列关系，不作为分句边界）
 FIRST_SENTENCE_DELIMITERS = re.compile(r'[。！？：:]')
+# 首句加粗专用边界：只用句号/叹号/问号——冒号不切句（"16:58""如下："会把加粗区切碎）
+_SENTENCE_END_RE = re.compile(r'[。！？]')
 
 # 首句加粗规则：True=应加粗首句，False=不应加粗
 # B-10（方案九）：显式注册 title/annotation 为 False，消除 should_bold_first_sentence
@@ -383,6 +408,7 @@ PARAGRAPH_TYPE_RULES: dict[str, bool] = {
     PARAGRAPH_TYPE_BODY: True,
     PARAGRAPH_TYPE_SIGNATURE: False,
     PARAGRAPH_TYPE_MEETING_DATE: False,
+    PARAGRAPH_TYPE_CLOSING: False,
     PARAGRAPH_TYPE_TITLE: False,
     PARAGRAPH_TYPE_ANNOTATION: False,
 }
@@ -405,6 +431,19 @@ _NUMBERED_RE = re.compile(
     r'[（(]\s*\d+\s*[）)])'
 )
 _MEETING_DATE_RE = re.compile(r'^\s*于\s*\d{3,4}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日')
+# 结束语段（特此通知/请遵照执行/妥否请批示 等）：公文结尾的固定套语，属收束语，
+# 不参与首句加粗——否则"特此函达，请遵照执行。"会被整段加粗（用户实测反馈的关键缺陷）。
+# 允许前置"以上/妥否/当否/如无不当"等前缀，及逗号分句后接"请XX"的补充语。
+_CLOSING_RE = re.compile(
+    r'^\s*[（(【]?\s*'
+    r'(?:以上(?:通知|报告|请示|意见|事项|方案)?\s*[，,]?\s*)?'
+    r'(?:特此(?:通知|函告|函达|报告|通报|公告|批复|函复?|说明|告之|函)|'
+    r'此致|敬礼|'
+    r'妥否\s*[，,]?\s*请(?:批示|批复|指示|示)|'
+    r'当否\s*[，,]?\s*请(?:批示|批复|指示|示)|'
+    r'如无不妥\s*[，,]?\s*请(?:批示|批复)|'
+    r'请(?:遵照执行|遵照办理|认真贯彻执行|贯彻执行|批复|予批复|审示|批示|指示))'
+)
 # B-07（方案六）：署名正则保留末尾锚定（避免误匹配），补充"〇"字符支持，
 # 并允许日期后跟"印发/部/草/修订"等词（如"2026年8月3日印发"）
 _SIGNATURE_RE = re.compile(
@@ -451,6 +490,9 @@ def detect_paragraph_type(text: str | None, role: str | None = None) -> str:
         return PARAGRAPH_TYPE_NUMBERED_BODY
     if _MEETING_DATE_RE.match(raw):
         return PARAGRAPH_TYPE_MEETING_DATE
+    # 结束语优先于导语/过渡判断（"以上请示，请予批复"等以"以上"开头，避免被误判）
+    if _CLOSING_RE.match(raw):
+        return PARAGRAPH_TYPE_CLOSING
     if _INTRODUCTION_RE.match(raw):
         return PARAGRAPH_TYPE_INTRODUCTION
     if _TRANSITION_RE.match(raw):
@@ -459,6 +501,34 @@ def detect_paragraph_type(text: str | None, role: str | None = None) -> str:
         return PARAGRAPH_TYPE_SIGNATURE
 
     return PARAGRAPH_TYPE_BODY
+
+
+# 首句加粗的最大长度（字符）。超过则视为整句成段，不拆句加粗——避免大段正文被整段加粗。
+_FIRST_SENTENCE_BOLD_MAXLEN = 30
+
+
+def first_sentence_bold_prefix(text: str | None) -> str:
+    """返回正文段落"应加粗的首句前缀"；不应加粗时返回空串。
+
+    统一规则（editor._get_bold_prefix 与 modifier 加粗逻辑共用，消除两套实现不一致）：
+    - 仅以句号/叹号/问号（。！？）为句子边界，**不把冒号算作边界**——否则"16:58"
+      "反馈渠道："等会把加粗区切得支离破碎（用户实测：时间冒号导致半句被加粗）。
+    - 首句边界须 ≤ 30 字，且边界后仍有内容——整句即整段的短段（如"以下20项……请对照整改。"）
+      若整段加粗即为"整段加粗"，违反规范，故不加粗。
+    - 边界超出 30 字（长句成段）同样不加粗，避免大面积加粗。
+    """
+    if not text:
+        return ""
+    m = _SENTENCE_END_RE.search(text)
+    if not m:
+        return ""
+    if m.end() < len(text):
+        # 首句后仍有正文：≤30 字按点题句加粗；序次语句式（（一）/1. 等）小标题可略长，
+        # 放宽到 40 字（小标题整体加粗是公文惯例，但避免超长"小标题"实为大段正文）。
+        _limit = 40 if _LEADIN_HEAD_RE.match(text.strip()) else _FIRST_SENTENCE_BOLD_MAXLEN
+        if m.start() <= _limit:
+            return text[:m.end()]
+    return ""
 
 
 def should_bold_first_sentence(text: str | None, role: str | None = None) -> bool:
@@ -474,6 +544,16 @@ def should_bold_first_sentence(text: str | None, role: str | None = None) -> boo
         return False
     para_type = detect_paragraph_type(text, role)
     return PARAGRAPH_TYPE_RULES.get(para_type, True)
+
+
+def is_leadin_heading(paragraph) -> bool:
+    """段落是否为"起领句式"正文段——序次语+小标题+句号+正文（如"（一）限期反馈进展。请…"）。
+
+    这类段落在公文实务中常见：序次语小标题（"（一）xxx。"）应加粗，其后正文不加粗。
+    解析器可能把它判为 heading_2（"（一）"模式），从而被首句加粗跳过；此处用
+    内容形态兜底识别，供加粗逻辑判断"虽被判为标题、但实为带正文的领句段"。
+    """
+    return _LEADIN_HEAD_RE.match((paragraph.text or "").strip()) is not None
 
 
 # ---------------------------------------------------------------------------
@@ -1003,7 +1083,6 @@ def fix_bold_range(model: DocumentModel, doc_type: str | None = None) -> int:
     # B-10（方案九）：移除 _EXCLUDE_ROLES 分支，完全统一到 should_bold_first_sentence
     # 单层判断——PARAGRAPH_TYPE_RULES 已显式注册 signature/date/title/annotation 为 False，
     # 不再需要第二层角色过滤，消除两层逻辑不一致的维护成本
-    _CLAUSE_RE = FIRST_SENTENCE_DELIMITERS
 
     for para in model.paragraphs:
         if para.is_heading and para.heading_level is not None and para.heading_level <= 2:
@@ -1015,25 +1094,24 @@ def fix_bold_range(model: DocumentModel, doc_type: str | None = None) -> int:
         if not para.runs or not all(r.format.bold for r in para.runs if r.text.strip()):
             continue
 
-        # P2: 段落类型感知——称呼/导语/过渡等段落类型不应加粗，整段取消加粗
+        # P2: 段落类型感知——称呼/导语/过渡/结束语等段落类型不应加粗，整段取消加粗
         if not should_bold_first_sentence(para.text, para.role):
             for run in para.runs:
                 run.format.bold = False
             changes += 1
             continue
 
-        full_text = para.text
-        m = _CLAUSE_RE.search(full_text)
-
-        if not m:
-            # 无边界 → 整段取消加粗
+        # 统一首句边界（只用 。！？；≤30 字；段末/长句不加粗）——
+        # 无合法首句边界（单句成段 / 长句成段 / 无句号）→ 整段取消加粗，避免整段加粗。
+        _prefix = first_sentence_bold_prefix(para.text)
+        if not _prefix:
             for run in para.runs:
                 run.format.bold = False
             changes += 1
             continue
 
         # 有边界 → 首句保持加粗，后续取消
-        split_pos = m.end()
+        split_pos = len(_prefix)
         char_count = 0
         # 先收集需要分裂的 run 位置和文本，再统一修改
         # 避免在迭代 runs 列表过程中插入新元素
@@ -1241,22 +1319,25 @@ def bold_first_sentence_of_body(model: DocumentModel) -> int:
                      'attachment', 'cc'}
     for para in model.paragraphs:
         if para.is_heading:
-            continue
+            # 起领句式正文段（序次语+小标题。正文…）可能被判为 heading_2：
+            # 其序次语小标题仍应加粗，故不跳过，交由下方首句加粗处理。
+            if not (para.heading_level in (2, 3) and is_leadin_heading(para)):
+                continue
         if para.role in exclude_roles:
             continue
         text = para.text.strip()
         if not text or len(text) < 4:
             continue
 
-        # P2: 段落类型感知——称呼/导语/过渡/署名/会议日期段不执行首句加粗
+        # P2: 段落类型感知——称呼/导语/过渡/结束语/署名/会议日期段不执行首句加粗
         if not should_bold_first_sentence(para.text, para.role):
             continue
 
-        # 找到首句结束位置（B-02：统一边界正则 [。！？：:]）
-        m = FIRST_SENTENCE_DELIMITERS.search(text)
-        if not m:
+        # 统一首句边界（只用 。！？；≤30 字；段末/长句不加粗，避免整段或大面积加粗）
+        _prefix = first_sentence_bold_prefix(text)
+        if not _prefix:
             continue
-        first_end = m.end()
+        first_end = len(_prefix)
 
         # 遍历 runs，将首句所在的 run 加粗
         # 若 run 跨越首句边界，则拆分该 run

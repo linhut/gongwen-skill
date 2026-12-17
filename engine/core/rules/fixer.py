@@ -18,8 +18,9 @@ from typing import Any, cast
 from engine.core.document.models import DocumentModel
 from engine.core.document.modifier import (
     modify_font, modify_size, modify_alignment, modify_line_spacing,
-    modify_first_line_indent, modify_margins, modify_bold,
+    modify_first_line_indent, modify_right_indent, modify_margins, modify_bold,
     modify_paper_size,  # V2.3：纸张尺寸修复（FIX-C054）
+    modify_page_distance,  # v2.36.1：页眉/页脚距修复（FIX-C064/C065）
     remove_extra_spaces, remove_extra_blank_lines,
     normalize_punctuation, normalize_heading_content,
     convert_markdown, fix_bold_range,
@@ -76,6 +77,17 @@ _ACTION_MAP = {
         height_mm=value.get("height_mm") if isinstance(value, dict) else None,
     ),
     "set_table_style": lambda model, target, value, _rules: _apply_table_style(model, value),
+    "set_page_distance": lambda model, target, value, _rules: modify_page_distance(
+        model,
+        header_cm=value.get("header_cm") if isinstance(value, dict) else None,
+        footer_cm=value.get("footer_cm") if isinstance(value, dict) else None,
+    ),
+    # v2.36.1：单项动作。fix_rules 按 (target, action) 去重，页眉/页脚若共用同一 action
+    # 会在合并时互相覆盖，故拆成两个 action。
+    "set_header_distance": lambda model, target, value, _rules: modify_page_distance(
+        model, header_cm=value.get("header_cm") if isinstance(value, dict) else value),
+    "set_footer_distance": lambda model, target, value, _rules: modify_page_distance(
+        model, footer_cm=value.get("footer_cm") if isinstance(value, dict) else value),
     "remove_extra_spaces": lambda model, target, value, _rules: remove_extra_spaces(model),
     "remove_extra_blank_lines": lambda model, target, value, _rules: remove_extra_blank_lines(
         model,
@@ -365,6 +377,11 @@ def _apply_fix_paragraph_type(model: DocumentModel, target: str, value: Any,
     if value.get("first_line_indent") is not None:
         modify_first_line_indent(
             model, target, _parse_indent_value(*_indent_args(value["first_line_indent"], rules)))
+    # v2.36.1：右缩进（署名"右空二字"，值支持 "2em" / "32pt" / 数字em）
+    if value.get("right_indent") is not None:
+        from engine.utils.parse import em_base_pt
+        modify_right_indent(model, target,
+                            _parse_indent_value(value["right_indent"], em_base_pt(rules)))
 
 
 def _apply_table_style(model: DocumentModel, value: Any) -> None:

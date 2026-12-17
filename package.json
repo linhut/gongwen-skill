@@ -1,6 +1,6 @@
 {
   "name": "gongwen-skill",
-  "version": "2.36.0",
+  "version": "2.36.1",
   "description": "公文全流程处理专家 - GB/T 9704 公文内容生成（模板/Markdown转公文）/格式检查修复/内容优化/版式注入",
   "type": "module",
   "main": "dsh/index.js",
@@ -55,9 +55,15 @@
     "@deepseek-ai/schemastery": ">=3.18.0"
   },
   "peerDependenciesMeta": {
-    "@deepseek-ai/cordis": { "optional": true },
-    "@deepseek-ai/dsh-tools": { "optional": true },
-    "@deepseek-ai/schemastery": { "optional": true }
+    "@deepseek-ai/cordis": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-tools": {
+      "optional": true
+    },
+    "@deepseek-ai/schemastery": {
+      "optional": true
+    }
   },
   "scripts": {
     "prepack": "node scripts/clean-cache.js",

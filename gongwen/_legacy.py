@@ -16,7 +16,7 @@ from gongwen.cli.helpers import (
     parse_config_overrides as _parse_config_overrides,
     load_rules_with_overrides as _load_rules_with_overrides,
 )
-__version__ = "2.36.0"
+__version__ = "2.36.1"
 # 版本号应与 gongwen/__init__.py 保持一致，每次发版同步更新
 """
 中文公文全流程处理专家 —— 基于 GB/T 9704《党政机关公文格式》国家标准。
@@ -800,6 +800,9 @@ def _md2docx_inline_signature(model, insert_pos, typo, signer, doc_date):
                 if (getattr(_p2, "is_heading", False)
                         or _p2.role in ("recipient", "salutation")
                         or _t2.startswith(("附件：", "附："))
+                        # v2.36.1：附件说明编号续行（"2.xxx"）不是署名——此前该行被收进
+                        # 多行署名按落款对齐/字号渲染，附件说明错位（用户实测）
+                        or re.match(r'^\d+[.、]', _t2)
                         or _MD_DATE_ONLY_RE.match(_t2)
                         or len(_t2) > 60
                         or _t2.endswith(("。", "！", "？", "；"))):
