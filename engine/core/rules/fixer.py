@@ -414,7 +414,7 @@ def _apply_fix_paragraph_type(model: DocumentModel, target: str, value: Any,
             return
         _sel = [p for p in _notes_in_signature_area(model, date_idx)]
     else:
-        _sel = None
+        _sel = []
 
     if value.get("alignment"):
         if target == 'notes':

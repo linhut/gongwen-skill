@@ -76,6 +76,9 @@
   对被判为 heading 的领句段仍执行小标题加粗；序次语小标题加粗上限放宽到 40 字。
 - 新增回归测试 `tests/public/test_bold_first_sentence_rules.py`（14 项），覆盖结束语、
   时间冒号、单句成段、领句小标题楷体加粗一致性。整套测试 486 passed / 20 skipped。
+- pyright 基线回归修复：`fixer.fix_paragraph_type` 的选中段落列表统一为 list（非 notes
+  分支不再赋 `None`）、`_legacy._md2docx_mark_contact_notes` 补 `ParagraphFormat` 局部导入，
+  CI Type Check 回到 0 错误。
 
 ### 格式检查
 - **新增 CHK-C064/C065：页眉距/页脚距检查**。`_common.yaml` 早已定义

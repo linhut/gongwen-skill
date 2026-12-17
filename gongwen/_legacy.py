@@ -789,6 +789,8 @@ def _md2docx_mark_contact_notes(model, typo):
     - 位于成文日期之后（落款区）→ 居中无缩进（湘西州/测试赛督办函定稿实测）
     - 位于日期之前（正文尾部）→ 保持正文格式（首行缩进 2 字）
     """
+    from engine.core.document.models import ParagraphFormat
+
     date_idx = None
     for i, p in enumerate(model.paragraphs):
         t = (p.text or '').strip()
