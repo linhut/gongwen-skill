@@ -328,11 +328,12 @@ def inject_header(output_path: str, header_config: dict) -> None:
         spacing = OxmlElement('w:spacing')
         spacing.set(qn('w:line'), '60')
         spacing.set(qn('w:lineRule'), 'exact')
-        if header_config.get('border_to_body_mm') is not None:
-            gap_mm = float(header_config['border_to_body_mm'])
-            if not 0 <= gap_mm <= 100:
-                raise ValueError('红线到正文的距离须在 0～100mm 之间')
-            spacing.set(qn('w:after'), str(round(gap_mm / 25.4 * 1440)))
+        # 红线下空二行属于已启用红头后的通用结构要求，并非实样专属。
+        # 未选择红头时不会进入 inject_header，自然也不会新增红线或空白。
+        gap_mm = float(header_config.get('border_to_body_mm', 20))
+        if not 0 <= gap_mm <= 100:
+            raise ValueError('红线到正文的距离须在 0～100mm 之间')
+        spacing.set(qn('w:after'), str(round(gap_mm / 25.4 * 1440)))
         set_pPr_child(pPr, spacing)
         _insert_before(p_border, first_p, body)
 

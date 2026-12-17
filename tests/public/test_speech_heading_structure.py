@@ -36,3 +36,18 @@ def test_speaker_metadata_never_guesses_names_or_dates():
     assert speech_heading_lines("", "（2026年12月17日）") == ["（2026年12月17日）"]
     with pytest.raises(ValueError):
         speech_heading_lines("甲\n乙", "")
+
+
+def test_ordinary_notice_does_not_relabel_centered_contact_as_speaker(tmp_path):
+    doc = Document()
+    p = doc.add_paragraph("关于有关事项的通知")
+    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p.runs[0].font.size = Pt(22)
+    p = doc.add_paragraph("联络人：[姓名待填]")
+    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p.runs[0].font.size = Pt(16)
+    doc.add_paragraph("各有关单位：")
+    path = tmp_path / "notice.docx"
+    doc.save(path)
+    roles = [(p.role, p.text) for p in parse_docx(str(path)).paragraphs if p.text.strip()]
+    assert not any(role in ("speaker_info", "speech_date") for role, _ in roles)

@@ -307,6 +307,9 @@ def main():
                    help="仅新生成文档：有明确语义边界时将长落款分行；不确定则保持原文")
     p.add_argument("--speech-speaker", default="", help="讲话稿/主持词题头发言人信息；仅用用户明确提供值")
     p.add_argument("--speech-date", default="", help="讲话稿/主持词题头日期；仅用用户明确提供值")
+    p.add_argument("--command-stage", choices=("draft", "signed"), default="draft",
+                   help="命令（令）签发状态；draft 保留草稿，signed 须提供真实令号")
+    p.add_argument("--command-number", default="", help="命令（令）正式签发时的真实令号，不自动生成")
     p.add_argument("--date", default="", help="成文日期")
     p.add_argument("--attachments", nargs="*", help="附件列表")
     p.add_argument("--no-ai-declaration", action="store_true",
@@ -333,6 +336,9 @@ def main():
                    help="仅新生成文档：有明确语义边界时将长落款分行；不确定则保持原文")
     p.add_argument("--speech-speaker", default="", help="讲话稿/主持词题头发言人信息；仅用用户明确提供值")
     p.add_argument("--speech-date", default="", help="讲话稿/主持词题头日期；仅用用户明确提供值")
+    p.add_argument("--command-stage", choices=("draft", "signed"), default="draft",
+                   help="命令（令）签发状态；draft 保留草稿，signed 须提供真实令号")
+    p.add_argument("--command-number", default="", help="命令（令）正式签发时的真实令号，不自动生成")
     p.add_argument("--date", default="", help="成文日期")
     p.add_argument("--attachments", nargs="*", help="附件列表")
     p.add_argument("--no-ai-declaration", action="store_true",

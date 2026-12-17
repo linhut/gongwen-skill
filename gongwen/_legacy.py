@@ -16,7 +16,7 @@ from gongwen.cli.helpers import (
     parse_config_overrides as _parse_config_overrides,
     load_rules_with_overrides as _load_rules_with_overrides,
 )
-__version__ = "2.37.0"
+__version__ = "2.38.0"
 # 版本号应与 gongwen/__init__.py 保持一致，每次发版同步更新
 """
 中文公文全流程处理专家 —— 基于 GB/T 9704《党政机关公文格式》国家标准。
@@ -1284,6 +1284,10 @@ def cmd_md2docx(args):
     text, source_desc = _md2docx_read_input(args)
     lines, doc_type, recipients, signer, doc_date, attachments, fm_title = \
         _md2docx_frontmatter(text, args, doc_type)
+    from gongwen.cli.signing_choice import command_signing_status
+    signing_status = command_signing_status(
+        doc_type, getattr(args, "command_stage", "draft"),
+        getattr(args, "command_number", ""), signer)
     # v2.18 修复：Front Matter 的 doc_type 在规则加载之后才解析，此前被静默忽略
     # （`doc_type: speech` 仍按 notice 排版，朗读件大字号失效）→ 类型变化即重载规则
     if doc_type != _rules_loaded_for:
@@ -1323,6 +1327,20 @@ def cmd_md2docx(args):
     changes = convert_markdown(model, rules)
     _md2docx_apply_frontmatter_title(model, fm_title, typo)
     _md2docx_ensure_title(model, typo)
+    if signing_status and signing_status["status"] == "signed":
+        from engine.core.document.models import Paragraph, ParagraphFormat, Run, RunFormat
+        number = signing_status["doc_number"]
+        model.paragraphs.insert(0, Paragraph(
+            index=0, text=number, role="doc_number",
+            runs=[Run(index=0, text=number,
+                      format=RunFormat(font_name="仿宋_GB2312", font_size_pt=16))],
+            format=ParagraphFormat(alignment="center", line_spacing_pt=20),
+        ))
+        for table in model.tables:
+            if getattr(table, "insert_after_index", -1) >= 0:
+                table.insert_after_index += 1
+        for index, para in enumerate(model.paragraphs):
+            para.index = index
     _md2docx_speech_heading(model, doc_type, getattr(args, "speech_speaker", ""),
                             getattr(args, "speech_date", ""), typo)
     _md2docx_insert_recipient(model, rcp_text, typo)
@@ -1394,6 +1412,7 @@ def cmd_md2docx(args):
             "fonts_embedded": sorted(_emb2) if isinstance(_emb2, dict) else None,
             "element_check": element_hints,
             "fabrication_check": fab_report.to_dict() if fab_report else None,
+            "signing": signing_status,
             "warnings": _diag_json(),
         }, ensure_ascii=False))
     else:
@@ -1403,6 +1422,8 @@ def cmd_md2docx(args):
             print(f"  来源: {source_desc}")
         for hint in element_hints:
             print(f"  ⚠️ 要素自检: {hint}")
+        if signing_status and signing_status["status"] == "draft":
+            print("  ⚠️ 待签发草稿：请选择补充真实令号及签署信息后正式办理，或保留草稿；不自动编造")
 
 
 def cmd_header(args):

@@ -562,6 +562,10 @@ def _roles_speech_heading(non_empty: list) -> None:
     last_title = max((i for i, (_, p) in enumerate(non_empty) if p.role == 'title'), default=-1)
     if last_title < 0:
         return
+    title_text = ''.join(p.text.strip() for _, p in non_empty[:last_title + 1] if p.role == 'title')
+    # 不在普通通知/函/报告中凭居中及括号日期推断朗读件题头。
+    if not any(word in title_text for word in ('主持词', '主持稿', '讲话稿', '发言稿', '致辞')):
+        return
     for pos in range(last_title + 1, min(last_title + 3, len(non_empty))):
         _, para = non_empty[pos]
         text = para.text.strip()

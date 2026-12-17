@@ -23,7 +23,7 @@ def _run_with_data_dir(data_dir: Path, code: str) -> subprocess.CompletedProcess
     env["GONGWEN_DATA_DIR"] = str(data_dir)
     return subprocess.run(
         [sys.executable, "-c", code], cwd=ROOT, env=env,
-        capture_output=True, text=True, timeout=30,
+        capture_output=True, text=True, encoding="utf-8", timeout=30,
     )
 
 

@@ -81,6 +81,10 @@ def cmd_draft(args: argparse.Namespace) -> int:
     # 类型解析：显式 -t > Front Matter doc_type > 默认 notice
     # （两阶段共用同一类型，避免 md2docx 内部 Front Matter 覆盖导致 optimize 类型不一致）
     doc_type = _resolve_fm_doc_type(getattr(args, "input", ""), args.doc_type) or "notice"
+    from gongwen.cli.signing_choice import command_signing_status
+    signing_status = command_signing_status(
+        doc_type, getattr(args, "command_stage", "draft"),
+        getattr(args, "command_number", ""), getattr(args, "signer", ""))
     if args.output:
         out = Path(args.output)
     else:
@@ -101,6 +105,8 @@ def cmd_draft(args: argparse.Namespace) -> int:
             split_long_signature=bool(getattr(args, "split_long_signature", False)),
             speech_speaker=getattr(args, "speech_speaker", ""),
             speech_date=getattr(args, "speech_date", ""),
+            command_stage=getattr(args, "command_stage", "draft"),
+            command_number=getattr(args, "command_number", ""),
             attachments=getattr(args, "attachments", None) or [],
             no_ai_declaration=bool(getattr(args, "no_ai_declaration", False)),
             config_overrides=getattr(args, "config_overrides", ""),
@@ -182,6 +188,7 @@ def cmd_draft(args: argparse.Namespace) -> int:
                 "verified": bool(verify and rc2 == 0),
                 "optimize": _opt_json,
                 "fabrication_check": fab_report.to_dict() if fab_report else None,
+                "signing": signing_status,
             }
             # 审计 P1-C：聚合子命令（optimize）的 diagnostics——draft 入口已在 app.main 清场，
             # 此处快照包含 optimize 阶段产生的事件（含嵌入 optimize payload 里的重复信息，
