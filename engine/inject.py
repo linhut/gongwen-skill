@@ -222,11 +222,9 @@ def inject_header(output_path: str, header_config: dict) -> None:
         avail_pt = tab_pos / 20.0
 
         # 1. 发文机关标志：红色 方正小标宋简体 居中（最顶部）
-        # v2.36.2：机关名支持多行（换行分隔）与超长自动拆两行——用户单位要求
-        # "红头全称+居中"，25字全称单行靠横向压缩过瘦不美观；拆两行（事件名行+
-        # 机构行）各自居中、各行独立按版心宽度自适应压缩（用户实测反馈）。
+        # 默认沿用既有自动拆行；仅显式选用匿名实样时保持单行。
         org_lines = [ln.strip() for ln in re.split(r'[\n\r]+', org_name) if ln.strip()]
-        if len(org_lines) == 1 and len(org_lines[0]) > 20:
+        if not header_config.get('single_line_org') and len(org_lines) == 1 and len(org_lines[0]) > 20:
             # 启发式拆分：事件/活动名（…运动会/赛事/活动/论坛/峰会）之后拆两行
             m_org = re.match(r'^(.*?(?:运动会|赛事|活动|论坛|峰会))(.{2,})$', org_lines[0])
             if m_org:
@@ -330,6 +328,11 @@ def inject_header(output_path: str, header_config: dict) -> None:
         spacing = OxmlElement('w:spacing')
         spacing.set(qn('w:line'), '60')
         spacing.set(qn('w:lineRule'), 'exact')
+        if header_config.get('border_to_body_mm') is not None:
+            gap_mm = float(header_config['border_to_body_mm'])
+            if not 0 <= gap_mm <= 100:
+                raise ValueError('红线到正文的距离须在 0～100mm 之间')
+            spacing.set(qn('w:after'), str(round(gap_mm / 25.4 * 1440)))
         set_pPr_child(pPr, spacing)
         _insert_before(p_border, first_p, body)
 

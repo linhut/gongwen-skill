@@ -48,6 +48,8 @@ _W_RIGHT = qn("w:right")
 _W_END = qn("w:end")
 _W_PAGE_BREAK_BEFORE = qn("w:pageBreakBefore")
 _W_KEEP_NEXT = qn("w:keepNext")
+_W_PBDR = qn("w:pBdr")
+_W_BOTTOM = qn("w:bottom")
 _W_RPR = qn("w:rPr")
 _W_SZ = qn("w:sz")
 _W_B = qn("w:b")
@@ -216,6 +218,18 @@ def parse_paragraph_format(para, ppr=None) -> ParagraphFormat:
     space_before_pt = round(_before / _TWIP_TO_PT, 2) if _before is not None else 0
     space_after_pt = round(_after / _TWIP_TO_PT, 2) if _after is not None else 0
 
+    # ── 段落下边框（v2.38.0：公文红色反线识别）──
+    border_bottom = None
+    _pbdr = ppr.find(_W_PBDR) if ppr is not None else None
+    if _pbdr is not None:
+        _bot = _pbdr.find(_W_BOTTOM)
+        if _bot is not None:
+            border_bottom = {
+                "val": _bot.get(_W_VAL) or "",
+                "sz": _bot.get(_W_SZ) or "",
+                "color": (_bot.get(_W_COLOR) or "").upper(),
+            }
+
     return ParagraphFormat(
         alignment=alignment,
         line_spacing_pt=line_spacing_pt,
@@ -226,6 +240,7 @@ def parse_paragraph_format(para, ppr=None) -> ParagraphFormat:
         space_before_pt=space_before_pt,
         space_after_pt=space_after_pt,
         keep_with_next=keep_with_next,
+        border_bottom=border_bottom,
     )
 
 

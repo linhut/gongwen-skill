@@ -194,6 +194,11 @@ def unify_text_color(model: DocumentModel, color: str = "000000") -> int:
     for para in model.paragraphs:
         if para.role == 'annotation':
             continue  # 修改说明/批注段保留原标注色
+        if para.role == 'letterhead':
+            # v2.38.0：发文机关标志（红头）本身是红色大字，属版头要素，
+            # 不得被"正文统一黑色"刷成黑色——否则红头变黑、还会被误判成大标题
+            # （CHK-C007/C008/C033 报字号/字体/行距）。红头与正文标题是两回事。
+            continue
         for run in para.runs:
             if run.format and run.text and run.text.strip():
                 cur = (run.format.color or "").lstrip('#').lower()
@@ -312,6 +317,31 @@ def modify_page_distance(model: DocumentModel, header_cm: float | None = None,
         ps.footer_distance_cm = float(footer_cm)
 
 
+def modify_letterhead_border_gap(model: DocumentModel, gap_mm: float | None = 20) -> None:
+    """调整红色反线（红头分隔线）到正文标题的间距。v2.38.0：供 FIX-C066 修复。
+
+    GB/T 9704-2012 §7.2.1：红色分隔线下空二行再排公文标题。
+    实现方式：把间距记在紧邻红线段之后的公文标题段「段前距」上（红线段本身只有
+    3pt 固定行高，无法承载间距；在其后插入空行会污染段落结构、且被空行检查误报）。
+
+    ⚠️ 只在文档确有红线段（letterhead_border）时生效；未用红头的文档不触碰任何段落，
+    红头与标题的区分完全由段落 role 决定，绝不按文字内容猜测。
+    """
+    paragraphs = model.paragraphs
+    border_idx = next(
+        (i for i, p in enumerate(paragraphs) if p.role == 'letterhead_border'), None)
+    if border_idx is None:
+        return
+    title_para = next(
+        (p for p in paragraphs[border_idx + 1:] if p.role == 'title'), None)
+    if title_para is None or title_para.format is None:
+        return
+    want_mm = 20.0 if gap_mm is None else float(gap_mm)
+    if not (0 <= want_mm <= 100):
+        return
+    title_para.format.space_before_pt = round(want_mm / 25.4 * 72, 2)
+
+
 def clean_path_b_markers(model: DocumentModel) -> int:
     """清理路径 B 遗留的修改说明段落和删除线标记。
 
@@ -417,7 +447,13 @@ PARAGRAPH_TYPE_RULES: dict[str, bool] = {
 }
 
 # 各段落类型的开头正则模式
-_SALUTATION_RE = re.compile(r'^\s*(尊敬的|各位|同志们|女士们|先生们)')
+# v2.38.0：称呼段必须以冒号收尾（"同志们：""尊敬的各位来宾："），或本身极短且无句末标点。
+# 此前只匹配开头词，导致结尾号召段"同志们，让我们齐心协力…！"被误判为称呼段，
+# 丢掉首行缩进（用户实测）。
+_SALUTATION_RE = re.compile(
+    r'^\s*(?:尊敬的|各位|同志们|女士们|先生们)'
+    r'(?:[^。！？\n]{0,40}[：:]\s*$|(?![^。！？\n]{1,})[^\s]{0,8}$)'
+)
 # B-08（方案六）：导语正则补充"为了/经/据/奉"等开头词
 _INTRODUCTION_RE = re.compile(
     r'^\s*(按照|根据|遵照|依据|为了|为贯彻|为落实|为认真|为深入|为切实|为全面|经|据|奉)'
@@ -814,6 +850,9 @@ def remove_extra_blank_lines(model: DocumentModel, mode: str = 'delete_single',
         to_remove: set[int] = set()
         blank_count = 0
         for i, para in enumerate(model.paragraphs):
+            if para.role == 'letterhead_border':
+                blank_count = 0
+                continue  # 红线以空段落承载，不能作为空行合并或删除
             if not para.text.strip():
                 blank_count += 1
                 if blank_count > 1:
@@ -830,8 +869,12 @@ def remove_extra_blank_lines(model: DocumentModel, mode: str = 'delete_single',
     else:
         to_remove: set[int] = set()
         for i, para in enumerate(model.paragraphs):
+            if para.role == 'letterhead_border':
+                continue
             if not para.text.strip() and i > 0:
                 prev = model.paragraphs[i - 1]
+                if prev.role == 'letterhead_border':
+                    continue
                 if not prev.text.strip():
                     if protected and _has_protected_role_after(model.paragraphs, i):
                         continue

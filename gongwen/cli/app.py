@@ -279,6 +279,8 @@ def main():
     p.add_argument("--no-settings", action="store_true",
                    help="忽略设置页配置（~/.gongwen-skill/dsh-config.json 的 layout 段），只用命令行参数")
     p.add_argument("--org-name", default="", help="发文机关标志（覆盖设置值）")
+    p.add_argument("--header-preset", choices=("standard", "official-sample"), default="standard",
+                   help="显式选择匿名版头实样；默认 standard 不改变现有样式")
     p.add_argument("--doc-number", default="", help="发文字号，如 XX〔2026〕1号")
     p.add_argument("--signer", default="", help="签发人姓名（上行文）")
     p.add_argument("--cc", default="", help="抄送机关")
@@ -301,6 +303,10 @@ def main():
     p.add_argument("-t", "--doc-type", default=None, help="公文类型（默认 notice，可被 Front Matter 覆盖）")
     p.add_argument("--recipients", nargs="*", help="主送机关（逗号分隔）")
     p.add_argument("--signer", default="", help="落款单位")
+    p.add_argument("--split-long-signature", action="store_true",
+                   help="仅新生成文档：有明确语义边界时将长落款分行；不确定则保持原文")
+    p.add_argument("--speech-speaker", default="", help="讲话稿/主持词题头发言人信息；仅用用户明确提供值")
+    p.add_argument("--speech-date", default="", help="讲话稿/主持词题头日期；仅用用户明确提供值")
     p.add_argument("--date", default="", help="成文日期")
     p.add_argument("--attachments", nargs="*", help="附件列表")
     p.add_argument("--no-ai-declaration", action="store_true",
@@ -323,6 +329,10 @@ def main():
     p.add_argument("-t", "--doc-type", default="", help="公文类型（默认自动检测/Front Matter，可指定）")
     p.add_argument("--recipients", nargs="*", help="主送机关（逗号分隔）")
     p.add_argument("--signer", default="", help="落款单位")
+    p.add_argument("--split-long-signature", action="store_true",
+                   help="仅新生成文档：有明确语义边界时将长落款分行；不确定则保持原文")
+    p.add_argument("--speech-speaker", default="", help="讲话稿/主持词题头发言人信息；仅用用户明确提供值")
+    p.add_argument("--speech-date", default="", help="讲话稿/主持词题头日期；仅用用户明确提供值")
     p.add_argument("--date", default="", help="成文日期")
     p.add_argument("--attachments", nargs="*", help="附件列表")
     p.add_argument("--no-ai-declaration", action="store_true",

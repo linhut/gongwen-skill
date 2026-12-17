@@ -22,6 +22,7 @@ from engine.core.document.modifier import (
     modify_first_line_indent, modify_right_indent, modify_margins, modify_bold,
     modify_paper_size,  # V2.3：纸张尺寸修复（FIX-C054）
     modify_page_distance,  # v2.36.1：页眉/页脚距修复（FIX-C064/C065）
+    modify_letterhead_border_gap,  # v2.38.0：红头分隔线间距修复（FIX-C066）
     remove_extra_spaces, remove_extra_blank_lines,
     normalize_punctuation, normalize_heading_content,
     convert_markdown, fix_bold_range,
@@ -67,6 +68,31 @@ def _apply_first_line_indent(model, target, value, rules=None):
             # 首行：左空二字
             para.format.first_line_indent_pt = 2.0 * em
             para.format.left_indent_pt = 0
+
+
+def _page_distance_from_rules(rules, which: str, value):
+    """v2.38.0：页眉/页脚距修复取值——优先当前文种合并后 page_setup，其次规则 value。
+
+    此前 FIX-C064/FIX-C065 的 value 硬编码 1.5 / 2.3cm，对讲话稿（页脚距 1.75cm）、
+    主持词（页眉距 1.27cm、页脚距 2.5cm）等文种会"修复成错值"。改为读文种自己的配置：
+    speech/host_speech 等文种 yaml 里声明的 page_setup 与通用值不同，必须尊重。
+    """
+    from engine.utils.parse import parse_mm
+    key = "header_distance" if which == "header" else "footer_distance"
+    ps = (rules or {}).get("page_setup") or {}
+    raw = ps.get(key)
+    if raw:
+        mm = parse_mm(raw)
+        if mm:
+            return mm / 10.0
+    # 兜底：规则 value 显式给出（兼容自定义规则）；再兜底通用国标值
+    if isinstance(value, dict):
+        v = value.get("%s_cm" % which)
+        if v is not None:
+            return v
+    elif value is not None:
+        return value
+    return 1.5 if which == "header" else 2.3
 
 
 def _spacing_args(value):
@@ -115,10 +141,15 @@ _ACTION_MAP = {
     ),
     # v2.36.1：单项动作。fix_rules 按 (target, action) 去重，页眉/页脚若共用同一 action
     # 会在合并时互相覆盖，故拆成两个 action。
+    # v2.38.0：改为按"当前文种合并后的 page_setup"取值——此前硬编码 1.5/2.3cm，
+    # 会把讲话稿(1.75cm)、主持词(1.27/2.5cm)等文种专属页脚距强行改回通用值。
     "set_header_distance": lambda model, target, value, _rules: modify_page_distance(
-        model, header_cm=value.get("header_cm") if isinstance(value, dict) else value),
+        model, header_cm=_page_distance_from_rules(_rules, "header", value)),
     "set_footer_distance": lambda model, target, value, _rules: modify_page_distance(
-        model, footer_cm=value.get("footer_cm") if isinstance(value, dict) else value),
+        model, footer_cm=_page_distance_from_rules(_rules, "footer", value)),
+    # v2.38.0：红头分隔线到正文标题间距（CHK-C066）。未用红头的文档无该段，动作直接返回。
+    "set_letterhead_border_gap": lambda model, target, value, _rules: modify_letterhead_border_gap(
+        model, gap_mm=value.get("gap_mm") if isinstance(value, dict) else value),
     "remove_extra_spaces": lambda model, target, value, _rules: remove_extra_spaces(model),
     "remove_extra_blank_lines": lambda model, target, value, _rules: remove_extra_blank_lines(
         model,

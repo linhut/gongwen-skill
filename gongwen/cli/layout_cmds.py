@@ -91,6 +91,9 @@ def cmd_layout(args):
         "doc_number": _pick(getattr(args, "doc_number", ""), header_set.get("doc_number")),
         "signer": _pick(getattr(args, "signer", ""), header_set.get("signer")),
     }
+    from gongwen.cli.layout_presets import header_preset
+    # 匿名预设只承载版式参数，不能推断或覆盖用户身份信息。
+    header.update(header_preset(getattr(args, "header_preset", "standard")))
     footer = {
         "cc": _pick(getattr(args, "cc", ""), footer_set.get("cc")),
         "printer": _pick(getattr(args, "printer", ""), footer_set.get("printer")),

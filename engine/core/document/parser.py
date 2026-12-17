@@ -401,6 +401,21 @@ def _para_is_letterhead(p: Paragraph) -> bool:
     return False
 
 
+def _para_is_red_border(p: Paragraph) -> bool:
+    """v2.38.0：公文红色反线段——段落下边框为红色（FF/E0 开头）。
+
+    只认下边框颜色，不看文字：该段通常是空段落，标题段有文字且不会被误判。
+    """
+    fmt = p.format
+    if fmt is None or not fmt.border_bottom:
+        return False
+    bot = fmt.border_bottom
+    if bot.get("val") in ("", "nil", "none"):
+        return False
+    color = (bot.get("color") or "").upper()
+    return color.startswith("FF") or color.startswith("E0")
+
+
 def _para_is_title_cont(p: Paragraph) -> bool:
     """v2.18：多行标题续行——紧随标题、同样居中大字、非冒号结尾。"""
     text = p.text.strip()
@@ -464,6 +479,9 @@ def _roles_cover_and_letterhead(non_empty: list) -> None:
                 break
             break  # 版头后第一段即标题；不是标题则不再向下找
 
+    # 不根据"在文号前"推断红头：封面标题/普通正文可能也处在此位置；
+    # 仅显式红色大字的 _para_is_letterhead 判定为机关标志。
+
 
 def _roles_title_continuation(non_empty: list) -> None:
     """v2.18：多行标题续行（紧随标题、同样居中大字、非冒号结尾）同样标为 title，
@@ -512,6 +530,13 @@ def _roles_speaker_signature(non_empty: list) -> None:
     if first_para.role == 'title' and len(non_empty) >= 2:
         second_idx, second_para = non_empty[1]
         st = second_para.text.strip()
+        # 朗读件多行标题：短的第二行仍可使用与首行相同的小标宋大字、居中版式；
+        # 不得因文本 < 20 字就当作发言人署名（真实主持词有此结构）。
+        if _para_is_title_cont(second_para):
+            second_para.role = 'title'
+            second_para.is_heading = False
+            second_para.heading_level = None
+            return
         # 第二段是署名的条件：非recipient（不以冒号结尾）、短文本、不含标题信号
         # v2.26.2：markdown 标题行（"## 一、"）与公文层次标题（"一、"）不是署名，
         # 否则会被 FIX-C013 按 signature 规则设为顶格，覆盖标题缩进修复。
@@ -529,6 +554,30 @@ def _roles_speaker_signature(non_empty: list) -> None:
             # 第三段是日期的条件：匹配日期格式，且前一段已被标为署名
             if not third_para.role and (_DATE_RE.match(thd) or _DATE_ALT_RE.match(thd)):
                 third_para.role = 'date'
+
+
+def _roles_speech_heading(non_empty: list) -> None:
+    """仅识别标题之后、称谓之前的朗读件题头；不把正文中的人名当署名。"""
+    from gongwen.cli.speech_heading import is_speech_date
+    last_title = max((i for i, (_, p) in enumerate(non_empty) if p.role == 'title'), default=-1)
+    if last_title < 0:
+        return
+    for pos in range(last_title + 1, min(last_title + 3, len(non_empty))):
+        _, para = non_empty[pos]
+        text = para.text.strip()
+        if text.endswith(('：', ':')) or para.role in ('recipient', 'attachment'):
+            break
+        if (para.format.alignment or '').lower() not in ('center', 'centre'):
+            break
+        if is_speech_date(text):
+            para.role = 'speech_date'
+        elif (pos == last_title + 1 and not para.role and len(text) <= 80
+              and (text.startswith(('主持人：', '主持人:'))
+                   or (pos + 1 < len(non_empty)
+                       and is_speech_date(non_empty[pos + 1][1].text)))):
+            para.role = 'speaker_info'
+        else:
+            break
 
 
 def _roles_trailing_date_cc(non_empty: list) -> None:
@@ -643,10 +692,13 @@ def _roles_recipient(non_empty: list) -> None:
     """
     _title_pos = next((i for i, (idx, p) in enumerate(non_empty) if p.role == 'title'), -1)
     if _title_pos >= 0:
-        for pos in range(_title_pos + 1, min(_title_pos + 3, len(non_empty))):
+        # 主持词题头的发言人和括号日期位于标题与称谓之间；只越过已明确识别的题头。
+        for pos in range(_title_pos + 1, min(_title_pos + 5, len(non_empty))):
             idx, para = non_empty[pos]
-            if para.role:
+            if para.role in ('title', 'speaker_info', 'speech_date'):
                 continue
+            if para.role:
+                break
             text = para.text.strip()
             if (text.endswith(('：', ':')) and len(text) < 80
                     and not _LEADIN_END_RE.search(text)):
@@ -749,6 +801,7 @@ def _assign_paragraph_roles(paragraphs: list[Paragraph]) -> None:
     role 值: title / recipient / body / signature / date / attachment / cc / notes
              letterhead（发文机关标志）/ doc_number（发文字号）/
              attachment_label（附件页"附件"标识）/ attachment_title（附件标题）
+             letterhead_border（公文红色反线，v2.38.0）
     """
     non_empty = [(i, p) for i, p in enumerate(paragraphs) if p.text.strip()]
     if not non_empty:
@@ -760,11 +813,38 @@ def _assign_paragraph_roles(paragraphs: list[Paragraph]) -> None:
     _roles_title_continuation(non_empty)
     _roles_first_title(non_empty)
     _roles_speaker_signature(non_empty)
+    _roles_speech_heading(non_empty)
     _roles_trailing_date_cc(non_empty)
     _roles_signature_blocks(paragraphs, non_empty)
     _roles_recipient(non_empty)
     _roles_attachments(non_empty)
     _roles_notes_and_annotation(non_empty)
+
+    # v2.38.0：公文红色反线（空段落 + 段落下边框）标为 letterhead_border。
+    # 该段以空段落承载下边框，天然被 non_empty 排除，必须单独识别——否则
+    # role 为 None，既无法校验"红线下空二行"，也会被多余空行规则当成待清理空行。
+    # ⚠️ 严格限定，避免与"标题"混淆：
+    #   ① 必须是空文本段落（标题段有文字，绝不参与本判定）
+    #   ② 必须位于版头区（标题/主送机关之前的首个标题段之前）
+    #   ③ 必须是红色下边框（黑色下框线的表格题注等不算红头）
+    # 未设置红头的文档没有该段，本识别与后续检查自然不触发。
+    _first_title_idx = next(
+        (i for i, p in enumerate(paragraphs) if p.role in ('title', 'recipient')), None)
+    for i, para in enumerate(paragraphs):
+        if para.role or para.text.strip():
+            continue
+        if _first_title_idx is not None and i > _first_title_idx:
+            continue
+        fmt = para.format
+        if fmt is None or not fmt.border_bottom:
+            continue
+        if fmt.border_bottom.get("val") in ("", "nil", "none"):
+            continue
+        color = (fmt.border_bottom.get("color") or "").upper()
+        if color.startswith("FF") or color.startswith("E0"):
+            para.role = 'letterhead_border'
+            para.is_heading = False
+            para.heading_level = None
 
     # 其余非空段落默认为 body
     for idx, para in non_empty:

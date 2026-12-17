@@ -123,6 +123,10 @@ def check_document(model: DocumentModel, rules: dict[str, Any]) -> list[CheckIss
             # P3-10 修复：page_number.* 检查规则（CHK-C023/024/029）此前无处理分支，
             # 从页脚段落中检查页码域字体/对齐/字号
             issues.extend(_check_page_number(model, rule_id, severity, name, field_path, expected, message))
+        elif field_path.startswith("letterhead."):
+            # v2.38.0：版头要素检查（CHK-C066 红色反线到正文标题的间距）
+            issues.extend(_check_letterhead_field(model, rule_id, severity, name,
+                                                  field_path, expected, message))
         elif field_path.startswith("ending."):
             # FIX-V153-02：ending.check 结语检查（CHK-N001/R001/RPT001/RP002/L002 等）
             issues.extend(_check_ending(model, rule_id, severity, name, expected, message))
@@ -1144,6 +1148,7 @@ _ENDING_KEYWORDS = {
                 # v2.36.1：补函（去函/督办函）规范结语——SKILL.md 惯用语库收录但词表漏收，
                 # "特此函告，请遵照执行"此前误报 P1（用户实测）
                 "特此函告", "此函", "盼复", "为盼", "此复"],
+    "bill": ["请予审议", "提请审议"],
 }
 
 # FIX-V153-02：各文种结语检查的尾段数（不同文种布局不同——
@@ -1166,6 +1171,7 @@ def _infer_doc_type_from_rule(rule_id: str) -> str | None:
     prefix_map = {
         "CHK-RPT": "report",    # 报告（先匹配，避免被 CHK-R 捕获）
         "CHK-RP":  "reply",     # 批复（先匹配，避免被 CHK-R 捕获）
+        "CHK-BL":  "bill",      # 议案的结语须按本类词表核对
         "CHK-N":   "notice",    # 通知
         "CHK-R":   "request",   # 请示
         "CHK-L":   "letter",    # 函
@@ -1198,7 +1204,8 @@ def _check_ending(model, rule_id: str, severity: str, name: str,
             # P2-22 修复：模型属性是 is_heading 而非 is_title，标题段不应纳入结语统计
             if text and not getattr(p, 'is_heading', False) and role not in (
                     'signature', 'date', 'annotation', 'letterhead', 'doc_number',
-                    'attachment', 'attachment_label', 'attachment_title', 'notes'):
+                    'attachment', 'attachment_label', 'attachment_title', 'notes',
+                    'speaker_info', 'speech_date'):
                 body_paras.append(text)
 
         if not body_paras:
@@ -1326,7 +1333,9 @@ def _check_content_field(model, rule_id: str, severity: str, name: str,
             # False，导致标题段被误纳入正文统计（标题中的"召开/组织"等词会使
             # 空壳通知误判为"有要素"而漏报 CHK-N003）
             if text and not getattr(p, 'is_heading', False) and role not in (
-                    'signature', 'date', 'annotation', 'recipient', 'salutation'):
+                    'title', 'letterhead', 'letterhead_border', 'doc_number',
+                    'signature', 'date', 'annotation', 'recipient', 'salutation',
+                    'speaker_info', 'speech_date', 'attachment_label', 'attachment_title'):
                 body_texts.append(text)
         joined = ''.join(body_texts)
         if not joined:
@@ -1788,7 +1797,7 @@ def _check_common_issues(model: DocumentModel, heuristics=None) -> list[CheckIss
         # V2.3 修复：连续 2 个空行是规范允许的（blank_line_rules.body_to_signature=2，
         # 附件说明/正文与落款之间空 2 行）；仅当连续空行 >= 3 时，第 3 个起才算多余。
         # 原实现把任意连续 2 空行都报"多余空行"，与规范冲突（误报）。
-        if want_blank and not text.strip() and para.index > 1:
+        if want_blank and not text.strip() and para.index > 1 and para.role != 'letterhead_border':
             # 连续空行数：从本段向前数（含本段）
             run_len = 0
             j = para.index
@@ -1828,6 +1837,64 @@ def _check_common_issues(model: DocumentModel, heuristics=None) -> list[CheckIss
 # ---------------------------------------------------------------------------
 #  Table style checks (V2.3)
 # ---------------------------------------------------------------------------
+
+
+def _check_letterhead_field(model, rule_id, severity, name, field_path,
+                            expected, message) -> list:
+    """v2.38.0：版头要素检查。
+
+    目前仅 letterhead.border_to_body（CHK-C066）：校验「红色分隔线 → 公文标题」的
+    垂直间距是否达到 GB/T 9704-2012 §7.2.1 的「下空二行」。
+
+    ⚠️ 只在文档确有红色反线段（role='letterhead_border'）时检查：
+    用户未选择使用红头（文档无该段）时，本检查直接返回空结果，不产生任何告警。
+    红头（letterhead）/ 发文字号（doc_number）/ 标题（title）是彼此独立的 role，
+    本函数只认 letterhead_border 段及其后第一个 title 段，不会把标题误当红头。
+    """
+    issues: list = []
+    if field_path != "letterhead.border_to_body":
+        return issues
+
+    paragraphs = model.paragraphs
+    border_idx = next(
+        (i for i, p in enumerate(paragraphs) if p.role == 'letterhead_border'), None)
+    if border_idx is None:
+        # 未使用红头：不检查、不告警
+        return issues
+    title_para = next(
+        (p for p in paragraphs[border_idx + 1:] if p.role == 'title'), None)
+    if title_para is None:
+        return issues
+
+    try:
+        want_mm = float(str(expected).lower().replace("mm", "").strip())
+    except (TypeError, ValueError):
+        want_mm = 20.0
+
+    # "红线下空二行"由两处间距共同构成，两端取其一或相加都合法：
+    #   ① 红线段自身的段后距（生成端 inject_header 写在这里）
+    #   ② 公文标题段的段前距（修复端 FIX-C066 写在这里）
+    # 红线段的 3pt 固定行高只是线本身，不计入空行；标题行高属正文排布，也不计入。
+    border_para = paragraphs[border_idx]
+    _after = 0.0
+    _before = 0.0
+    if border_para.format is not None and border_para.format.space_after_pt:
+        _after = float(border_para.format.space_after_pt)
+    if title_para.format is not None and title_para.format.space_before_pt:
+        _before = float(title_para.format.space_before_pt)
+    got_mm = (_after + _before) / 72.0 * 25.4
+    # 容差 3mm：恰好"空二行"约 23mm，允许单位按 20mm 排版
+    if got_mm < want_mm - 3.0:
+        issues.append(CheckIssue(
+            rule_id=rule_id, check_type="format", severity=severity,
+            name=name,
+            location=f"paragraph:{title_para.index}",
+            original_text=(title_para.text or "")[:40],
+            suggested_fix="将标题段前距调至约20mm（红线下空二行）",
+            reason=message,
+        ))
+    return issues
+
 
 def _check_table_style(model, rule_id, severity, name, field_path, expected, message) -> list:
     """检查表格具体样式（field: table.header.* / table.body.* / table.cell_margin.*）。

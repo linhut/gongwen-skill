@@ -624,6 +624,34 @@ def _md2docx_body_paragraphs(model, lines, typo):
         ))
 
 
+def _md2docx_speech_heading(model, doc_type, speaker, date, typo):
+    """在朗读件标题之后加入用户明确提供的题头信息，不生成任何身份数据。"""
+    if not (speaker or date):
+        return
+    if doc_type not in ("speech", "host_speech"):
+        raise ValueError("--speech-speaker/--speech-date 仅用于讲话稿或主持词")
+    from gongwen.cli.speech_heading import speech_heading_lines
+    from engine.core.document.models import Paragraph, ParagraphFormat, Run, RunFormat
+    rows = speech_heading_lines(speaker, date)
+    # 标题可能多行；题头应插在连续标题之后、正文称谓之前。
+    titles = [i for i, p in enumerate(model.paragraphs)
+              if p.role == "title" or (p.is_heading and p.heading_level == 0)]
+    pos = max(titles) + 1 if titles else 0
+    for j, text in enumerate(rows):
+        model.paragraphs.insert(pos + j, Paragraph(
+            index=0, text=text, role="speaker_info" if j == 0 and speaker else "speech_date",
+            runs=[Run(index=0, text=text,
+                      format=RunFormat(font_name="楷体_GB2312", font_size_pt=18))],
+            format=ParagraphFormat(alignment="center", first_line_indent_pt=0,
+                                   line_spacing_pt=30),
+        ))
+    for table in model.tables:
+        if getattr(table, "insert_after_index", -1) >= pos:
+            table.insert_after_index += len(rows)
+    for i, para in enumerate(model.paragraphs):
+        para.index = i
+
+
 def _md2docx_apply_frontmatter_title(model, title_text, typo):
     """front matter 的 `title:` 作为公文标题落盘（此前该字段被读取后从未使用）。
 
@@ -1060,7 +1088,8 @@ def _md2docx_inline_signature(model, insert_pos, typo, signer, doc_date):
     return insert_pos, True
 
 
-def _md2docx_trailing_blocks(model, attachments, signer, doc_date, typo, inline_found):
+def _md2docx_trailing_blocks(model, attachments, signer, doc_date, typo, inline_found,
+                             split_signature=False):
     """组装文档末尾附加段：附件说明（--attachments）+ 落款（署名前 2 空行）。
 
     正文内联落款已识别（inline_found）时不再重复插入落款/日期。
@@ -1117,12 +1146,16 @@ def _md2docx_trailing_blocks(model, attachments, signer, doc_date, typo, inline_
                     format=ParagraphFormat(line_spacing_pt=typo.line),
                 ))
         if signer:
-            new_paras.append(Paragraph(
-                index=0, text=signer, role="signature",
-                runs=[Run(index=0, text=signer,
-                          format=RunFormat(font_name=typo.sig_font, font_size_pt=typo.sig_pt))],
-                format=ParagraphFormat(alignment=typo.sig_align, line_spacing_pt=typo.line),
-            ))
+            from gongwen.cli.signature_layout import split_long_signature
+            signature_lines = split_long_signature(signer) if split_signature else [signer]
+            for line in signature_lines:
+                new_paras.append(Paragraph(
+                    index=0, text=line, role="signature",
+                    runs=[Run(index=0, text=line,
+                              format=RunFormat(font_name=typo.sig_font, font_size_pt=typo.sig_pt))],
+                    format=ParagraphFormat(alignment=typo.sig_align, line_spacing_pt=typo.line,
+                                           keep_with_next=True),
+                ))
         if doc_date:
             new_paras.append(Paragraph(
                 index=0, text=doc_date, role="date",
@@ -1290,6 +1323,8 @@ def cmd_md2docx(args):
     changes = convert_markdown(model, rules)
     _md2docx_apply_frontmatter_title(model, fm_title, typo)
     _md2docx_ensure_title(model, typo)
+    _md2docx_speech_heading(model, doc_type, getattr(args, "speech_speaker", ""),
+                            getattr(args, "speech_date", ""), typo)
     _md2docx_insert_recipient(model, rcp_text, typo)
     _md2docx_bold_leadins(model, typo)
     # v2.36.2：附件页标题拆分（标识行黑体顶格 + 名称行小标宋居中），须在
@@ -1303,7 +1338,8 @@ def cmd_md2docx(args):
     insert_pos, inline_sig_found = _md2docx_inline_signature(
         model, insert_pos, typo, signer, doc_date)
     new_paras = _md2docx_trailing_blocks(
-        model, attachments, signer, doc_date, typo, inline_sig_found)
+        model, attachments, signer, doc_date, typo, inline_sig_found,
+        split_signature=bool(getattr(args, "split_long_signature", False)))
     _md2docx_insert_blocks(model, new_paras, insert_pos)
 
     # 生成 docx（P1: --no-ai-declaration 跳过 AI 声明段）

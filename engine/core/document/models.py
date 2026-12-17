@@ -72,6 +72,8 @@ class ParagraphFormat(BaseModel):
     line_spacing_pt: Optional[float] = None
     line_spacing_rule: Optional[str] = None  # multiple / exact / atLeast
     keep_with_next: Optional[bool] = None    # v2.36.2：与下段同页（落款区防拆页）
+    # v2.38.0：段落下边框（公文红色反线）。{val, sz(1/8磅), color}；无边框为 None
+    border_bottom: Optional[dict] = None
 
 
 class Paragraph(BaseModel):

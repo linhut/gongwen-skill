@@ -22,10 +22,12 @@ check_rules:
   # 内容检查（AI辅助）
   - id: CHK-CM002
     name: 令号检查
-    severity: P0
+    # v2.38.0：P0 → P1。令号由发文机关负责人在签发时编制（同发文字号），
+    # 属人工签发环节要素，生成端无法也不应自动编造；定为 P0 会使"生成即失败"。
+    severity: P1
     field: header.doc_number
     expected: 包含令号
-    message: 命令（令）应标注令号
+    message: 命令（令）应标注令号（令号由发文机关签发时编制，非生成环节可产出）
     category: content
 
   - id: CHK-CM003

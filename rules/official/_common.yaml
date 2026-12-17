@@ -265,6 +265,16 @@ check_rules:
     expected: "2.3cm"
     message: "页脚距页边界应为2.3cm（单位排版规范）"
 
+  # v2.38.0：红色反线（红头分隔线）与正文标题的间距。
+  # GB/T 9704-2012 §7.2.1：红色分隔线下空二行再排公文标题。
+  # 仅在文档确有红色反线段（letterhead_border）时检查——未用红头的文档不触发。
+  - id: CHK-C066
+    name: "红头分隔线间距检查"
+    severity: P1
+    field: letterhead.border_to_body
+    expected: "20mm"
+    message: "红色分隔线下应空二行（约20mm）再排公文标题，不得紧贴标题"
+
   # --- 公文大标题检查 (CHK-C007~C008, C021, C033) ---
   - id: CHK-C007
     name: "公文大标题字体检查"
@@ -787,6 +797,14 @@ fix_rules:
     target: page_setup
     value:
       footer_cm: 2.3
+
+  # v2.38.0：红头分隔线到公文标题的间距修复（对应 CHK-C066）
+  - id: FIX-C066
+    ref_check: CHK-C066
+    action: set_letterhead_border_gap
+    target: letterhead_border
+    value:
+      gap_mm: 20
 
   # V2.3 / v2.18：表格样式修复（set_table_style，对齐 _common.yaml table 配置块）
   # 一条修复规则覆盖 CHK-C051~C063（v2.36.2 按正式发文定稿实测：表头仿宋12pt加粗、

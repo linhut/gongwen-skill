@@ -269,6 +269,15 @@ def _role_style(rules: dict, para) -> dict:
         }
 
     role = para.role
+    if role in ("speaker_info", "speech_date"):
+        return {
+            "font": "楷体_GB2312",
+            "size": 18,
+            "bold": False,
+            "align": "center",
+            "indent_em": 0,
+            "line": 30,
+        }
     if role == "recipient":
         c = cfg.get("salutation", {})
         return {
