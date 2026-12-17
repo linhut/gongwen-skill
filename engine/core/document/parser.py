@@ -1117,6 +1117,7 @@ def _parse_page_setup(doc: DocumentObject) -> PageSetup:
         footer_distance_cm=_safe_cm(section.footer_distance),
     )
 
+
 def _safe_cm(value):
     """页眉/页脚距页边界（cm）。取值缺失或异常返回 None，供检查器跳过判定。"""
     try:
