@@ -545,6 +545,10 @@ def _roles_trailing_date_cc(non_empty: list) -> None:
         # 日期（整段仅日期）
         if _DATE_RE.match(text) or _DATE_ALT_RE.match(text):
             para.role = 'date'
+            # v2.36.2：成文日期"YYYY年M月D日"短文本会命中 B-0 标题启发式（heading 0），
+            # 随后被 doc_title 选择器套 22pt/35pt（用户实测：日期被放大成二号）——清除标题标记
+            para.is_heading = False
+            para.heading_level = None
             continue
         # 抄送
         if _CC_RE.match(text):
@@ -679,6 +683,9 @@ def _roles_attachments(non_empty: list) -> None:
                         break
                     if re.match(r'^\d+[.、]', n_para.text.strip()):
                         n_para.role = 'attachment'
+                        # 清除"1./2."序号触发的三级标题误判，避免按标题规则套缩进/字体
+                        n_para.is_heading = False
+                        n_para.heading_level = None
                     break
 
     # v2.18：附件页"附 件"标识（顶格黑体三号）及其后的附件标题（居中小标宋二号）
@@ -686,6 +693,10 @@ def _roles_attachments(non_empty: list) -> None:
         text = para.text.strip()
         if para.role is None and _ATTACHMENT_LABEL_RE.match(text) and pos > 0:
             para.role = 'attachment_label'
+            # v2.36.2：黑体三号左对齐会命中一级标题启发式（heading_level=1），
+            # 随后被按标题规则套 firstLine=2em——清除标题标记，保持顶格
+            para.is_heading = False
+            para.heading_level = None
             for nxt in range(pos + 1, min(pos + 3, len(non_empty))):
                 n_idx, n_para = non_empty[nxt]
                 if n_para.role:
@@ -759,6 +770,13 @@ def _assign_paragraph_roles(paragraphs: list[Paragraph]) -> None:
     for idx, para in non_empty:
         if not para.role:
             para.role = 'body'
+
+    # v2.36.3：落款防拆页——署名段与下段（下一署名/成文日期）同页，避免落款跨页断裂。
+    # 生成端（generate_docx/_update_pPr）对 role=signature 一律写 keepNext；此处标注模型，
+    # 保证 parse→optimize→generate 往返链路不丢失防拆页语义。
+    for _idx, _para in non_empty:
+        if _para.role == 'signature' and _para.format is not None:
+            _para.format.keep_with_next = True
 
 
 # ---------------------------------------------------------------------------
@@ -1369,8 +1387,10 @@ _ORG_SUFFIX_RE = re.compile(r'(办公室|委员会|人民政府|办公厅|指挥
 # 版记印发行："XX办公室  2025年12月1日印" / "XX办公室\t2026年12月1日印发"
 # 实务中"印"与"印发"两种写法都常见（工具自身注入的就是"印发"），此前只认"印"
 _IMPRINT_LINE_RE = re.compile(r'^.{2,40}[\s\u3000]+\d{4}年\d{1,2}月\d{1,2}日印(?:发)?$')
-# 附件页标识："附 件"
-_ATTACHMENT_LABEL_RE = re.compile(r'^附\s*件$')
+# 附件页标识："附 件"/"附件1"/"附件："（v2.36.2 支持编号与冒号变体——
+# md2docx 生成端把附件页标题拆为黑体标识行"附件N"+名称行，此前该行
+# 不被识别为 attachment_label，被段落类型修复套成正文 justify）
+_ATTACHMENT_LABEL_RE = re.compile(r'^附\s*件\d*[：:]?$')
 # 附注："（联系人：张三，联系电话：138…）"
 _CONTACT_NOTE_RE = re.compile(r'^[\(（]\s*(联系人|联系电话|联\s*系\s*人)[:：][\s\S]{2,120}[\)）]$')
 # 表注："注：……"

@@ -16,7 +16,7 @@ from gongwen.cli.helpers import (
     parse_config_overrides as _parse_config_overrides,
     load_rules_with_overrides as _load_rules_with_overrides,
 )
-__version__ = "2.36.1"
+__version__ = "2.37.0"
 # 版本号应与 gongwen/__init__.py 保持一致，每次发版同步更新
 """
 中文公文全流程处理专家 —— 基于 GB/T 9704《党政机关公文格式》国家标准。
@@ -523,7 +523,14 @@ _MD_BOLD_LEADIN = {
     '第一，': '仿宋_GB2312', '第二，': '仿宋_GB2312', '第三，': '仿宋_GB2312',
     '一要': '仿宋_GB2312', '二要': '仿宋_GB2312', '三要': '仿宋_GB2312',
 }
-_MD_DATE_ONLY_RE = re.compile(r'^\s*\d{4}年\d{1,2}月\d{1,2}日\s*$')
+_CN_DIGIT = '〇一二三四五六七八九十廿卅'
+# 成文日期识别：阿拉伯数字（2026年12月16日）与中文数字（二〇二六年十二月十五日）双兼容。
+# 此前仅认阿拉伯数字，中文数字日期的落款不进入内联落款识别 → 落款按正文左对齐 16pt 渲染，
+# 未套用居中/小标宋样式（用户实测通知样张落款不当）。
+_MD_DATE_ONLY_RE = re.compile(
+    r'^\s*(?:\d{4}|[' + _CN_DIGIT + r']{4})年'
+    r'(?:\d{1,2}|[' + _CN_DIGIT + r']{1,3})月'
+    r'(?:\d{1,2}|[' + _CN_DIGIT + r']{1,3})日\s*$')
 
 
 def _md2docx_read_input(args):
@@ -774,6 +781,143 @@ def _md2docx_signature_insert_pos(model):
     return len(model.paragraphs)
 
 
+def _md2docx_mark_contact_notes(model, typo):
+    """v2.36.2：附注段（"（联系人：…）"/"联系人：…"）标为 notes。
+
+    位置不硬编码——由草稿位置决定（正式发文实测三种排法：正文尾部按正文格式、
+    落款之后居中、或落款之后继承默认）。此处只标角色：
+    - 位于成文日期之后（落款区）→ 居中无缩进（湘西州/测试赛督办函定稿实测）
+    - 位于日期之前（正文尾部）→ 保持正文格式（首行缩进 2 字）
+    """
+    date_idx = None
+    for i, p in enumerate(model.paragraphs):
+        t = (p.text or '').strip()
+        if getattr(p, 'role', None) == 'date' or _MD_DATE_ONLY_RE.match(t):
+            date_idx = i
+            break
+    for i, p in enumerate(model.paragraphs):
+        t = (p.text or '').strip()
+        if not (t.startswith(("（联系人", "(联系人", "联系人："))
+                and getattr(p, 'role', None) in (None, 'body')):
+            continue
+        p.role = 'notes'
+        if p.format is None:
+            p.format = ParagraphFormat()
+        if date_idx is not None and i > date_idx:
+            # 落款区：居中、无缩进
+            p.format.alignment = 'center'
+            p.format.first_line_indent_pt = 0
+            p.format.left_indent_pt = 0
+        # 正文区：沿用 body 格式（首行缩进 2 字、两端对齐），不改
+
+
+def _md2docx_split_attachment_titles(model, typo):
+    """v2.36.2：把"# 附件N：名称"标题拆为附件标识行 + 附件名称行（真实发文定稿排法）。
+
+    省运会督办函定稿实测（03_发文管理/发文）：附件页首行为黑体三号顶格"附件："标识行
+    （附录标题样式），次行为方正小标宋简体二号居中的附件名称（Title 样式），再接附件
+    表格。此前"附件1：xxx"整行小标宋居中，缺黑体标识行，与单位实际发文不符。
+    - 标识行：有编号写"附件N"、无编号写"附件："，role=attachment_label
+    - 名称行：role=attachment_title（渲染为小标宋二号居中）
+    """
+    from engine.core.document.models import Paragraph, ParagraphFormat, Run, RunFormat
+    orig_paras = list(model.paragraphs)
+    rebuilt: list = []
+    _pending_pb = False  # 前方"---"分页空段的分页标记，转移到附件标识行
+    # v2.36.2 修复：拆分/丢弃段落后段落总数变化，须记录"原段索引 → 重建后末段索引"
+    # 的映射，才能把表格 insert_after_index 从旧编号平移到新编号——否则附件表格会
+    # 插在"附件N"标识行与名称行之间（用户实测：附件名称跑到表格下方）。
+    old_to_lastnew: dict[int, int] = {}
+    for orig_i, p in enumerate(orig_paras):
+        # "---"分隔线已转为 page_break=True 的空段：不直接输出，标记待转移
+        if (getattr(p, 'page_break', False)
+                and not (p.text or '').strip()):
+            _pending_pb = True
+            continue
+        m = None
+        if (getattr(p, 'is_heading', False)
+                and getattr(p, 'heading_level', None) == 0):
+            m = re.match(r'^附件(\d*)[：:]\s*(.+)$', (p.text or '').strip())
+        if not m:
+            old_to_lastnew[orig_i] = len(rebuilt)
+            rebuilt.append(p)
+            continue
+        num, name = m.group(1), m.group(2).strip()
+        label_text = f'附件{num}' if num else '附件：'
+        label = Paragraph(
+            index=0, text=label_text, role='attachment_label',
+            is_heading=False, heading_level=None,
+            page_break=_pending_pb or bool(getattr(p, 'page_break', False)),
+            runs=[Run(index=0, text=label_text,
+                      format=RunFormat(font_name='黑体', font_size_pt=16))],
+            format=ParagraphFormat(alignment='left', line_spacing_pt=typo.line,
+                                   first_line_indent_pt=0, left_indent_pt=0),
+        )
+        _pending_pb = False
+        title = Paragraph(
+            index=0, text=name, role='attachment_title',
+            runs=[Run(index=0, text=name,
+                      format=RunFormat(font_name='方正小标宋简体', font_size_pt=22))],
+            format=ParagraphFormat(alignment='center', line_spacing_pt=30),
+        )
+        rebuilt.append(label)
+        rebuilt.append(title)
+        old_to_lastnew[orig_i] = len(rebuilt) - 1  # 表格应跟在该附件名称行之后
+    _n_orig = len(orig_paras)
+    model.paragraphs = rebuilt
+    _n_new = len(rebuilt)
+    for _i, _p in enumerate(model.paragraphs):
+        _p.index = _i
+    # 同步平移表格锚点：旧 insert_after_index → 重建后的新索引
+    for _t in getattr(model, 'tables', []) or []:
+        _a = getattr(_t, 'insert_after_index', -1)
+        if _a is None or _a < 0:
+            continue
+        if _a >= _n_orig:
+            _t.insert_after_index = _n_new  # 原"文末"锚点仍指向新文末
+        elif _a in old_to_lastnew:
+            _t.insert_after_index = old_to_lastnew[_a]
+        else:
+            # 锚点恰为被丢弃的分页空段：取 <= _a 的最近有效原段的末位
+            _prev = max((k for k in old_to_lastnew if k <= _a), default=None)
+            _t.insert_after_index = old_to_lastnew[_prev] if _prev is not None else 0
+        if _t.insert_after_index > _n_new:
+            _t.insert_after_index = _n_new
+
+
+def _md2docx_hanging_attachment_notes(model, typo):
+    """v2.36.2：附件说明续行悬挂对齐——与首行"1."编号对齐（GB/T 9704 回行规则）。
+
+    首行"附件：1.xxx"左空二字；续行"2.xxx"左缩进 = 左空二字 + "附件："宽度
+    （3字）= 5em，使"2."与"1."纵向对齐。此前续行同样左空二字，编号不对齐。
+    注意：md2docx 流程不经过 parser 角色判定，此处按文本上下文识别（不依赖 role）：
+    "附件："开头段之后的连续编号段即为续行。
+    """
+    from engine.core.document.models import ParagraphFormat
+    body_pt = typo.body_pt
+    in_note_block = False
+    for p in model.paragraphs:
+        t = (p.text or '').strip()
+        if not t:
+            continue
+        if re.match(r'^附件[：:]', t):
+            in_note_block = True
+            if p.format is None:
+                p.format = ParagraphFormat()
+            p.format.first_line_indent_pt = 2.0 * body_pt
+            p.format.left_indent_pt = 0
+            continue
+        if in_note_block and re.match(r'^\d+[.、]', t):
+            if p.format is None:
+                p.format = ParagraphFormat()
+            p.format.left_indent_pt = 5.0 * body_pt
+            p.format.first_line_indent_pt = 0
+            continue
+        if in_note_block:
+            # 非编号段：附件说明块结束（落款等）
+            in_note_block = False
+
+
 def _md2docx_inline_signature(model, insert_pos, typo, signer, doc_date):
     """正文内联落款识别与样式（V2.3）。
 
@@ -788,21 +932,40 @@ def _md2docx_inline_signature(model, insert_pos, typo, signer, doc_date):
     _nonempty_idxs = [i for i in range(_body_end)
                       if (model.paragraphs[i].text or "").strip()]
     if _nonempty_idxs:
-        _li = _nonempty_idxs[-1]
-        if _MD_DATE_ONLY_RE.match(model.paragraphs[_li].text or ""):
+        # v2.36.3：成文日期通常位于末段；但真实公文「附件说明」与「联系人附注」均编排在
+        # 成文日期之后（GB/T 9704：附注标注于成文日期左下方）。此前只认末段为日期，
+        # 日期后跟联系人附注时整段落款识别失败、按正文 justify 渲染（用户实测商洽函）。
+        # 现改为从末尾向上跳过附注/附件说明段，取真正日期段。
+        _date_pos = None
+        for _k in range(len(_nonempty_idxs) - 1, max(len(_nonempty_idxs) - 8, -1), -1):
+            _t = (model.paragraphs[_nonempty_idxs[_k]].text or "").strip()
+            if _MD_DATE_ONLY_RE.match(_t):
+                _date_pos = _k
+                break
+            # 附注（整段被圆括号包裹，如联系人/电话）/ 附件说明（含编号续行）：可跳过，
+            # 继续向上找日期。编号续行仅在短、不以句号结尾时视为附件说明（正文段必带句号）。
+            if ((_t.startswith(("（", "(")) and _t.endswith(("）", ")")))
+                    or _t.startswith(("附件：", "附："))
+                    or (re.match(r'^\d+[.、]', _t) and len(_t) < 60
+                        and not _t.endswith(("。", "；")))):
+                continue
+            break  # 其他非附注正文 → 说明末尾无落款
+        if _date_pos is not None:
+            _li = _nonempty_idxs[_date_pos]
             _inline_date_idx = _li
             # 从日期往前收集署名行：非标题、非称呼、非附件说明、非日期、
             # 不以句末标点结尾、≤60 字（支持多行署名，最多 3 行）
-            for _k in range(len(_nonempty_idxs) - 2, max(len(_nonempty_idxs) - 5, -1), -1):
+            for _k in range(_date_pos - 1, max(_date_pos - 5, -1), -1):
                 _i2 = _nonempty_idxs[_k]
                 _p2 = model.paragraphs[_i2]
                 _t2 = (_p2.text or "").strip()
+                # 附注（圆括号包裹）/附件说明段：既非署名也非正文，跳过继续向上找署名
+                if ((_t2.startswith(("（", "(")) and _t2.endswith(("）", ")")))
+                        or _t2.startswith(("附件：", "附："))
+                        or re.match(r'^\d+[.、]', _t2)):
+                    continue
                 if (getattr(_p2, "is_heading", False)
                         or _p2.role in ("recipient", "salutation")
-                        or _t2.startswith(("附件：", "附："))
-                        # v2.36.1：附件说明编号续行（"2.xxx"）不是署名——此前该行被收进
-                        # 多行署名按落款对齐/字号渲染，附件说明错位（用户实测）
-                        or re.match(r'^\d+[.、]', _t2)
                         or _MD_DATE_ONLY_RE.match(_t2)
                         or len(_t2) > 60
                         or _t2.endswith(("。", "！", "？", "；"))):
@@ -871,6 +1034,8 @@ def _md2docx_inline_signature(model, insert_pos, typo, signer, doc_date):
             _p2.format = ParagraphFormat()
         _p2.format.alignment = typo.sig_align
         _p2.format.first_line_indent_pt = 0
+        # v2.36.3：落款防拆页——署名段与下一段（下一署名/成文日期）同页
+        _p2.format.keep_with_next = True
         if not _p2.runs:
             _p2.runs = [Run(index=0, text=_p2.text,
                             format=RunFormat(font_name=typo.sig_font, font_size_pt=typo.sig_pt))]
@@ -1125,6 +1290,11 @@ def cmd_md2docx(args):
     _md2docx_ensure_title(model, typo)
     _md2docx_insert_recipient(model, rcp_text, typo)
     _md2docx_bold_leadins(model, typo)
+    # v2.36.2：附件页标题拆分（标识行黑体顶格 + 名称行小标宋居中），须在
+    # 落款/附件块定位（_md2docx_signature_insert_pos 依赖"附件"开头标题段）之前执行
+    _md2docx_split_attachment_titles(model, typo)
+    _md2docx_hanging_attachment_notes(model, typo)
+    _md2docx_mark_contact_notes(model, typo)
 
     # 落款/附件：插入到附件分页或附件标题之前（定位缺陷修复），各阶段见子函数
     insert_pos = _md2docx_signature_insert_pos(model)

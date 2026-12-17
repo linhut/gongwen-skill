@@ -238,7 +238,8 @@ def test_official_actions_are_registered_and_house_style_is_explicit():
     assert actions <= set(_ACTION_MAP)
     common = yaml.safe_load((official / "_common.yaml").read_text(encoding="utf-8"))
     assert common["standards_profile"] == "unit_house_style"
-    # 守卫既有单位页边距，整改不得顺手改成其他数值。
+    # v2.36.2：页边距改为 GB/T 9704-2012 国标值（正式发文定稿实测：上3.7/下3.5/左2.8/右2.6），
+    # 守卫国标值防止后续改动漂移。
     assert common["page_setup"]["margins"] == {
-        "top": "2.8cm", "bottom": "2.8cm", "left": "2.7cm", "right": "2.7cm",
+        "top": "3.7cm", "bottom": "3.5cm", "left": "2.8cm", "right": "2.6cm",
     }

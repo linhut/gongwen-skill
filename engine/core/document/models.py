@@ -71,6 +71,7 @@ class ParagraphFormat(BaseModel):
     space_after_pt: Optional[float] = None
     line_spacing_pt: Optional[float] = None
     line_spacing_rule: Optional[str] = None  # multiple / exact / atLeast
+    keep_with_next: Optional[bool] = None    # v2.36.2：与下段同页（落款区防拆页）
 
 
 class Paragraph(BaseModel):

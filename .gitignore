@@ -60,6 +60,10 @@ engine/tmp.py
 engine/session.py
 engine/sessions/
 
+# 本地调试/样张临时目录（仅本机，不发布）
+.temp/
+~$*.docx
+
 # IDE / OS
 .vscode/
 .idea/

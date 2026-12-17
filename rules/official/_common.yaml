@@ -16,17 +16,17 @@ standards_profile: unit_house_style
 standards_note: "GB/T 9704-2012 与单位排版惯例混合；页边距等自定义项以单位配置为准"
 
 # --- 页面设置 (A4) ---
-# 页边距基于单位排版规范（改动1）：上2.8/下2.8/左2.7/右2.7cm
-# 红头文件红头区占用页面上部，正文区页边距较 GB/T 9704 国标收窄
+# v2.36.2：页边距改为 GB/T 9704-2012 国标值——正式发文定稿实测（03_发文管理/发文
+# 湘西州/张家界督办函：上3.7/下3.5/左2.8/右2.6cm），此前 2.8/2.8/2.7/2.7 与定稿不符。
 page_setup:
   paper_size: A4
   paper_width_mm: 210
   paper_height_mm: 297
   margins:
-    top: 2.8cm
-    bottom: 2.8cm
-    left: 2.7cm
-    right: 2.7cm
+    top: 3.7cm
+    bottom: 3.5cm
+    left: 2.8cm
+    right: 2.6cm
   header_distance: 1.5cm   # 页眉距页边界（PDF 规范 0.59 英寸 ≈1.5cm）
   footer_distance: 2.3cm   # 页脚距页边界（PDF 规范 0.91 英寸 ≈2.3cm）
 
@@ -122,13 +122,14 @@ body:
   first_line_indent: 2em
   align: justify
 
-# --- 落款区（P4：署名段居中、18pt、不加粗）---
+# --- 落款区（用户单位惯例：署名与成文日期相对居中）---
 signature:
   font: "仿宋_GB2312"
   font_fallback: "FangSong"
-  size: 18pt
-  # v2.36.1：署名右空二字（GB/T 9704 §7.3.5：署名居于成文日期上方、与日期右端近似对齐）。
-  # 此前 center 为页面居中，署名与右空四字的日期错位（用户实测：督办函落款错位）。
+  size: 16pt
+  # v2.36.5：GB/T 9704-2012 §7.3.5.2「不加盖印章」——发文机关署名右空二字；
+  # 加盖印章时署名以成文日期为准居中（整体靠右）。与 skill 参考文档 path-b §8.3
+  # 「署名和日期右对齐、右空约四字」一致；此前居中口径与本标准相悖，回归右对齐。
   align: right
   right_indent: 2em
 
@@ -138,6 +139,7 @@ date:
   font_fallback: "FangSong"
   size: 16pt
   format: "YYYY年MM月DD日"
+  # v2.36.5：GB/T 9704-2012 §7.3.5「成文日期一般右空四字编排」——右对齐、右空四字。
   align: right
   right_indent: 4em
 
@@ -188,14 +190,16 @@ table:
     size: 0.5pt
     color: "000000"
   header:
-    font: "黑体"
-    size: 14pt
-    bold: false
+    # v2.36.2：表头仿宋小四 12pt 加粗——正式发文定稿实测（sz=24、仿宋、<w:b/>）
+    font: "仿宋_GB2312"
+    size: 12pt
+    bold: true
     align: center
     fill: none              # 单色印制，默认无底色
   body:
-    font: "仿宋_GB2312"
-    size: 14pt
+    # v2.36.2：数据行宋体 11pt——正式发文定稿实测（sz=22、宋体）
+    font: "宋体"
+    size: 11pt
     bold: false
     align: left             # 默认左对齐，智能对齐规则覆盖（短文本居中、数字右对齐）
   valign: center            # 单元格垂直居中
@@ -217,29 +221,29 @@ check_rules:
     name: "上边距检查"
     severity: P0
     field: page_setup.margins.top
-    expected: "2.8cm"
-    message: "上边距应为2.8cm（红头文件正文区收窄）"
+    expected: "3.7cm"
+    message: "上边距应为3.7cm（GB/T 9704 国标，正式发文定稿实测）"
 
   - id: CHK-C002
     name: "左边距检查"
     severity: P0
     field: page_setup.margins.left
-    expected: "2.7cm"
-    message: "左边距应为2.7cm"
+    expected: "2.8cm"
+    message: "左边距应为2.8cm（GB/T 9704 国标）"
 
   - id: CHK-C003
     name: "右边距检查"
     severity: P0
     field: page_setup.margins.right
-    expected: "2.7cm"
-    message: "右边距应为2.7cm"
+    expected: "2.6cm"
+    message: "右边距应为2.6cm（GB/T 9704 国标）"
 
   - id: CHK-C011
     name: "下边距检查"
     severity: P0
     field: page_setup.margins.bottom
-    expected: "2.8cm"
-    message: "下边距应为2.8cm"
+    expected: "3.5cm"
+    message: "下边距应为3.5cm（GB/T 9704 国标）"
 
   - id: CHK-C018
     name: "纸张大小检查"
@@ -448,14 +452,28 @@ check_rules:
     severity: P1
     field: signature.align
     expected: "right"
-    message: "署名段应右空二字编排、与成文日期右端对齐（GB/T 9704标准）"
+    message: "发文机关署名应右对齐、右空二字（GB/T 9704 §7.3.5.2 不加盖印章）"
 
   - id: CHK-C017
-    name: "日期右空四字检查"
+    name: "成文日期对齐检查"
     severity: P1
     field: date.align
     expected: "right"
-    message: "成文日期应右空四字编排（GB/T 9704标准）"
+    message: "成文日期应右对齐、右空四字（GB/T 9704 §7.3.5）"
+
+  - id: CHK-C018R
+    name: "成文日期右空字数检查"
+    severity: P2
+    field: date.right_indent
+    expected: 4
+    message: "成文日期应右空四字（GB/T 9704 §7.3.5）"
+
+  - id: CHK-C019R
+    name: "署名右空字数检查"
+    severity: P2
+    field: signature.right_indent
+    expected: 2
+    message: "发文机关署名应右空二字（GB/T 9704 §7.3.5.2 不加盖印章）"
 
   - id: CHK-C039
     name: "落款字体检查"
@@ -469,8 +487,8 @@ check_rules:
     name: "署名段字号检查"
     severity: P1
     field: signature.size
-    expected: 18pt
-    message: "署名段应使用小三(18pt)（P4：署名段居中、18pt、不加粗）"
+    expected: 16pt
+    message: "署名段应使用三号仿宋(16pt)（正式发文定稿实测）"
 
   - id: CHK-C040
     name: "日期字体检查"
@@ -588,28 +606,29 @@ check_rules:
     message: "页码应使用四号字(14pt)（GB/T 9704标准）"
 
   # --- 表格样式检查 (CHK-C051~C063，V2.3 / v2.18) ---
-  # 对应 _common.yaml table 配置块（表头黑体14pt不加粗居中无底色、表体仿宋14pt、
+  # 对应 _common.yaml table 配置块（v2.36.2 按正式发文定稿实测：表头仿宋12pt加粗居中无底色、
+  # 表体宋体11pt、
   # 0.5 磅黑色实线、单元格垂直居中、表头跨页重复、单元格左右边距108twips）。
   - id: CHK-C051
     name: "表头字体检查"
     severity: P2
     field: table.header.font
-    expected: "黑体"
-    message: "表格表头应使用黑体（table 配置规范）"
+    expected: "仿宋_GB2312"
+    message: "表格表头应使用仿宋_GB2312（正式发文定稿实测）"
 
   - id: CHK-C052
     name: "表头字号检查"
     severity: P2
     field: table.header.size
-    expected: "14pt"
-    message: "表格表头应使用四号字(14pt)（带文号定稿实测；列数多时可由单位模板改为小四）"
+    expected: "12pt"
+    message: "表格表头应使用小四字(12pt)（正式发文定稿实测）"
 
   - id: CHK-C053
     name: "表头加粗检查"
     severity: P2
     field: table.header.bold
-    expected: false
-    message: "表格表头用黑体即可，不应再加粗（黑体本身已够重）"
+    expected: true
+    message: "表格表头应加粗（正式发文定稿实测：<w:b/>）"
 
   - id: CHK-C054
     name: "表头对齐检查"
@@ -629,15 +648,15 @@ check_rules:
     name: "表体字体检查"
     severity: P2
     field: table.body.font
-    expected: "仿宋_GB2312"
-    message: "表格表体应使用仿宋_GB2312（table 配置规范）"
+    expected: "宋体"
+    message: "表格表体应使用宋体（正式发文定稿实测）"
 
   - id: CHK-C057
     name: "表体字号检查"
     severity: P2
     field: table.body.size
-    expected: "14pt"
-    message: "表格表体应使用四号字(14pt)（带文号定稿实测；列数多时可由单位模板改为小四）"
+    expected: "11pt"
+    message: "表格表体应使用11pt（正式发文定稿实测）"
 
   - id: CHK-C058
     name: "单元格左边距检查"
@@ -680,6 +699,15 @@ check_rules:
     field: table.header_repeat
     expected: true
     message: "表格首行应设为重复表头（跨页自动重复）"
+
+  # v2.36.2：附注（联系人段）——位置由草稿决定：落在成文日期之后（落款区）的
+  # 居中无缩进（湘西州/测试赛督办函定稿实测）；正文尾部的按正文格式，不在本检查范围
+  - id: CHK-C066
+    name: "附注对齐检查"
+    severity: P1
+    field: notes.align
+    expected: "center"
+    message: "落款区附注（联系人/联系电话）应居中编排、无缩进（正式发文定稿实测）"
 
 # ============================================================
 #  通用修复规则（共23条）
@@ -733,10 +761,10 @@ fix_rules:
     action: set_page_margins
     target: page_setup
     value:
-      top: 2.8cm
-      bottom: 2.8cm
-      left: 2.7cm
-      right: 2.7cm
+      top: 3.7cm
+      bottom: 3.5cm
+      left: 2.8cm
+      right: 2.6cm
 
   # V2.3 修复：纸张归一为 A4（CHK-C018 此前无 FIX 规则，Letter/其他纸张 optimize 修不动）
   - id: FIX-C054
@@ -761,7 +789,8 @@ fix_rules:
       footer_cm: 2.3
 
   # V2.3 / v2.18：表格样式修复（set_table_style，对齐 _common.yaml table 配置块）
-  # 一条修复规则覆盖 CHK-C051~C063：表头黑体14pt不加粗无底色、表体仿宋14pt、
+  # 一条修复规则覆盖 CHK-C051~C063（v2.36.2 按正式发文定稿实测：表头仿宋12pt加粗、
+  # 表体宋体11pt）、
   # 0.5 磅黑色实线、垂直居中、表头跨页重复、单元格边距108twips。
   - id: FIX-C055
     ref_check: CHK-C051
@@ -773,14 +802,14 @@ fix_rules:
         size: 0.5pt
         color: "000000"
       header:
-        font: "黑体"
-        size: 14pt
-        bold: false
+        font: "仿宋_GB2312"
+        size: 12pt
+        bold: true
         align: center
         fill: none
       body:
-        font: "仿宋_GB2312"
-        size: 14pt
+        font: "宋体"
+        size: 11pt
         align: left
       valign: center
       header_repeat: true
@@ -934,14 +963,15 @@ fix_rules:
     value: true
 
   # --- 落款和日期修复 ---
+  # v2.36.3：对齐 GB/T 9704 §7.3.5.2——署名右对齐、右空二字
   - id: FIX-C013
     ref_check: CHK-C016
     action: fix_paragraph_type
     target: signature
     value:
       alignment: right
-      right_indent: "2em"
       first_line_indent: 0
+      right_indent: "2em"
 
   - id: FIX-C038
     ref_check: CHK-C039
@@ -955,8 +985,7 @@ fix_rules:
     target: date
     value: "仿宋_GB2312"
 
-  # V2.3 修复：日期右对齐（CHK-C017）此前无 FIX 规则，遇到日期段
-  # alignment 非 right（或带异常大首行缩进，如 245pt）时 optimize 修不动。
+  # v2.36.3：成文日期右对齐、右空四字（GB/T 9704 §7.3.5）——与此前 v2.36.2 居中相反
   - id: FIX-C052
     ref_check: CHK-C017
     action: fix_paragraph_type
@@ -964,6 +993,7 @@ fix_rules:
     value:
       alignment: right
       first_line_indent: 0
+      right_indent: "4em"
 
   # V2.3 修复：附件说明左空二字（CHK-C027）此前无 FIX 规则且 target=attachment
   # 选择器缺失，附件说明缩进异常时 optimize 修不动。
@@ -972,6 +1002,15 @@ fix_rules:
     action: set_first_line_indent
     target: attachment
     value: "2em"
+
+  # v2.36.2：附注居中修复（CHK-C066）
+  - id: FIX-C066
+    ref_check: CHK-C066
+    action: fix_paragraph_type
+    target: notes
+    value:
+      alignment: center
+      first_line_indent: 0
 
   - id: FIX-C024
     ref_check: CHK-C025
@@ -1011,7 +1050,7 @@ fix_rules:
     ref_check: CHK-C046
     action: set_size
     target: signature
-    value: 18pt
+    value: 16pt
 
   - id: FIX-C041
     ref_check: CHK-C041

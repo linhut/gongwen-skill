@@ -53,8 +53,10 @@ _MD_OL_RE = re.compile(r'^\d+[.、]\s+')
 # markdown 表格行（支持单列：| a |；贪婪匹配到行尾，多列 | a | b | 亦能识别）
 _MD_TABLE_RE = re.compile(r'^\|.+\|$')
 
-# markdown 表格分隔行：|----|----|
-_MD_TABLE_SEP_RE = re.compile(r'^\|[\s\-:|]+\|$')
+# markdown 表格分隔行：|----|----|（必须含短横线 -；否则 | | | | 这类全空数据行
+# 会被误判为分隔行而被踢出表格、残留成正文段落——用户实测通知样张表格下方漏出
+# 一排 "| | | |" 竖线）
+_MD_TABLE_SEP_RE = re.compile(r'^\|[\s:\-|]*-[\s:\-|]*\|$')
 
 # markdown 水平分隔线：--- *** ___
 _MD_HR_RE = re.compile(r'^[-*_]{3,}$')

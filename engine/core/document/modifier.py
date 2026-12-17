@@ -132,6 +132,9 @@ def _select_paragraphs(model: DocumentModel, target: str) -> list[Paragraph]:
         # V2.3：附件说明（role='attachment'）选择器——此前缺失，导致
         # target=attachment 的 FIX 规则走 Unknown target 警告而静默失效
         return [p for p in model.paragraphs if p.role == 'attachment']
+    elif target == "notes":
+        # v2.36.2：附注（联系人段，role='notes'）选择器
+        return [p for p in model.paragraphs if p.role == 'notes']
     elif target in ('salutation', 'introduction', 'transition', 'meeting_date', 'numbered_body'):
         # N2: 段落类型 target —— 使用 detect_paragraph_type 内容匹配
         return [p for p in model.paragraphs if detect_paragraph_type(p.text, p.role) == target]

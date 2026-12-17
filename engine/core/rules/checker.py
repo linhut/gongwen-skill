@@ -982,13 +982,33 @@ def _check_signature_area(model, rule_id, severity, name, field_path, expected, 
                         reason=message,
                     ))
                     break
+        elif sub_field == "right_indent":
+            # v2.36.3：右空字数校验——成文日期右空四字/署名右空二字（GB/T 9704 §7.3.5）。
+            # 这是「落款对齐是否标准」的核心可验证项：居中(无右缩进)或右缩进字数不符都判错。
+            from engine.utils.parse import em_base_pt
+            try:
+                expect_chars = float(str(expected).replace("em", "").strip())
+            except (ValueError, TypeError):
+                expect_chars = 0.0
+            for para in target:
+                ri = para.format.right_indent_pt
+                em = em_base_pt(rules) or 16.0
+                # 容差 ±0.6 字（不同字体宽度微差）
+                if ri is None or abs(ri - expect_chars * em) > 0.6 * em:
+                    actual = "无右缩进(居中/左对齐)" if not ri else f"右空{ri / em:.1f}字"
+                    issues.append(CheckIssue(
+                        rule_id=rule_id, check_type="format", severity=severity,
+                        name=name, location=f"paragraph:{para.index}",
+                        original_text=actual, suggested_fix=f"右空{expect_chars:.0f}字",
+                        reason=message,
+                    ))
 
     return issues
 
 
 # P2-20/P2-21: 段落类型字段前缀（此前无检查分支，规则永不触发）
 _PARAGRAPH_TYPE_FIELDS = (
-    "recipient.", "attachment.", "cc.",
+    "recipient.", "attachment.", "cc.", "notes.",  # v2.36.2：notes（附注/联系人段）
     "salutation.", "introduction.", "transition.",
     "meeting_date.", "numbered_body.",
 )
@@ -1013,8 +1033,15 @@ def _check_paragraph_type_field(
     target = field_path.split(".", 1)[0]
     sub_field = field_path.split(".", 1)[1] if "." in field_path else ""
 
-    if target in ("recipient", "attachment", "cc"):
+    if target in ("recipient", "attachment", "cc", "attachment_label", "attachment_title"):
         paras = [p for p in model.paragraphs if p.role == target]
+    elif target == "notes":
+        # v2.36.2：附注位置由草稿决定——仅成文日期之后（落款区）的联系人段要求居中；
+        # 正文尾部的联系人段按正文格式，不纳入本检查
+        date_idx = next((i for i, p in enumerate(model.paragraphs)
+                         if getattr(p, 'role', None) == 'date'), None)
+        paras = [p for p in model.paragraphs
+                 if p.role == 'notes' and date_idx is not None and p.index > date_idx]
     else:
         paras = [p for p in model.paragraphs
                  if detect_paragraph_type(p.text, p.role) == target]
@@ -1081,6 +1108,14 @@ def _check_paragraph_type_field(
                     break
         elif sub_field == "first_line_indent":
             if expected_val is not None:
+                # v2.36.2：附件说明续行（"2.xxx"编号行）按悬挂对齐——左缩进 = 期望缩进
+                # + "附件："宽度（3em），首行无缩进；此排法同样合规，不按首行缩进判错
+                if (target == "attachment"
+                        and re.match(r'^\d+[.、]', (para.text or '').strip())
+                        and para.format.left_indent_pt is not None
+                        and abs(para.format.left_indent_pt - (expected_val + 3 * em_base)) <= 4
+                        and (para.format.first_line_indent_pt or 0) == 0):
+                    continue
                 if para.format.first_line_indent_pt is None:
                     issues.append(CheckIssue(
                         rule_id=rule_id, check_type="format", severity=severity,

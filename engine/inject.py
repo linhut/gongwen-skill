@@ -19,6 +19,8 @@ GB/T 9704《党政机关公文格式》版式要素注入：
 """
 from __future__ import annotations
 
+import re
+
 from engine.utils.logger import logger
 
 
@@ -219,30 +221,40 @@ def inject_header(output_path: str, header_config: dict) -> None:
             tab_pos = int((page_w_mm - margin_l_mm - margin_r_mm) / 25.4 * 1440)
         avail_pt = tab_pos / 20.0
 
-        # 1. 发文机关标志：红色 方正小标宋简体 居中（最顶部）；超长机关名横向压缩保持一行
-        p_org = doc.add_paragraph()
-        _mark_generated_para(p_org, 'GongWenHeaderOrg')
-        p_org.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        run_org = p_org.add_run(org_name)
-        set_run_font(run_org, org_font)
-        run_org.font.size = Pt(org_size)
-        run_org.font.color.rgb = org_color
-        scale = _fit_char_scale(org_name, org_size, avail_pt, letter_sp,
-                                int(_num('char_scale', 0)) or None)
-        rPr = run_org._element.get_or_add_rPr()
-        if scale != 100:
-            w_el = rPr.find(qn('w:w'))
-            if w_el is None:
-                w_el = OxmlElement('w:w')
-                rPr.append(w_el)
-            w_el.set(qn('w:val'), str(scale))
-        if letter_sp:
-            sp_el = OxmlElement('w:spacing')
-            sp_el.set(qn('w:val'), str(int(round(letter_sp * 20))))
-            rPr.append(sp_el)
-        p_org.paragraph_format.line_spacing = Pt(org_line)
-        p_org.paragraph_format.line_spacing_rule = WD_LINE_SPACING.EXACTLY
-        _insert_before(p_org, first_p, body)
+        # 1. 发文机关标志：红色 方正小标宋简体 居中（最顶部）
+        # v2.36.2：机关名支持多行（换行分隔）与超长自动拆两行——用户单位要求
+        # "红头全称+居中"，25字全称单行靠横向压缩过瘦不美观；拆两行（事件名行+
+        # 机构行）各自居中、各行独立按版心宽度自适应压缩（用户实测反馈）。
+        org_lines = [ln.strip() for ln in re.split(r'[\n\r]+', org_name) if ln.strip()]
+        if len(org_lines) == 1 and len(org_lines[0]) > 20:
+            # 启发式拆分：事件/活动名（…运动会/赛事/活动/论坛/峰会）之后拆两行
+            m_org = re.match(r'^(.*?(?:运动会|赛事|活动|论坛|峰会))(.{2,})$', org_lines[0])
+            if m_org:
+                org_lines = [m_org.group(1), m_org.group(2)]
+        for _ln in org_lines:
+            p_org = doc.add_paragraph()
+            _mark_generated_para(p_org, 'GongWenHeaderOrg')
+            p_org.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            run_org = p_org.add_run(_ln)
+            set_run_font(run_org, org_font)
+            run_org.font.size = Pt(org_size)
+            run_org.font.color.rgb = org_color
+            scale = _fit_char_scale(_ln, org_size, avail_pt, letter_sp,
+                                    int(_num('char_scale', 0)) or None)
+            rPr = run_org._element.get_or_add_rPr()
+            if scale != 100:
+                w_el = rPr.find(qn('w:w'))
+                if w_el is None:
+                    w_el = OxmlElement('w:w')
+                    rPr.append(w_el)
+                w_el.set(qn('w:val'), str(scale))
+            if letter_sp:
+                sp_el = OxmlElement('w:spacing')
+                sp_el.set(qn('w:val'), str(int(round(letter_sp * 20))))
+                rPr.append(sp_el)
+            p_org.paragraph_format.line_spacing = Pt(org_line)
+            p_org.paragraph_format.line_spacing_rule = WD_LINE_SPACING.EXACTLY
+            _insert_before(p_org, first_p, body)
 
         # 2. 空行（版头与发文字号之间的间距）
         for _ in range(max(blank_lines, 0)):

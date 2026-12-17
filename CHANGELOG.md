@@ -4,7 +4,38 @@
   Licensed under the PolyForm Noncommercial License 1.0.0. See the LICENSE file for details.
 -->
 
-## Unreleased (2026-12-16)
+## v2.37.0 (2026-12-17)
+
+### Fixed — 落款对齐、识别与防拆页（国标 GB/T 9704 校准，本轮实测驱动）
+- **落款对齐统一为国标（GB/T 9704-2012 §7.3.5）**：`signature.align` / `date.align` 由
+  页面居中改为 **right + 右缩进**——发文机关署名右空二字（`right_indent: 2em`）、成文日期右空四字
+  （`right_indent: 4em`）。同步 `check_rules` CHK-C016/C017 期望值改 right；`fix_rules`
+  FIX-C013/FIX-C052 补 `right_indent`，`optimize`/`fix-common` 可将居中或右空不足的落款自动校正回右。
+- **新增落款右空字数校验**：`checker._check_signature_area` 新增 `right_indent` 分支 +
+  规则 CHK-C018R（日期右空四字）/CHK-C019R（署名右空二字）——此前只比对齐枚举、无法校验国标
+  "右空字数"，居中或右空不足无法判错；现可判定并可自动修复，形成"生成→检查→校准"闭环。
+- **落款识别支持尾随附注/附件说明**：`_md2docx_inline_signature` 原仅认"末段=成文日期"，当
+  日期后跟联系人附注或附件说明（GB/T 9704 附注标注于成文日期左下方）时落款识别失败、整段按
+  正文 justify 渲染。改为从末尾向上跳过附注（圆括号包裹）/附件说明（含"2.xxx"编号续行）定位日期，
+  署名收集遇附注/附件说明跳过继续向上——兼容"联系人→署名→日期""附件说明→署名→日期"等多种排列。
+- **落款防拆页（keepNext）贯通三条渲染路径**：md2docx 渲染署名段写 `keep_with_next`；
+  `_update_pPr`/`_apply_paragraph_format` 对 `role=signature` 一律写 `keepNext`；parser
+  `_assign_paragraph_roles` 给署名段置 `format.keep_with_next=True`——修复"署名首行掉到上一页、
+  其余落款翻页"的跨页断裂。
+- **中文数字成文日期识别**：`_MD_DATE_ONLY_RE` 兼容中文数字（二〇二六年十二月十五日），此前只认
+  阿拉伯数字，中文日期落款不进入内联落款识别。
+
+### Fixed — 附件表格排版（用户实测反馈）
+- **md2docx 附件表格列宽等分、长文本竖排**：两条建表路径（md2docx / `generate_docx`）此前只设
+  表宽百分比、从不设列宽，python-docx 默认等分——6 列表中"任务名称"与"序号"同宽，长任务名被迫
+  逐字竖排、行高爆炸。新增共享列宽算法 `compute_col_widths_cm`/`apply_table_column_widths`/
+  `autofit_table_columns`（`_generator_helpers`），按"表头关键词倍率 × 内容长度"分配列宽，写
+  tblGrid/tcW + `tblLayout=fixed` + 行 `cantSplit`；md2docx 与 generate 两条路径共用。
+- **附件标题与表格顺序错位**：`_md2docx_split_attachment_titles` 把"附件N：名称"拆为标识行+名称行后
+  未同步平移表格 `insert_after_index`，表格插在标识行与名称行之间、附件名跑到表格下方。拆分时记录
+  "原索引→重建后末位"映射，同步平移所有表格锚点。
+- **表格内全空行漏成正文**：`_MD_TABLE_SEP_RE` 过宽，把 `| | | |` 全空行误判为分隔行剔除、
+  残留成正文段落（一排竖线）。收紧为必须含 `-` 的分隔行：`^\|[\s:\-|]*-[\s:\-|]*\|$`。
 
 ### Fixed — 附件说明与落款排版（督办函实测反馈）
 - **md2docx 有序列表吞公文编号**：`_MD_OL_RE` 改为要求编号后有空白才算 Markdown 列表

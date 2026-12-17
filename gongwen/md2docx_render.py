@@ -291,31 +291,52 @@ def _role_style(rules: dict, para) -> dict:
         }
     if role == "signature":
         c = cfg.get("signature", {})
-        # v2.36.1：署名"右空二字"（GB/T 9704 §7.3.5，与右空四字的成文日期右端近似对齐）；
-        # 规则值可能是数字 2 或字符串 "2em"，与日期分支同样统一解析为 em 数值
-        _sig_ri_raw = c.get("right_indent", 2)
-        try:
-            _sig_ri_em = float(str(_sig_ri_raw).replace("em", "").strip())
-        except (ValueError, TypeError):
-            _sig_ri_em = 2.0
         return {
             "font": c.get("font", "仿宋_GB2312"),
             "size": _to_pt(c.get("size", 18), 18),
             "bold": bool(c.get("bold", False)),
             "align": c.get("align", "center"),
             "indent_em": 0,
-            "right_indent_em": _sig_ri_em,
+            # v2.36.2：规则显式配置 right_indent 时才写右缩进（默认居中无右缩进）
+            "right_indent_em": (
+                float(str(c["right_indent"]).replace("em", "").strip())
+                if c.get("right_indent") is not None else None
+            ),
             "line": _to_pt(c.get("line_spacing", _DEFAULT_LINE), _DEFAULT_LINE),
+        }
+    if role == "attachment_label":
+        # v2.36.2：附件页"附件N/附件："标识行——黑体三号顶格（真实发文定稿"附录标题"样式实测）
+        return {
+            "font": "黑体",
+            "size": 16,
+            "bold": False,
+            "align": "left",
+            "indent_em": 0,
+            "left_indent_em": 0,
+            "line": _to_pt(cfg.get("body", {}).get("line_spacing", _DEFAULT_LINE), _DEFAULT_LINE),
+        }
+    if role == "attachment_title":
+        # v2.36.2：附件页附件名称行——方正小标宋简体二号居中（真实发文定稿 Title 样式实测）
+        return {
+            "font": "方正小标宋简体",
+            "size": 22,
+            "bold": False,
+            "align": "center",
+            "indent_em": 0,
+            "line": _to_pt(cfg.get("doc_title", {}).get("line_spacing", _DEFAULT_LINE), _DEFAULT_LINE),
         }
     if role == "date":
         c = cfg.get("date", {})
         # P2-19 修复：GB/T 9704 成文日期"右空四字"——日期右对齐且右侧留 4 字空位
         # 规则值可能是数字 4 或字符串 "4em"，统一解析为 em 数值
-        _ri_raw = c.get("right_indent", 4)
-        try:
-            _ri_em = float(str(_ri_raw).replace("em", "").strip())
-        except (ValueError, TypeError):
-            _ri_em = 4.0
+        # v2.36.2：日期改居中编排（相对落款居中，用户要求+正式定稿实测）——
+        # 规则未配置 right_indent 时不再默认 4em
+        _ri_em = None
+        if c.get("right_indent") is not None:
+            try:
+                _ri_em = float(str(c["right_indent"]).replace("em", "").strip())
+            except (ValueError, TypeError):
+                _ri_em = None
         return {
             "font": c.get("font", "仿宋_GB2312"),
             "size": _to_pt(c.get("size", 16)),
@@ -327,17 +348,35 @@ def _role_style(rules: dict, para) -> dict:
         }
     if role == "attachment":
         c = cfg.get("body", {})
+        # v2.36.2：附件说明缩进完全由段落 format 决定（_md2docx_hanging_attachment_notes
+        # 已写入：首行 firstLine=2em/left=0，续行 firstLine=0/left=5em 悬挂）——
+        # 此前样式 indent_em 与段落 left_indent 相互覆盖，导致首行/续行错位
         return {
             "font": c.get("font", "仿宋_GB2312"),
             "size": _to_pt(c.get("size", 16)),
             "bold": False,
             "align": c.get("align", "justify"),
-            "indent_em": 2,
+            "indent_em": 0,
+            "left_indent_em": None,
             "line": _to_pt(c.get("line_spacing", _DEFAULT_LINE), _DEFAULT_LINE),
         }
 
     # 默认正文
     c = cfg.get("body", {})
+    if role == "notes":
+        # v2.36.2：附注（"（联系人：…，联系电话：…）"）——位置由草稿决定：
+        # 落款区（日期后）居中无缩进、正文区按正文格式；对齐/缩进以段落 format 为准
+        # （_md2docx_mark_contact_notes 已按位置写入），样式只定字体字号
+        _pa = para.format.alignment if para.format is not None else None
+        _pfi = para.format.first_line_indent_pt if para.format is not None else None
+        return {
+            "font": "仿宋_GB2312",
+            "size": 16,
+            "bold": False,
+            "align": _pa or "center",
+            "indent_em": 0 if (_pfi is not None) else (0 if _pa == "center" else 2),
+            "line": _to_pt(cfg.get("body", {}).get("line_spacing", _DEFAULT_LINE), _DEFAULT_LINE),
+        }
     return {
         "font": c.get("font", "仿宋_GB2312"),
         "size": _to_pt(c.get("size", 16)),
@@ -433,6 +472,13 @@ def _add_paragraph(doc: DocumentObject, para, rules: dict):
     # 左缩进（列表等）
     if para.format.left_indent_pt is not None:
         pf.left_indent = Pt(para.format.left_indent_pt)
+    elif style.get("left_indent_em"):
+        # v2.36.2：样式级左缩进（附件说明续行悬挂 5em、附件标识行 0）
+        pf.left_indent = Pt(float(style["left_indent_em"]) * float(style["size"]))
+
+    # v2.36.2：落款区（署名/日期）与下段同页——避免"单位在第3页、日期翻到第4页"
+    if getattr(para, "role", None) == "signature":
+        pf.keep_with_next = True
 
     # P2-19：右缩进（成文日期"右空四字"等）
     _right_em = style.get("right_indent_em")
@@ -586,6 +632,24 @@ def _add_table(doc: DocumentObject, tbl, anchor_elem, rules=None) -> None:
         _write_table_width(table, tcfg.get("width_pct"), "center")
     except Exception:
         pass
+
+    # v2.36.2：按内容自适应分配列宽（此前等分导致长文本竖排）。共享 _generator_helpers
+    # 的列宽算法，generate_docx 路径同样使用，保证 draft/optimize/generate 一致。
+    try:
+        from engine.core.document._generator_helpers import autofit_table_columns
+        _hdr = [""] * tbl.cols
+        _byrow: dict[int, dict[int, str]] = {}
+        for _cm in tbl.cells:
+            if _cm.row == 0:
+                if _cm.col < tbl.cols:
+                    _hdr[_cm.col] = _cm.text or ""
+            else:
+                _byrow.setdefault(_cm.row, {})[_cm.col] = _cm.text or ""
+        _rows = [[_byrow[_r].get(_c, "") for _c in range(tbl.cols)] for _r in sorted(_byrow)]
+        autofit_table_columns(doc, table, _hdr, _rows)
+    except Exception as _e:
+        _logger.debug("表格列宽分配失败，回退默认: %s", _e)
+
     _h_font = _hdr_cfg.get("font", "黑体")
     _h_size = _to_pt(_hdr_cfg.get("size", 14))
     _h_bold = bool(_hdr_cfg.get("bold", False))
@@ -595,6 +659,14 @@ def _add_table(doc: DocumentObject, tbl, anchor_elem, rules=None) -> None:
     cells_by = {}
     for c in tbl.cells:
         cells_by[(c.row, c.col)] = c
+
+    # v2.36.2：序号列居中——表头含"序号"的列整列居中（数据行同样居中）；
+    # 第一列即使表头未写"序号"，纯序号短内容也居中（与 optimize _smart_align_cell 一致）
+    _seq_cols = set()
+    for c in range(tbl.cols):
+        _hdr_cell = cells_by.get((0, c))
+        if _hdr_cell and '序号' in (_hdr_cell.text or ''):
+            _seq_cols.add(c)
 
     for row in range(tbl.rows):
         for col in range(tbl.cols):
@@ -621,8 +693,13 @@ def _add_table(doc: DocumentObject, tbl, anchor_elem, rules=None) -> None:
             else:
                 set_run_font(run, _b_font)
                 run.font.size = Pt(_b_size)
-                # V2.3：数字列右对齐（与 optimize _smart_align_cell 一致）
-                if _NUM_CELL_RE.match((text or "").strip()):
+                # v2.36.2：序号列居中（优先级高于数字右对齐）
+                _is_seq = col in _seq_cols or (
+                    col == 0 and _NUM_CELL_RE.match((text or "").strip())
+                    and len((text or "").strip()) <= 4)
+                if _is_seq:
+                    para.alignment = _align("center")
+                elif _NUM_CELL_RE.match((text or "").strip()):
                     para.alignment = _align("right")
                 else:
                     para.alignment = _align(_bdy_cfg.get("align", "left"))

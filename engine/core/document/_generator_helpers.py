@@ -146,6 +146,125 @@ def _write_table_width(table, width_pct: float | None, alignment: str | None) ->
         jc.set(qn('w:val'), str(alignment))
 
 
+# ---------------------------------------------------------------------------
+# 表格列宽自适应分配（md2docx 与 generate_docx 两条渲染路径共用）
+#
+# 历史缺陷：两条建表路径都只设"表宽百分比"，从不设各列宽度 → python-docx 默认
+# 等分。6 列表格中"任务名称"与"序号"同宽，长任务名被迫逐字竖排、行高爆炸。
+# 本工具按"表头意图 + 各列内容长度"分配列宽，长文本列（名称/内容/任务）获得
+# 大部分余量，短字段列（序号/层级/编号）收窄。
+# ---------------------------------------------------------------------------
+def _display_width(s: str) -> float:
+    """按显示宽度估算字符数：中文/全角记 1，ASCII 记 0.55。"""
+    w = 0.0
+    for ch in (s or ""):
+        w += 1.0 if ord(ch) > 0x2E80 else 0.55
+    return w
+
+
+_COL_KEYWORD_FACTOR = (
+    ("名称", 2.6), ("内容", 2.6), ("任务", 2.4), ("事项", 2.2), ("项目", 2.0),
+    ("说明", 1.8), ("情况", 1.6), ("备注", 1.4),
+    ("序号", 0.4), ("层级", 0.5), ("级别", 0.5),
+)
+
+
+def compute_col_widths_cm(header: list[str], rows: list[list[str]], total_cm: float) -> list[float]:
+    """按表头意图 + 各列内容长度为表格分配列宽（cm），合计 = total_cm。"""
+    n = len(header)
+    if n == 0:
+        return []
+    char_cm = 0.49   # 14pt 中文字宽约 0.49cm
+    pad_cm = 0.42    # 单元格左右边距（108+108 twips ≈ 0.38cm）+ 缓冲
+    mins: list[float] = []
+    weights: list[float] = []
+    for c in range(n):
+        hdr = header[c] or ""
+        hdr_w = _display_width(hdr)
+        max_w = hdr_w
+        for r in rows:
+            if c < len(r):
+                max_w = max(max_w, _display_width(r[c] or ""))
+        base = min(max(hdr_w, max_w), 12.0)  # 封顶 12 字，避免单条超长文本独吞
+        factor = 1.0
+        for kw, kw_f in _COL_KEYWORD_FACTOR:
+            if kw in hdr:
+                factor = kw_f
+                break
+        weights.append(max(base * factor, 0.3))
+        min_cm = max(1.2, min(hdr_w, 2.0) * char_cm + pad_cm)  # 表头最多按 2 字折算
+        mins.append(min_cm)
+    total_min = sum(mins)
+    if total_min >= total_cm:
+        f = total_cm / total_min
+        return [m * f for m in mins]
+    remaining = total_cm - total_min
+    wsum = sum(weights) or 1.0
+    return [mins[i] + remaining * (weights[i] / wsum) for i in range(n)]
+
+
+def apply_table_column_widths(table, widths_cm: list[float]) -> None:
+    """把列宽（cm）写入 tblGrid / 各单元格 tcW；固定布局 + 表居中 + 行不跨页断裂。"""
+    if not widths_cm:
+        return
+    from docx.enum.table import WD_TABLE_ALIGNMENT
+    try:
+        table.autofit = False
+        table.alignment = WD_TABLE_ALIGNMENT.CENTER
+    except Exception:
+        pass
+    tblPr = table._tbl.tblPr
+    if tblPr is None:
+        tblPr = table._tbl._add_tblPr()
+    layout = tblPr.find(qn("w:tblLayout"))
+    if layout is None:
+        layout = OxmlElement("w:tblLayout")
+        tblPr.append(layout)
+    layout.set(qn("w:type"), "fixed")
+    grid = table._tbl.find(qn("w:tblGrid"))
+    if grid is None:
+        grid = OxmlElement("w:tblGrid")
+        table._tbl.insert(1, grid)
+    gridcols = grid.findall(qn("w:gridCol"))
+    for i, wcm in enumerate(widths_cm):
+        twips = str(int(round(wcm / 2.54 * 1440)))
+        if i < len(gridcols):
+            gridcols[i].set(qn("w:w"), twips)
+        else:
+            gc = OxmlElement("w:gridCol")
+            gc.set(qn("w:w"), twips)
+            grid.append(gc)
+    for row in table.rows:
+        for i, cell in enumerate(row.cells):
+            if i >= len(widths_cm):
+                continue
+            tcPr = cell._tc.get_or_add_tcPr()
+            tcW = tcPr.find(qn("w:tcW"))
+            if tcW is None:
+                tcW = OxmlElement("w:tcW")
+                tcPr.append(tcW)
+            tcW.set(qn("w:w"), str(int(round(widths_cm[i] / 2.54 * 1440))))
+            tcW.set(qn("w:type"), "dxa")
+    for row in table.rows:
+        trPr = row._tr.get_or_add_trPr()
+        if trPr.find(qn("w:cantSplit")) is None:
+            trPr.append(OxmlElement("w:cantSplit"))
+
+
+def autofit_table_columns(doc, table, header: list[str], rows: list[list[str]]) -> None:
+    """按当前 section 版心宽度，自动为表格分配并应用列宽。"""
+    try:
+        sec = doc.sections[0]
+        avail_cm = (sec.page_width / 360000.0
+                    - sec.left_margin / 360000.0 - sec.right_margin / 360000.0)
+        if avail_cm <= 0:
+            return
+        widths = compute_col_widths_cm(header, rows, avail_cm)
+        apply_table_column_widths(table, widths)
+    except Exception as e:
+        logger.warning(f"autofit_table_columns 失败，保留默认列宽: {e}")
+
+
 def _write_table_props(table, table_model: TableModel, *, include_borders: bool = True) -> None:
     """把 Table 模型上的表格级样式（表线/表宽/对齐/表头重复/垂直对齐）写回 docx。
 
@@ -340,6 +459,25 @@ def _add_table(doc: DocumentObject, table_model: TableModel):
                             run.bold = True
             except Exception as e:
                 logger.warning(f"Failed to write table cell ({cell_model.row},{cell_model.col}): {e}")
+
+        # v2.36.2：按内容自适应分配列宽（此前从不设列宽→python-docx 默认等分，
+        # 长文本列被压到逐字竖排）。与 md2docx 路径共用同一算法。
+        try:
+            _hdr = [""] * cols
+            _rows_data: list[list[str]] = []
+            for _cm in table_model.cells:
+                if _cm.row == 0:
+                    if _cm.col < cols:
+                        _hdr[_cm.col] = _cm.text or ""
+            _by_row: dict[int, dict[int, str]] = {}
+            for _cm in table_model.cells:
+                if _cm.row >= 1:
+                    _by_row.setdefault(_cm.row, {})[_cm.col] = _cm.text or ""
+            for _r in sorted(_by_row):
+                _rows_data.append([_by_row[_r].get(_c, "") for _c in range(cols)])
+            autofit_table_columns(doc, table, _hdr, _rows_data)
+        except Exception as e:
+            logger.warning(f"表格列宽分配失败: {e}")
 
         logger.debug(f"Added table: {rows}x{cols}")
     except Exception:
@@ -539,6 +677,18 @@ def _update_pPr(p_element, para_model: Paragraph):
             ind.set(qn('w:right'), str(int(fmt.right_indent_pt * 20)))
         set_pPr_child(pPr, ind)
 
+    # v2.36.3：落款区防拆页——署名段与下段同页（避免署名首行落在上页、其余落款翻页）。
+    # 落款段一律写 keepNext；其余段仅在 model 显式指定时写。
+    _rn = getattr(para_model, 'role', None)
+    _kp = True if _rn == 'signature' else getattr(fmt, 'keep_with_next', None)
+    if _kp is not None:
+        _cur = pPr.find(qn('w:keepNext'))
+        if _kp:
+            if _cur is None:
+                set_pPr_child(pPr, OxmlElement('w:keepNext'))
+        elif _cur is not None:
+            pPr.remove(_cur)
+
     # 行距：仅当 model 有值时替换，否则保留原文档行距
     has_spacing = (fmt.line_spacing_pt is not None or
                    fmt.space_before_pt is not None or
@@ -612,6 +762,12 @@ def _apply_paragraph_format(para, para_model: Paragraph):
         pf.left_indent = Pt(fmt.left_indent_pt)
     if fmt.right_indent_pt is not None:
         pf.right_indent = Pt(fmt.right_indent_pt)
+
+    # v2.36.2：与下段同页（落款区防拆页）——署名段一律 keepNext
+    if getattr(para_model, 'role', None) == 'signature':
+        pf.keep_with_next = True
+    elif getattr(fmt, "keep_with_next", None) is not None:
+        pf.keep_with_next = bool(fmt.keep_with_next)
 
     # Spacing
     if fmt.space_before_pt is not None:

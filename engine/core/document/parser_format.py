@@ -47,6 +47,7 @@ _W_START = qn("w:start")
 _W_RIGHT = qn("w:right")
 _W_END = qn("w:end")
 _W_PAGE_BREAK_BEFORE = qn("w:pageBreakBefore")
+_W_KEEP_NEXT = qn("w:keepNext")
 _W_RPR = qn("w:rPr")
 _W_SZ = qn("w:sz")
 _W_B = qn("w:b")
@@ -204,6 +205,12 @@ def parse_paragraph_format(para, ppr=None) -> ParagraphFormat:
             right_indent_pt = round(_r / _TWIP_TO_PT, 2)
 
     # ── 段前段后（缺失记 0，与原 `_safe_pt2(..., 0)` 一致）──
+    keep_next_el = ppr.find(_W_KEEP_NEXT) if ppr is not None else None
+    keep_with_next = None
+    if keep_next_el is not None:
+        _kv = (keep_next_el.get(qn("w:val")) or "true").lower()
+        keep_with_next = _kv not in ("0", "false", "off")
+
     _before = _twips(sp, _W_BEFORE)
     _after = _twips(sp, _W_AFTER)
     space_before_pt = round(_before / _TWIP_TO_PT, 2) if _before is not None else 0
@@ -218,6 +225,7 @@ def parse_paragraph_format(para, ppr=None) -> ParagraphFormat:
         right_indent_pt=right_indent_pt,
         space_before_pt=space_before_pt,
         space_after_pt=space_after_pt,
+        keep_with_next=keep_with_next,
     )
 
 

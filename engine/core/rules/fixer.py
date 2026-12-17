@@ -13,6 +13,7 @@ Rule-based fixer: interprets YAML fix_rules and delegates to DocumentModifier.
 """
 from __future__ import annotations
 import copy
+import re
 from typing import Any, cast
 
 from engine.core.document.models import DocumentModel
@@ -36,6 +37,36 @@ def _indent_args(value, rules=None):
     """首行缩进参数：'2em' 按规则里的正文字号折算（技术文档 10.5pt / 公文 16pt）。"""
     from engine.utils.parse import em_base_pt
     return value, em_base_pt(rules)
+
+
+def _apply_first_line_indent(model, target, value, rules=None):
+    """v2.36.2：首行缩进修复——附件说明段（target=attachment）特判悬挂对齐。
+
+    首行"附件：1.xxx"左空二字（firstLine 2em）；续行"2.xxx"编号行改为
+    左缩进 5em（左空二字 + "附件："宽度），使"2."与"1."纵向对齐（GB/T 9704
+    回行规则）。其他 target 维持原 firstLine 修复行为。
+    """
+    if target != 'attachment':
+        modify_first_line_indent(
+            model, target, _parse_indent_value(*_indent_args(value, rules)))
+        return
+    from engine.utils.parse import em_base_pt
+    em = em_base_pt(rules) or 16.0
+    for para in model.paragraphs:
+        if (getattr(para, 'role', '') or '') != 'attachment':
+            continue
+        t = (para.text or '').strip()
+        if para.format is None:
+            from engine.core.document.models import ParagraphFormat
+            para.format = ParagraphFormat()
+        if re.match(r'^\d+[.、]', t):
+            # 续行：左缩进 5em、无首行缩进（悬挂对齐）
+            para.format.left_indent_pt = 5.0 * em
+            para.format.first_line_indent_pt = 0
+        else:
+            # 首行：左空二字
+            para.format.first_line_indent_pt = 2.0 * em
+            para.format.left_indent_pt = 0
 
 
 def _spacing_args(value):
@@ -63,8 +94,8 @@ _ACTION_MAP = {
     "set_line_spacing_multiple": lambda model, target, value, _rules: modify_line_spacing(
         model, target, _parse_pt_value(value), spacing_rule="multiple"
     ),
-    "set_first_line_indent": lambda model, target, value, _rules: modify_first_line_indent(
-        model, target, _parse_indent_value(*_indent_args(value, _rules))
+    "set_first_line_indent": lambda model, target, value, _rules: _apply_first_line_indent(
+        model, target, value, _rules
     ),
     "set_indent": lambda model, target, value, _rules: modify_first_line_indent(
         model, target, _parse_indent_value(*_indent_args(value, _rules))
@@ -347,6 +378,14 @@ def _apply_page_number(model: DocumentModel, target: str, value: dict) -> None:
         model.footers.append(hf)
 
 
+def _notes_in_signature_area(model: DocumentModel, date_idx: int):
+    """成文日期之后的 notes 段（落款区附注）——仅这些段套居中无缩进。"""
+    for p in model.paragraphs:
+        if (getattr(p, 'role', None) == 'notes'
+                and getattr(p, 'index', -1) > date_idx):
+            yield p
+
+
 def _apply_fix_paragraph_type(model: DocumentModel, target: str, value: Any,
                               rules: dict | None = None) -> None:
     """
@@ -366,15 +405,35 @@ def _apply_fix_paragraph_type(model: DocumentModel, target: str, value: Any,
         logger.warning(f"fix_paragraph_type: value must be a dict, got {type(value)}")
         return
 
+    # v2.36.2：附注（联系人段）位置由草稿决定——仅落在成文日期之后（落款区）
+    # 才套居中无缩进；正文尾部的联系人段保持正文格式（正式发文实测两种排法）
+    if target == 'notes':
+        date_idx = next((i for i, p in enumerate(model.paragraphs)
+                         if getattr(p, 'role', None) == 'date'), None)
+        if date_idx is None:
+            return
+        _sel = [p for p in _notes_in_signature_area(model, date_idx)]
+    else:
+        _sel = None
+
     if value.get("alignment"):
-        modify_alignment(model, target, str(value["alignment"]))
-    if value.get("bold") is not None:
+        if target == 'notes':
+            for p in _sel:
+                if p.format is None:
+                    from engine.core.document.models import ParagraphFormat
+                    p.format = ParagraphFormat()
+                p.format.alignment = str(value["alignment"])
+                p.format.first_line_indent_pt = 0
+                p.format.left_indent_pt = 0
+        else:
+            modify_alignment(model, target, str(value["alignment"]))
+    if value.get("bold") is not None and target != 'notes':
         modify_bold(model, target, bool(value["bold"]))
-    if value.get("font"):
+    if value.get("font") and target != 'notes':
         modify_font(model, target, str(value["font"]))
-    if value.get("size"):
+    if value.get("size") and target != 'notes':
         modify_size(model, target, _parse_pt_value(value["size"]))
-    if value.get("first_line_indent") is not None:
+    if value.get("first_line_indent") is not None and target != 'notes':
         modify_first_line_indent(
             model, target, _parse_indent_value(*_indent_args(value["first_line_indent"], rules)))
     # v2.36.1：右缩进（署名"右空二字"，值支持 "2em" / "32pt" / 数字em）
@@ -438,6 +497,12 @@ def _apply_table_style(model: DocumentModel, value: Any) -> None:
             table.width_pct = float(width_pct)
             table.alignment = table.alignment or "center"
 
+        # v2.36.2：序号列集合——表头含"序号"的列整列居中；第一列同为序号列
+        _seq_cols = set()
+        for _c in table.cells:
+            if _c.row == 0 and '序号' in (_c.text or ''):
+                _seq_cols.add(_c.col)
+
         for cell in table.cells:
             is_header = cell.row == 0
             style = header if is_header else body
@@ -452,10 +517,13 @@ def _apply_table_style(model: DocumentModel, value: Any) -> None:
                         run.format.font_size_pt = float(str(style["size"]).replace("pt", ""))
                     if style.get("bold") is not None and is_header:
                         run.format.bold = bool(style["bold"])
-                # 对齐：表头居中；数据行数字右对齐、其余按 body.align
+                # 对齐：表头居中；序号列居中（v2.36.2，优先级最高）；数据行数字右对齐、其余按 body.align
                 if is_header:
                     if header.get("align") and p.format is not None:
                         p.format.alignment = str(header["align"])
+                elif cell.col == 0 or cell.col in _seq_cols:
+                    if p.format is not None:
+                        p.format.alignment = "center"
                 elif body.get("align") and p.format is not None:
                     txt = (cell.text or "").strip()
                     if _num_re.match(txt):
