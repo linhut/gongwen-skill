@@ -141,7 +141,8 @@ def _fit_char_scale(text: str, size_pt: float, avail_pt: float, spacing_pt: floa
     """发文机关标志字符缩放比例（w:w 百分数）。
 
     依据带文号定稿实测：长机关名用大字号 + 横向压缩保持一行。
-    - 未指定 requested：按版心宽度自动计算，刚好放一行（下限 40%，再长就换行）
+    - 未指定 requested：按版心宽度自动计算，刚好放一行（下限 20%，与实样
+      25 字全称压至 35% 的口径一致）
     - 指定 requested：直接采用
     """
     if requested:
@@ -149,7 +150,7 @@ def _fit_char_scale(text: str, size_pt: float, avail_pt: float, spacing_pt: floa
     need = len(text) * size_pt + max(len(text) - 1, 0) * spacing_pt
     if need <= avail_pt or need <= 0:
         return 100
-    return max(40, min(100, int(avail_pt / need * 100)))
+    return max(20, min(100, int(avail_pt / need * 100)))
 
 
 def inject_header(output_path: str, header_config: dict) -> None:
@@ -222,9 +223,11 @@ def inject_header(output_path: str, header_config: dict) -> None:
         avail_pt = tab_pos / 20.0
 
         # 1. 发文机关标志：红色 方正小标宋简体 居中（最顶部）
-        # 默认沿用既有自动拆行；仅显式选用匿名实样时保持单行。
+        # v2.38.0：红头默认**动态压缩保持一行**（GB/T 9704 发文机关标志居中单行、
+        # 不拆行；本机正式发文的 25 字全称亦为单行 + w:w 压缩）。
+        # 需要拆两行时须显式传入 org_split>=2 或在 org_name 中自带换行。
         org_lines = [ln.strip() for ln in re.split(r'[\n\r]+', org_name) if ln.strip()]
-        if not header_config.get('single_line_org') and len(org_lines) == 1 and len(org_lines[0]) > 20:
+        if int(_num('org_split', 1)) >= 2 and len(org_lines) == 1 and len(org_lines[0]) > 20:
             # 启发式拆分：事件/活动名（…运动会/赛事/活动/论坛/峰会）之后拆两行
             m_org = re.match(r'^(.*?(?:运动会|赛事|活动|论坛|峰会))(.{2,})$', org_lines[0])
             if m_org:

@@ -11,7 +11,6 @@ OFFICIAL_SAMPLE_HEADER = {
     "blank_lines": 0,
     "border_color": "FF0000",
     "border_to_body_mm": 20,
-    "single_line_org": True,
 }
 
 
