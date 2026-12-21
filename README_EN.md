@@ -25,7 +25,7 @@ If this project solves a real problem for you, please give it a [Star](https://g
 
 </div>
 
-> **Confidentiality note**: Never input classified information into any networked AI tool. This tool is a **local Python command-line program** that processes local files and does not upload document bodies. Declassify sensitive material before processing; official issuance must still go through your organization's review process (outputs are drafts only).
+> **Confidentiality note**: Never input classified information into any networked AI tool. Format checking and repair in this tool are performed **locally by a pure Python program** that processes local files and does not upload document bodies; content polishing and fact-checking require AI to read the document, so the text passes through the AI model service you use. Declassify sensitive material before processing; official issuance must still go through your organization's review process (outputs are drafts only).
 
 ---
 
