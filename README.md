@@ -19,7 +19,7 @@ Licensed under the PolyForm Noncommercial License 1.0.0. See the LICENSE file fo
 
 作者：[linhut](https://github.com/linhut) · PolyForm 非商业许可 · 源自开源桌面项目 [AI 公文智能优化助手](https://github.com/linhut/document-ai-assistant)。
 
-如果这个项目解决了你的实际问题，点一个 [Star](https://github.com/linhut/gongwen-skill/stargazers)，方便以后回来，也让更多有同样需求的人更容易发现它。
+如果这个项目解决了你的实际问题，点一个 [Star](https://github.com/linhut/gongwen-skill)，方便以后回来，也让更多有同样需求的人更容易发现它。
 
 <a href="https://qm.qq.com/cgi-bin/qm/qr?k=1105684117"><img src="https://img.shields.io/badge/QQ%E7%BE%A4-1105684117-12B7F5" alt="QQ群 1105684117"></a>
 [![CI](https://img.shields.io/badge/CI-Passing-brightgreen)](https://github.com/linhut/gongwen-skill/actions)
@@ -612,6 +612,7 @@ python -m gongwen font import --from D:\内网共享\字体  # 内网环境：�
 |:-----|:------|
 | 💬 **QQ 群** | 扫上方二维码加入，与中文用户实时交流 |
 | 🎮 **Discord** | [加入 Discord 服务器](https://discord.gg/4qT7TPdft) — 实时交流、问题讨论、版本更新通知 |
+| ✉️ **邮箱** | [root@linhut.cn](mailto:root@linhut.cn) — 问题反馈、合作与商业授权咨询 |
 
 </div>
 

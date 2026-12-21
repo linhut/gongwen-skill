@@ -16,7 +16,7 @@ An all-in-one **generation + optimization** toolkit for Chinese official documen
 
 By [linhut](https://github.com/linhut) · PolyForm Noncommercial License · Derived from the open-source desktop project [AI 公文智能优化助手](https://github.com/linhut/document-ai-assistant).
 
-If this project solves a real problem for you, please give it a [Star](https://github.com/linhut/gongwen-skill/stargazers).
+If this project solves a real problem for you, please give it a [Star](https://github.com/linhut/gongwen-skill).
 
 <a href="https://qm.qq.com/cgi-bin/qm/qr?k=1105684117"><img src="https://img.shields.io/badge/QQ%20Group-1105684117-12B7F5" alt="QQ Group 1105684117"></a>
 [![CI](https://img.shields.io/badge/CI-Passing-brightgreen)](https://github.com/linhut/gongwen-skill/actions)
@@ -77,3 +77,4 @@ Full license text: [LICENSE](./LICENSE). This Skill is derived from the open-sou
 - GitHub: https://github.com/linhut/gongwen-skill
 - GitCode: https://gitcode.com/linhut/gongwen-skill
 - AtomGit: https://atomgit.com/linhut/gongwen-skill
+- Email: [root@linhut.cn](mailto:root@linhut.cn)
