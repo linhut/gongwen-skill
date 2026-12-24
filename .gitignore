@@ -96,5 +96,21 @@ pytest.ini
 # 市场收录 PR 的临时工作目录（本地保留，不推送）
 .market-pr/
 
+# ── WorkBuddy 分发物（技能包 / 专家包）──────────────────────────────
+# 产物不入库（体积大、可重建）；生成脚本与作图脚本也不入库（仅本地保留）。
+# 入库的只有源资产：头像、图标、上架说明。
+release-workbuddy-market/*.zip
+release-workbuddy-market/expert/
+scripts/build_workbuddy_package.py
+scripts/build_workbuddy_expert.py
+scripts/make_market_icon.py
+scripts/make_expert_avatar.py
+
+# 保留入库的源资产（二次确认，避免上面规则误伤）
+!release-workbuddy-market/avatars/
+!release-workbuddy-market/avatars/expert.png
+!release-workbuddy-market/icon-512.png
+!release-workbuddy-market/上架提交说明.md
+
 # 字体槽位：本机自备字体目录，不入库（font install 下载落盘用户缓存 ~/.gongwen-skill/fonts）
 assets/fonts/

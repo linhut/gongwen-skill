@@ -169,3 +169,14 @@ console.log(`✅ 版本已原子更新: ${current} -> ${nextVer}`);
 for (const file of replacements.keys()) console.log("  更新 " + file);
 console.log("✅ 全部代码与文档版本字段一致");
 console.log(`\n提示: 请补充 CHANGELOG.md，确认后提交并打 tag v${nextVer}。`);
+
+// ── WorkBuddy 市场包同步提醒（技能 + 专家，两个独立分发物）──
+console.log("");
+console.log("┌──────────────────────────────────────────────────────────────┐");
+console.log("│ ⚠️  WorkBuddy 需要重建并上传：① 技能包  ② 专家包（均独立审核）│");
+console.log("└──────────────────────────────────────────────────────────────┘");
+console.log(`  ① 技能包：python scripts/build_workbuddy_package.py`);
+console.log(`     → release-workbuddy-market/gongwen-toolkit-${nextVer}.zip`);
+console.log(`  ② 专家包：python scripts/build_workbuddy_expert.py`);
+console.log(`     → release-workbuddy-market/gongwen-official-doc-experts-${nextVer}.zip`);
+console.log(`  上传：open.workbuddy.cn → 技能 / 专家 → 更新版本（版本须 >${current}）→ 提交审核`);

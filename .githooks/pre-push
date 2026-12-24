@@ -1,0 +1,48 @@
+#!/bin/sh
+# WorkBuddy 分发物提醒（技能包 + 专家包，推送 tag 时触发）
+# (c) 2026 Jose AI (https://www.linhut.cn)
+# https://github.com/linhut/gongwen-skill
+# Licensed under the PolyForm Noncommercial License 1.0.0. See the LICENSE file for details.
+#
+# 作用：推送版本 tag 时，检查两个 WorkBuddy 分发物（技能 / 专家）是否为当前版本构建，
+#       缺失则提示构建与上传。只提醒不阻断（exit 0），上传需人工到 open.workbuddy.cn。
+
+ROOT="$(git rev-parse --show-toplevel 2>/dev/null)"
+[ -z "$ROOT" ] && exit 0
+
+VER="$(grep -oP 'version\s*=\s*"\K\d+\.\d+\.\d+' "$ROOT/pyproject.toml" 2>/dev/null | head -1)"
+[ -z "$VER" ] && exit 0
+
+MISSING=0
+SKILL_PKG="$ROOT/release-workbuddy-market/gongwen-toolkit-${VER}.zip"
+EXPERT_PKG="$ROOT/release-workbuddy-market/gongwen-official-doc-experts-${VER}.zip"
+
+echo ""
+echo "── WorkBuddy 分发物检查（v${VER}）────────────────────────────"
+
+if [ -f "$SKILL_PKG" ]; then
+  echo "  ✓ 技能包已构建: gongwen-toolkit-${VER}.zip"
+  echo "    请确认已上传到 open.workbuddy.cn【技能 · 更新版本】并提交审核"
+else
+  MISSING=1
+  echo "  ✗ 技能包缺失（v${VER}）"
+  echo "      python scripts/build_workbuddy_package.py"
+fi
+
+if [ -f "$EXPERT_PKG" ]; then
+  echo "  ✓ 专家包已构建: gongwen-official-doc-experts-${VER}.zip"
+  echo "    请确认已上传到 open.workbuddy.cn【专家 · 更新版本】并提交审核"
+else
+  MISSING=1
+  echo "  ✗ 专家包缺失（v${VER}）"
+  echo "      python scripts/build_workbuddy_expert.py"
+fi
+
+if [ "$MISSING" -eq 1 ]; then
+  echo ""
+  echo "  ⚠️  有分发物未构建。二者是独立资产，需分别上传、分别审核。"
+  echo "     本次推送不做阻断。"
+fi
+echo "──────────────────────────────────────────────────────────"
+
+exit 0
