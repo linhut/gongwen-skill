@@ -12,7 +12,7 @@ Licensed under the PolyForm Noncommercial License 1.0.0. See the LICENSE file fo
 
 <img src="./logo/2026-08-19_11-17-43.png" alt="Gongwen Skill" width="760">
 
-An all-in-one **generation + optimization** toolkit for Chinese official documents (`.docx`), built on the national standard **GB/T 9704《Format for Official Documents of Party and Government Organs》**. 33 sub-commands cover **generation** (templates / Markdown-to-document / one-shot drafts), **optimization** (format check & auto-fix / native Word revisions & comment-based polishing / style learning / fact-checking / anti-fabrication checks / writing-style fingerprint), and **layout injection** (masthead / record / page numbers). Fully self-contained — clone and run, with native support for **DeepSeek Harness (DSH)** and agents such as Claude Code / Cursor / Codex.
+An all-in-one **generation + optimization** toolkit for Chinese official documents (`.docx`), built on the national standard **GB/T 9704《Format for Official Documents of Party and Government Organs》**. 33 sub-commands cover **generation** (templates / Markdown-to-document / one-shot drafts), **optimization** (format check & auto-fix / native Word revisions & comment-based polishing / style learning / fact-checking / anti-fabrication checks / writing-style fingerprint), and **layout injection** (masthead / record / page numbers). Fully self-contained — clone and run, with native support for **DeepSeek Harness (DSH)** and agents such as Claude Code / Cursor / Codex. Also listed in the **WorkBuddy Skill Marketplace** (search "公文全流程处理专家").
 
 By [linhut](https://github.com/linhut) · PolyForm Noncommercial License · Derived from the open-source desktop project [AI 公文智能优化助手](https://github.com/linhut/document-ai-assistant).
 
@@ -33,7 +33,7 @@ If this project solves a real problem for you, please give it a [Star](https://g
 
 Gongwen Skill turns the tedious, error-prone work of formatting and reviewing Chinese official documents into repeatable commands. Point it at a `.docx` and it will check and repair formatting against GB/T 9704, polish wording with native Word tracked changes and comments, learn a house style from sample documents, and inject masthead/footer/page numbers — without a database, web framework, or desktop client.
 
-It ships as an agent-callable Skill and works with DeepSeek Harness (DSH), Claude Code, Cursor, Codex and other agent platforms.
+It ships as an agent-callable Skill and works with DeepSeek Harness (DSH), WorkBuddy, Claude Code, Cursor, Codex and other agent platforms.
 
 ## Highlights
 

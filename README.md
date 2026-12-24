@@ -15,7 +15,7 @@ Licensed under the PolyForm Noncommercial License 1.0.0. See the LICENSE file fo
 中文公文**生成与优化一体化**工具——基于 **GB/T 9704《党政机关公文格式》** 国家标准，33 项子命令覆盖
 **生成**（模板 / Markdown 转公文 / 草稿一键成文）、**优化**（格式检查修复 / Word 原生修订+批注润色 / 样式学习 /
 事实核验 / 防编造机检 / 文风指纹）与**版式注入**（版头 / 版记 / 页码）全链路。完全自包含，克隆即用，
-原生支持 **DeepSeek Harness (DSH)** 与 Claude Code / Cursor / Codex 等 Agent 平台。
+原生支持 **DeepSeek Harness (DSH)** 与 Claude Code / Cursor / Codex 等 Agent 平台，并已上架 **WorkBuddy 技能市场**（搜「公文全流程处理专家」）。
 
 作者：[linhut](https://github.com/linhut) · PolyForm 非商业许可 · 源自开源桌面项目 [AI 公文智能优化助手](https://github.com/linhut/document-ai-assistant)。
 
@@ -28,6 +28,7 @@ Licensed under the PolyForm Noncommercial License 1.0.0. See the LICENSE file fo
 ![Python](https://img.shields.io/badge/Python-3.10%2B-blue.svg)
 ![GB/T 9704](https://img.shields.io/badge/standard-GB%2FT%209704-red.svg)
 ![DSH](https://img.shields.io/badge/DSH-Compatible-brightgreen)
+![WorkBuddy](https://img.shields.io/badge/WorkBuddy-%E6%8A%80%E8%83%BD%E5%B8%82%E5%9C%BA-12B7F5)
 ![Downloads](https://img.shields.io/pypi/dm/gongwen-skill)
 
 [这是什么](#这是什么) · [30 秒上手](#30-秒上手) · [快速开始](#快速开始) · [能力地图](#能力地图) · [直接这样说](#直接这样说) · [质量保障](#质量保障) · [常见问题](#常见问题) · [关注与交流](#关注与交流)
@@ -92,6 +93,7 @@ E 样式学习（从单位定稿学出命名模板）。被 Agent 调用时，�
 | 不想敲命令，让 AI 代劳 | [方式三](#方式三让-agent-替你装一句话) |
 | DeepSeek Harness（DSH）Web UI | [方式四](#方式四deepseek-harness-dsh插件) |
 | 纯网页对话（豆包/Kimi/ChatGPT，无代码执行） | [方式五](#方式五纯对话-llm提示词知识库) |
+| WorkBuddy 技能市场（已上架） | [方式六](#方式六workbuddy-技能市场) |
 
 ### 方式一：pip 安装（Python CLI）
 
@@ -288,7 +290,16 @@ http://127.0.0.1:3080/ 即可让 Agent 自动加载本技能。
 
 </details>
 
-</details>
+### 方式六：WorkBuddy 技能市场
+
+已上架 **WorkBuddy 技能市场**，不用克隆仓库：
+
+1. 打开 WorkBuddy → 左侧「专家 · 技能 · 连接器」→「技能」→「技能市场」
+2. 搜索「**公文全流程处理专家**」（市场标识 `gongwen-toolkit`）→ 点右上角「+」安装
+3. 安装后在对话中直接调用
+
+> 市场版按 WorkBuddy 的包规范打包（多层代码收进 `scripts/runtime.zip`，首次运行自动解包到 `~/.gongwen-skill/wb-runtime/`），功能与源码版一致；
+> 仍需本机 Python ≥ 3.10 与 `python-docx` / `pydantic` / `pyyaml`。
 
 <details>
 <summary><strong>展开：各平台的「公文全流程处理专家」形态与进入方式</strong></summary>
@@ -301,13 +312,15 @@ http://127.0.0.1:3080/ 即可让 Agent 自动加载本技能。
 | **Claude Code** | subagent | `.claude/agents/gongwen-expert.md` | `@公文专家` 或 `claude --agent gongwen-expert` |
 | **Cursor** | rule | `.cursor/rules/gongwen.mdc` | 公文场景按 description 自动命中 |
 | **Codex / Gemini CLI** | AGENTS.md | `AGENTS.md` | 自动读取指令文件 |
-| **WorkBuddy / 通用 Agent** | SKILL.md | `SKILL.md` | 读取 frontmatter 加载技能 |
+| **WorkBuddy** | 技能市场 Skill | `SKILL.md` | 技能市场搜「公文全流程处理专家」安装（见方式六） |
+| **通用 Agent** | SKILL.md | `SKILL.md` | 读取 frontmatter 加载技能 |
 
 进入「公文专家」模式：
 
 - **Claude Code**：`@公文专家 帮我写一份通知`，或启动时 `claude --agent gongwen-expert`
 - **DSH**：新建会话 → 模式下拉 → 选「公文全流程处理专家」
 - **Cursor**：公文场景自动命中，无需手动切换
+- **WorkBuddy**：技能市场安装后，对话中直接说「帮我写一份通知」
 - **其他 Agent**：直接说「帮我写公文」，Agent 读 SKILL.md 自动加载
 
 向导式交互（wizard）的 Agent 非交互模式：`python -m gongwen wizard --answers 答案.json`（顶层带 `path`：

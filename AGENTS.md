@@ -114,7 +114,8 @@ gongwen-skill/
 | Claude Code | `.claude-plugin/plugin.json`（`displayName`）+ `.claude-plugin/marketplace.json` | `displayName` |
 | Codex 等指令型 Agent | 本文件 `AGENTS.md` | 标题名称 |
 | DeepSeek Harness (DSH) | `dsh/` 插件 + `cordis.patch.yml` + `presets/` 预设 | 预设 `name` |
-| WorkBuddy / 通用 Agent | 读取 `SKILL.md` | frontmatter `description` |
+| WorkBuddy | 技能市场 Skill（`gongwen-toolkit`）/ 读取 `SKILL.md` | 市场展示名「公文全流程处理专家」 |
+| 其他通用 Agent | 读取 `SKILL.md` | frontmatter `description` |
 
 > 说明：SKILL.md 的 frontmatter `name` 必须保持 kebab-case（`gongwen-skill`）以符合 Agent Skill 规范，对外展示统一使用中文展示名「公文全流程处理专家」。
 
