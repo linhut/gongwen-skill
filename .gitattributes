@@ -21,3 +21,5 @@ assets/ export-ignore
 MANIFEST.in text eol=lf
 cordis.patch.yml text eol=lf
 pyproject.toml text eol=lf
+.githooks/* text eol=lf
+*.sh text eol=lf
