@@ -6,6 +6,11 @@
 #
 # 作用：推送版本 tag 时，检查两个 WorkBuddy 分发物（技能 / 专家）是否为当前版本构建，
 #       缺失则提示构建与上传。只提醒不阻断（exit 0），上传需人工到 open.workbuddy.cn。
+#
+# 注意：两个分发物的「市场版本号」与仓库代码版本号可以不同——
+#   平台要求同一资产重新提交时版本号必须递增，被驳回过的版本也占版本号，
+#   因此可能出现 专家包=2.38.1 而仓库仍=2.38.0 的情况。
+#   所以这里不要求文件名里的版本与仓库版本完全相等，只要 >= 仓库版本即可。
 
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null)"
 [ -z "$ROOT" ] && exit 0
@@ -13,30 +18,48 @@ ROOT="$(git rev-parse --show-toplevel 2>/dev/null)"
 VER="$(grep -oP 'version\s*=\s*"\K\d+\.\d+\.\d+' "$ROOT/pyproject.toml" 2>/dev/null | head -1)"
 [ -z "$VER" ] && exit 0
 
+DIR="$ROOT/release-workbuddy-market"
 MISSING=0
-SKILL_PKG="$ROOT/release-workbuddy-market/gongwen-toolkit-${VER}.zip"
-EXPERT_PKG="$ROOT/release-workbuddy-market/gongwen-official-doc-experts-${VER}.zip"
+
+# 打印 a >= b（语义化版本，按数字段比较）返回 0
+ver_ge() {
+  awk -v a="$1" -v b="$2" 'BEGIN{
+    n=split(a, x, "."); m=split(b, y, ".");
+    for(i=1;i<=3;i++){ xi=(i<=n?x[i]:0); yi=(i<=m?y[i]:0);
+      if(xi+yi==0) continue; if(xi>yi) exit 0; if(xi<yi) exit 1; }
+    exit 0
+  }'
+}
+
+# 检查某个分发物：base 为文件名前缀，build_cmd 为重建命令
+check_pkg() {
+  base="$1"; label="$2"; build_cmd="$3"
+  # 取同前缀中版本最高的 zip（市场版本可能高于仓库版本）
+  newest=""
+  for f in "$DIR/${base}-"*.zip; do
+    [ -f "$f" ] || continue
+    v="$(basename "$f" .zip | sed "s/^${base}-//")"
+    if [ -z "$newest" ] || ver_ge "$v" "$newest"; then newest="$v"; fi
+  done
+  if [ -n "$newest" ] && ver_ge "$newest" "$VER"; then
+    if [ "$newest" = "$VER" ]; then
+      echo "  ✓ ${label}已构建: ${base}-${newest}.zip"
+    else
+      echo "  ✓ ${label}已构建: ${base}-${newest}.zip（市场版本 ≥ 仓库 v${VER}）"
+    fi
+    echo "    请确认已上传到 open.workbuddy.cn 并提交审核"
+    return 0
+  fi
+  MISSING=1
+  echo "  ✗ ${label}缺失（需要 >= v${VER}）"
+  echo "      ${build_cmd}"
+  return 1
+}
 
 echo ""
-echo "── WorkBuddy 分发物检查（v${VER}）────────────────────────────"
-
-if [ -f "$SKILL_PKG" ]; then
-  echo "  ✓ 技能包已构建: gongwen-toolkit-${VER}.zip"
-  echo "    请确认已上传到 open.workbuddy.cn【技能 · 更新版本】并提交审核"
-else
-  MISSING=1
-  echo "  ✗ 技能包缺失（v${VER}）"
-  echo "      python scripts/build_workbuddy_package.py"
-fi
-
-if [ -f "$EXPERT_PKG" ]; then
-  echo "  ✓ 专家包已构建: gongwen-official-doc-experts-${VER}.zip"
-  echo "    请确认已上传到 open.workbuddy.cn【专家 · 更新版本】并提交审核"
-else
-  MISSING=1
-  echo "  ✗ 专家包缺失（v${VER}）"
-  echo "      python scripts/build_workbuddy_expert.py"
-fi
+echo "── WorkBuddy 分发物检查（仓库 v${VER}）────────────────────────"
+check_pkg "gongwen-toolkit" "技能包" "python scripts/build_workbuddy_package.py"
+check_pkg "gongwen-official-doc-experts" "专家包" "python scripts/build_workbuddy_expert.py"
 
 if [ "$MISSING" -eq 1 ]; then
   echo ""
