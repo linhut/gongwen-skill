@@ -1,33 +1,57 @@
-# (c) 2026 Jose AI (https://www.linhut.cn)
-# https://github.com/linhut/gongwen-skill
-# Licensed under the PolyForm Noncommercial License 1.0.0. See the LICENSE file for details.
-
 template_name: 纪要
 document_type: minutes
-
 check_rules:
-  - id: CHK-MN001
-    name: 会议信息检查
-    severity: P1
-    field: content.meeting_info
-    expected: 包含时间地点参会人
-    message: 纪要应注明会议时间、地点、主持人和参会人员
-    category: content
-
-  - id: CHK-MN002
-    name: 议定事项检查
-    severity: P1
-    field: content.decisions
-    expected: 议定事项明确
-    message: 纪要应明确议定事项和责任分工
-    category: content
-
-  - id: CHK-MN003
-    name: 纪要格式检查
-    severity: P2
-    field: title.pattern
-    expected: 包含"纪要"字样
-    message: 纪要标题应包含"纪要"字样
-    category: format
-
+- id: CHK-MN001
+  name: 会议信息检查
+  severity: P1
+  field: content.meeting_info
+  expected: 包含时间地点参会人
+  message: 纪要应注明会议时间、地点、主持人和参会人员
+  category: content
+- id: CHK-MN002
+  name: 议定事项检查
+  severity: P1
+  field: content.decisions
+  expected: 议定事项明确
+  message: 纪要应明确议定事项和责任分工
+  category: content
+- id: CHK-MN003
+  name: 纪要格式检查
+  severity: P2
+  field: title.pattern
+  expected: 包含"纪要"字样
+  message: 纪要标题应包含"纪要"字样
+  category: format
 fix_rules: []
+writing_notes:
+  style: 平实简洁
+  display: 纪要（记载会议议定事项，以“会议”为主语，不编发文字号）
+  layout_note:
+  - 版头为两行式：第一行机关名称，第二行「XX 会议纪要」（加宽字距），下方红线
+  - 红线下一行：左侧机关名，右侧成文日期
+  - 不编发文字号——这是纪要区别于其他法定公文的显著特征
+  - 报送格式常标「XX 组　　X 年 X 月 X 日」，用于内部例会纪要
+  skeleton:
+  - 标题：XX 会议纪要（不用「关于……的纪要」，直接用会议名称 + 纪要）
+  - 会议基本情况段：X 年 X 月 X 日，XXX 同志在 XX 会议室主持召开 XX 会议。XX、XX 等单位相关同志参加会议。现将会议议定事项纪要如下：
+  - 分条写议定事项：一、…… 二、……（每条对应一个议题）
+  - 参会人员名单：逐单位分行列出
+  - 附件：会议汇报材料、签到表等
+  key_points:
+  - 通篇以「会议」为行为主体，不写「我们决定」，也不写「某领导要求」
+  - 四种递进表述：会议研究了（引出议题）→ 会议认为（给判断）→ 会议要求（布任务）→ 会议强调（拔高定调）
+  - 议定事项只写「定了什么、谁去做」，不写谁说了什么（那不是纪要，是记录）
+  - 有保留的结论要写兜底口径，如「最终结算金额以财评审核为准」，防后续争议
+  - 会议基本情况段一句话写齐时间地点主持人参会单位议题，不分行
+  pitfalls:
+  - 写成会议记录（记流水发言，无议定结论）
+  - 议定事项没有责任主体，只有「要高度重视」
+  - 编了发文字号（纪要一般不编）
+  - 把领导个人意见直接写成决议，未体现「会议」集体决策
+  closing: （无固定结语，以议定事项末条收尾）
+  review_meeting:
+    note: 复盘/检讨类专题会议是纪要的衍生场景，写法略有不同
+    notice_five_elements: 会议名称、时间地点、主持人、参会人员（按单位分组列姓名）、议程逐项列明
+    agenda_must_name: 议程须写明谁主持、谁发言、谁总结
+    self_criticism_structure: 事实陈述 → 原因剖析（不推给客观）→ 责任认领 → 整改措施与时限
+    self_criticism_tip: 每条问题用短句定性开头（如「督办检查力度不够」），再用事实佐证；整改措施与问题一一对应、条数相等

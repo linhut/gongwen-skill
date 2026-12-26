@@ -1,33 +1,60 @@
-# (c) 2026 Jose AI (https://www.linhut.cn)
-# https://github.com/linhut/gongwen-skill
-# Licensed under the PolyForm Noncommercial License 1.0.0. See the LICENSE file for details.
-
 template_name: 报告
 document_type: report
-
+writing_notes:
+  style: 宏观概括
+  display: 报告（上行文，汇报工作、反映情况、答复询问）
+  skeleton:
+  - 标题：关于 XX 的报告
+  - 主送机关
+  - 总体情况：一段话给结论（完成什么、达到什么水平）
+  - 主要工作与成效：分板块，每板块‘做法 + 数据 + 效果’
+  - 存在问题：具体可指认，不写‘仍有不足’
+  - 下一步打算：对应问题提措施，有时限
+  - 结语：特此报告。
+  key_points:
+  - 报告不要求批复：结尾用‘特此报告’，不用‘请批示’
+  - 成效必须量化并给比较基准（同比/环比/与目标比）
+  - 问题与下步打算一一对应
+  - 事项报告若忘了写请求事项，就变成「只报不请」，上级无从表态，事情推不动——这是实务最高频失误之一
+  - 「项目主要内容」用「一是、二是、三是」分列，每项写清「做什么 + 达到什么效果」
+  - 可自造概括语作抓手（如「两线推进」「三级统筹」），但必须当场解释，不能只抛词不解释
+  pitfalls:
+  - 在报告中夹带请示事项（应另文请示）
+  - 只罗列工作量，不说明做成了什么
+  - 数字无基准，‘完成 XX 项’读者无法判断多少
+  closing: 特此报告。
+  two_types:
+    note: 报告分两类，选错结构等于白写；判断标准是「是否需要上级作出决定」
+    summary_type:
+      name: 工作总结类
+      structure: 情况 → 成效 → 问题 → 打算
+      use_when: 年度/季度/专项工作总结，只需上级知情
+      closing: 特此报告。
+    matter_type:
+      name: 事项报告类
+      structure: 背景意义 → 主要内容 → 进展情况 → 请求事项
+      use_when: 项目立项、请示性事项、上会材料，需要上级作出决定
+      closing: 末尾必须有「请求事项」，请上级「审议/批准」具体事项
 check_rules:
-  - id: CHK-RPT001
-    name: 报告结语检查
-    severity: P2
-    field: ending.check
-    expected: 包含规范结语
-    message: 报告应以"特此报告"等规范结语结尾
-    category: content
-
-  - id: CHK-RPT002
-    name: 报告事项检查
-    severity: P1
-    field: content.report_items
-    expected: 报告内容完整
-    message: 报告应包含工作情况、存在问题、下步打算
-    category: content
-
-  - id: CHK-RPT003
-    name: 报告标题格式检查
-    severity: P2
-    field: title.pattern
-    expected: 包含"报告"字样
-    message: 报告标题应包含"关于……的报告"格式
-    category: format
-
+- id: CHK-RPT001
+  name: 报告结语检查
+  severity: P2
+  field: ending.check
+  expected: 包含规范结语
+  message: 报告应以"特此报告"等规范结语结尾
+  category: content
+- id: CHK-RPT002
+  name: 报告事项检查
+  severity: P1
+  field: content.report_items
+  expected: 报告内容完整
+  message: 报告应包含工作情况、存在问题、下步打算
+  category: content
+- id: CHK-RPT003
+  name: 报告标题格式检查
+  severity: P2
+  field: title.pattern
+  expected: 包含"报告"字样
+  message: 报告标题应包含"关于……的报告"格式
+  category: format
 fix_rules: []

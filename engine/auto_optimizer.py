@@ -164,8 +164,16 @@ def _relocate_by_original_text(changes: List[dict], paragraphs: list) -> List[di
     return relocated
 
 
-def _parse_llm_suggestions(raw: str, paragraphs: list) -> List[dict]:
-    """解析 LLM 返回的 JSON 为 changes 格式（与 changes.json 兼容）。"""
+def _parse_llm_suggestions(raw: str, paragraphs: list,
+                           style_name: str = "") -> List[dict]:
+    """解析 LLM 返回的 JSON 为 changes 格式（与 changes.json 兼容）。
+
+    Args:
+        style_name: 本次优化使用的语体标签；LLM 未回填 style 时用它兜底。
+            历史上此处硬编码"庄重严谨"，导致技术方案/新闻稿产出的变更条目
+            全部被标成公文风格，下游 `_extract_dominant_style` 再把它当用户
+            意图取出来，反向覆盖掉文种推断（2026-12-25 修复）。
+    """
     if not raw:
         return []
     m = re.search(r'\[\s*\{.*\}\s*\]', raw, re.S)
@@ -197,7 +205,7 @@ def _parse_llm_suggestions(raw: str, paragraphs: list) -> List[dict]:
             "optimized_text": opt,
             "reason": str(it.get("reason", "")),
             "category": category,
-            "style": str(it.get("style", "庄重严谨")),
+            "style": str(it.get("style", "") or style_name),
             "reference": str(it.get("reference", "")),
         })
     return _relocate_by_original_text(changes, paragraphs)
@@ -264,16 +272,19 @@ def _build_style_enhance_prompt(paragraphs: list, style_prompt: str,
 
 
 def style_enhance_changes(doc_paragraphs: List[str], style_prompt: str,
-                          existing_changes: List[dict]) -> List[dict]:
+                          existing_changes: List[dict],
+                          style_name: str = "") -> List[dict]:
     """B1：使用 LLM 根据 style_prompt 生成风格级优化建议，追加到变更列表（去重）。
 
     Args:
         doc_paragraphs: 文档段落文本列表
         style_prompt: 风格提示词（来自 style-prompts.md）
         existing_changes: 已加载的 changes.json 变更列表
+        style_name: 语体标签，写入变更的 style 字段。历史硬编码"庄重严谨"，
+            会让技术方案/新闻稿的风格建议被标成公文风格（2026-12-25 修复）。
 
     Returns:
-        风格增强变更列表（与 changes.json 格式兼容，category 固定"用语优化"）
+        风格增强变更列表（与 changes.json 格式兼容，category 固定"风格优化"）
     """
     if not style_prompt or not llm_configured():
         logger.info("[风格增强] 未配置 GONGWEN_LLM_API 或无风格提示词，跳过")
@@ -312,14 +323,15 @@ def style_enhance_changes(doc_paragraphs: List[str], style_prompt: str,
             "optimized_text": opt,
             "reason": str(it.get("reason", "")),
             "category": "风格优化",  # B8 修复：风格建议归属风格审校员（原"用语优化"）
-            "style": "庄重严谨",
+            "style": style_name,
             "reference": "风格增强（style-prompts.md）",
         })
     return _relocate_by_original_text(style_changes, doc_paragraphs)
 
 
 def auto_generate_changes(input_path: str, doc_type: str,
-                          content_rules: dict, style_prompt: str) -> List[dict]:
+                          content_rules: dict, style_prompt: str,
+                          style_name: str = "") -> List[dict]:
     """基于内置规则和风格提示词，调用 LLM 自动生成内容优化建议。
 
     Args:
@@ -327,18 +339,23 @@ def auto_generate_changes(input_path: str, doc_type: str,
         doc_type: 文档类型
         content_rules: 内容层规则（structure/focus_checks/title）
         style_prompt: 风格提示词文本
+        style_name: 语体标签（技术方案/新闻稿/庄重严谨…），写入每条变更的 style 字段。
+            空则回退 doc_type 默认语体，避免一律标"庄重严谨"污染下游推断。
     Returns:
         changes 列表（与 changes.json 格式完全兼容）
     """
     from engine.core.document.parser import parse_docx
+    from gongwen.cli.style_helpers import default_style_for
     model = parse_docx(input_path)
     # 保留原始段索引：过滤空段会让 LLM 返回的 paragraph_index 写回错误段落。
     paragraphs = [p.text for p in model.paragraphs]
 
+    resolved_style = style_name or default_style_for(doc_type)
+
     prompt = _build_auto_optimize_prompt(paragraphs, content_rules, style_prompt, doc_type)
     raw = _call_llm_for_suggestions(prompt)
     # raw 可能为 None（LLM 调用失败），_parse_llm_suggestions 内部已处理空值
-    changes = _parse_llm_suggestions(raw or "", paragraphs)
+    changes = _parse_llm_suggestions(raw or "", paragraphs, style_name=resolved_style)
 
     # 兜底：LLM 失败时至少生成结构/焦点类建议（基于规则的非 LLM 检查）
     if not changes:
@@ -353,7 +370,7 @@ def auto_generate_changes(input_path: str, doc_type: str,
                     "optimized_text": "",
                     "reason": f"【结构检查{issue.severity}】{issue.message}",
                     "category": "格式优化",
-                    "style": "庄重严谨",
+                    "style": resolved_style,
                     "reference": f"{doc_type}规范 structure",
                 })
         except Exception as e:

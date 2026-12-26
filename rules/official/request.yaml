@@ -1,32 +1,50 @@
-# (c) 2026 Jose AI (https://www.linhut.cn)
-# https://github.com/linhut/gongwen-skill
-# Licensed under the PolyForm Noncommercial License 1.0.0. See the LICENSE file for details.
-
 template_name: 请示
 document_type: request
-
+writing_notes:
+  style: 请示商洽
+  display: 请示（上行文，请求上级批准或指示）
+  skeleton:
+  - 标题：关于 XX 的请示
+  - 主送机关：只写一个上级机关（一文一事，不得多头主送）
+  - 请示缘由：事项背景、政策依据、现实困难（理由充分在前）
+  - 请示事项：明确、具体、单一，给出建议方案供上级决策
+  - 结语：妥否，请批示。／以上请示，请予批复。
+  key_points:
+  - 一文一事：一份请示只提一个请求，不夹带多项无关事项
+  - 不越权表态：不说‘我们决定如何’，说‘拟请’‘恳请’
+  - 理由要给到上级能决策的程度：必要性 + 可行性 + 影响面
+  - 不得同时抄送下级机关
+  - 「请求事项」独立成一级标题（如「三、相关请求」），逐条编号，每条是上级能「批」或「不批」的单一动作
+  - 一份请示的多个请求应分属不同审批权限，使上级可部分同意；合成一句「请批准立项、采购、资金」等于没提
+  - 理由要给到可量化的程度：时间差（「按常规需 40 天，而只有 30 天」）、比选排名、结算风险
+  - 请示说服力不在形容词，在「如果不这么做会怎样」的具体后果
+  - 遗留问题主动设「其他事项」节交代，避免上级事后追问「为什么不早说」
+  - 结语固定：「妥否，请批示。」
+  pitfalls:
+  - 一文多事（上级无法逐项批复）
+  - 主送多个机关（责任不清，易形成‘都批=都不批’）
+  - 把报告写成请示，或把请示写成报告
+  closing: 妥否，请批示。
 check_rules:
-  - id: CHK-R001
-    name: 请示结语检查
-    severity: P0
-    field: ending.check
-    expected: 使用"妥否，请批示"等
-    message: 请示应以"妥否，请批示"、"以上请示，请予批复"等结语结尾
-    category: content
-
-  - id: CHK-R002
-    name: 一文一事检查
-    severity: P1
-    field: content.single_topic
-    expected: 一文一事
-    message: 请示应遵循一文一事原则
-    category: content
-
-  - id: CHK-R003
-    name: 主送机关检查
-    severity: P1
-    field: header.recipient
-    expected: 主送一个上级机关
-    message: 请示一般只写一个主送机关
-    category: content
+- id: CHK-R001
+  name: 请示结语检查
+  severity: P0
+  field: ending.check
+  expected: 使用"妥否，请批示"等
+  message: 请示应以"妥否，请批示"、"以上请示，请予批复"等结语结尾
+  category: content
+- id: CHK-R002
+  name: 一文一事检查
+  severity: P1
+  field: content.single_topic
+  expected: 一文一事
+  message: 请示应遵循一文一事原则
+  category: content
+- id: CHK-R003
+  name: 主送机关检查
+  severity: P1
+  field: header.recipient
+  expected: 主送一个上级机关
+  message: 请示一般只写一个主送机关
+  category: content
 fix_rules: []

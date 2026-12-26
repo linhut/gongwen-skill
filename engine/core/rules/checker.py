@@ -1793,6 +1793,21 @@ def _check_common_issues(model: DocumentModel, heuristics=None) -> list[CheckIss
                 reason="段落中存在连续空格",
             ))
 
+        # 直角引号「」『』：中文公文规范不用直角引号，一律用“ ”‘ ’。
+        # 2026-12-25 用户反馈：模板/网络文本带入的「」混进正式公文显得突兀。
+        # P1（不改会使公文文体失真，但不影响国标格式判定，故不列 P0）。
+        if want_spaces and para.role not in _space_exempt:
+            _corner_hits = [q for q in ("「", "」", "『", "』") if q in text]
+            if _corner_hits:
+                issues.append(CheckIssue(
+                    rule_id="CHK-HEUR-002", check_type="format", severity="P1",
+                    name="直角引号",
+                    location=f"paragraph:{para.index}",
+                    original_text=text[:80],
+                    suggested_fix="「」改为“”，『』改为‘’（optimize --apply 可自动转换）",
+                    reason="中文公文规范使用弯引号，不使用直角引号",
+                ))
+
         # Extra blank lines (empty paragraphs)
         # V2.3 修复：连续 2 个空行是规范允许的（blank_line_rules.body_to_signature=2，
         # 附件说明/正文与落款之间空 2 行）；仅当连续空行 >= 3 时，第 3 个起才算多余。

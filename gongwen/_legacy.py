@@ -16,7 +16,7 @@ from gongwen.cli.helpers import (
     parse_config_overrides as _parse_config_overrides,
     load_rules_with_overrides as _load_rules_with_overrides,
 )
-__version__ = "2.38.0"
+__version__ = "2.38.1"
 # 版本号应与 gongwen/__init__.py 保持一致，每次发版同步更新
 """
 中文公文全流程处理专家 —— 基于 GB/T 9704《党政机关公文格式》国家标准。
@@ -574,6 +574,10 @@ def _md2docx_frontmatter(text, args, doc_type):
             doc_date = front_matter.get("date", doc_date)
             attachments = front_matter.get("attachments", attachments)
             fm_title = front_matter.get("title") or front_matter.get("doc_title") or ""
+    # 成文日期统一规范成「YYYY年M月D日」：命令行 --date 与 Front Matter date 同此一处收口。
+    # 此前 ISO 写法（2026-03-01）会原样排进正文，与 GB/T 9704 不符且检查不报。
+    from gongwen.cli.draft_cmds import normalize_cn_date
+    doc_date = normalize_cn_date(doc_date)
     return lines, doc_type, recipients, signer, doc_date, attachments, fm_title
 
 

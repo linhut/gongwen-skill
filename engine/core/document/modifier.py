@@ -615,6 +615,20 @@ _PUNCT_MAP = {
 # 句号特殊处理：仅在中文字符后转换 . → 。（避免破坏 URL、数字小数点）
 _PERIOD_RE = re.compile(r'([一-鿿　-〿＀-￯])\.(?=[^\d]|$)')
 
+# 直角引号（中文文档不使用，转中文弯引号）：成对替换，按序交替 “ ” / ‘ ’
+_CORNER_QUOTE_RE = re.compile(r'「([^「」]*)」|『([^『』]*)』')
+
+
+def _convert_corner_quotes(text: str) -> str:
+    """把「」→“”、『』→‘’。未成对的残留符号删除。"""
+    def _repl(m: "re.Match[str]") -> str:
+        if m.group(1) is not None:
+            return f"“{m.group(1)}”"
+        return f"‘{m.group(2)}’"
+    out = _CORNER_QUOTE_RE.sub(_repl, text)
+    return out.replace('「', '').replace('」', '').replace('『', '').replace('』', '')
+
+
 # 中文标点后多余空格
 _PUNCT_SPACE_RE = re.compile(r'([，。；：！？）】])\s{2,}')
 
@@ -1228,6 +1242,13 @@ def normalize_punctuation(model: DocumentModel) -> int:
 
             # 2. 句号：仅中文字符后转换
             text = _PERIOD_RE.sub(r'\1。', text)
+
+            # 2.5 直角引号 → 中文弯引号（「」→“”，『』→‘’）
+            # 中文公文规范不使用直角引号；「」多出现在模板/网络文本，
+            # 混入正式公文会显得突兀（2026-12-25 用户反馈）。
+            # 「」按出现次序交替转 “ ”，『』同理转 ‘’。
+            if '「' in text or '」' in text or '『' in text or '』' in text:
+                text = _convert_corner_quotes(text)
 
             # 3. 清理中文标点后多余空格
             text = _PUNCT_SPACE_RE.sub(r'\1', text)

@@ -730,6 +730,11 @@ def load_changes_from_json(json_path: str) -> list[dict]:
             )
         # 可选字段默认值
         c.setdefault("reason", "")
-        c.setdefault("style", "庄重严谨")
+        # 2026-12-25 修复：style 不再填"庄重严谨"。
+        # 原实现给每条变更塞一个假风格值，导致 content_cmds 的
+        # `_extract_dominant_style(changes)` 永远非空，第 3 级"按 doc_type 推断"
+        # 形同虚设——技术方案/新闻稿/纪要无论文种是什么，都被当作用户指定了
+        # "庄重严谨"。现在留空字符串，让推断链真正生效。
+        c.setdefault("style", "")
         c.setdefault("reference", "")
     return changes

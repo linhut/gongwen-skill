@@ -74,7 +74,7 @@ python -m gongwen check 文件.docx -t guideline \
 # 1) 生成骨架（封面 + 修订记录 + 目录域 + 章节骨架 + 页脚页码）
 python -m gongwen template technical_proposal -o 技术方案.docx \
     --doc-title "XX项目技术方案" --project "XX项目" --doc-no DEMO-ITS-S-001 \
-    --unit 信息技术部 --version V1.0
+    --unit 编制单位 --version V1.0
 
 # 2) 按提示写内容后自检（结构 / 题注 / 前置要素 / 字号行距）
 python -m gongwen check 技术方案.docx -t technical_proposal

@@ -1,33 +1,45 @@
-# (c) 2026 Jose AI (https://www.linhut.cn)
-# https://github.com/linhut/gongwen-skill
-# Licensed under the PolyForm Noncommercial License 1.0.0. See the LICENSE file for details.
-
 template_name: 制度
 document_type: regulation
-
 check_rules:
-  - id: CHK-REG001
-    name: 制度条款检查
-    severity: P1
-    field: content.clauses
-    expected: 条款明确
-    message: 制度应条文清晰、逻辑严密
-    category: content
-
-  - id: CHK-REG002
-    name: 制度施行日期检查
-    severity: P1
-    field: content.effective_date
-    expected: 包含施行日期
-    message: 制度应注明施行日期
-    category: content
-
-  - id: CHK-REG003
-    name: 制度适用范围检查
-    severity: P2
-    field: content.scope
-    expected: 明确适用范围
-    message: 制度应明确适用范围和对象
-    category: content
-
+- id: CHK-REG001
+  name: 制度条款检查
+  severity: P1
+  field: content.clauses
+  expected: 条款明确
+  message: 制度应条文清晰、逻辑严密
+  category: content
+- id: CHK-REG002
+  name: 制度施行日期检查
+  severity: P1
+  field: content.effective_date
+  expected: 包含施行日期
+  message: 制度应注明施行日期
+  category: content
+- id: CHK-REG003
+  name: 制度适用范围检查
+  severity: P2
+  field: content.scope
+  expected: 明确适用范围
+  message: 制度应明确适用范围和对象
+  category: content
 fix_rules: []
+writing_notes:
+  style: 法规条文
+  display: 制度/办法/规定（章节条结构，可援引、可考核）
+  skeleton:
+  - 标题：XX 管理制度 / XX 管理办法
+  - 第一章 总则：制定依据（引用上位法全称 + 文号）、适用范围、管理主体、基本禁令
+  - 第二章至第 N 章：按业务环节分章（如内容管理、运行管理、应急管理、值班交接）
+  - 第 N+1 章 附则：解释权、施行日期、新旧衔接
+  key_points:
+  - 一条一事：每条只规定一件事，避免一条里混装多个义务
+  - 用四级助动词分级：应（义务）/ 不得（禁止）/ 须（程序前置）/ 可（授权）
+  - 不写「要重视」「要加强」，只写谁、在什么条件下、必须做什么
+  - 每条都应能回答「违反了怎么查」——查不了的规定不写进制度
+  - 附则必备三项：解释权归属、施行日期、与原有规定冲突时的处理
+  pitfalls:
+  - 通篇原则性表述，无可执行的判断标准
+  - 义务性条款没有对应责任主体
+  - 把工作方案当成制度写（方案有期限，制度长期有效）
+  - 缺少附则，导致施行日期与效力范围不明
+  closing: （无固定结语，以附则末条收尾）

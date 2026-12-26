@@ -1,33 +1,54 @@
-# (c) 2026 Jose AI (https://www.linhut.cn)
-# https://github.com/linhut/gongwen-skill
-# Licensed under the PolyForm Noncommercial License 1.0.0. See the LICENSE file for details.
-
 template_name: 工作方案
 document_type: work_plan
-
 check_rules:
-  - id: CHK-WP001
-    name: 目标任务检查
-    severity: P1
-    field: content.objectives
-    expected: 目标明确
-    message: 工作方案应有明确的目标和任务分解
-    category: content
-
-  - id: CHK-WP002
-    name: 时间节点检查
-    severity: P1
-    field: content.timeline
-    expected: 有时间节点
-    message: 工作方案应明确时间节点和进度安排
-    category: content
-
-  - id: CHK-WP003
-    name: 责任分工检查
-    severity: P1
-    field: content.responsibilities
-    expected: 明确责任分工
-    message: 工作方案应明确责任单位和责任人
-    category: content
-
+- id: CHK-WP001
+  name: 目标任务检查
+  severity: P1
+  field: content.objectives
+  expected: 目标明确
+  message: 工作方案应有明确的目标和任务分解
+  category: content
+- id: CHK-WP002
+  name: 时间节点检查
+  severity: P1
+  field: content.timeline
+  expected: 有时间节点
+  message: 工作方案应明确时间节点和进度安排
+  category: content
+- id: CHK-WP003
+  name: 责任分工检查
+  severity: P1
+  field: content.responsibilities
+  expected: 明确责任分工
+  message: 工作方案应明确责任单位和责任人
+  category: content
 fix_rules: []
+writing_notes:
+  style: 实施方案
+  display: 工作方案（分工与步骤级方案，比实施方案粗）
+  family_position: 第 3 层（执行层），同属技术方案的执行层子集。工作方案可含原则、目标、分工，不必细到日；要拿去派工考核的用实施方案。
+  skeleton:
+  - 标题：XX 实施方案／XX 工作方案
+  - 编制依据：本方案依据《XX 技术方案》《XX 批复》（带文号）制定。—— 这一句是继承关系的书面凭据，不可省
+  - 一、总体要求：指导思想 + 工作原则 + 主要目标（目标沿用技术方案口径，不另立标准）
+  - 二、重点任务：按任务分条，每条写清做什么、谁牵头、谁配合、什么时候完成、达到什么标准
+  - 三、实施步骤：分阶段（动员部署／组织实施／总结验收），每阶段给具体时间节点
+  - 四、保障措施：组织保障、经费保障、机制保障（含督查考核与问责）
+  - 附件：任务分解表（序号／任务／牵头单位／配合单位／完成时限／验收标准）
+  key_points:
+  - 继承关系要落在纸面：编制依据里必须引用父本文号或名称
+  - 任务分解要到可派工颗粒度，拿到手就能分派，不用再问
+  - 时间节点必须是具体日期（X 年 X 月底前），不写「尽快」「适时」
+  - 指标口径沿用技术方案，不得自行改（父本写 P95，本方案也写 P95）
+  - 演练／培训／运维类方案同理：演练要有科目与评估，培训要有课程与考核，运维要有响应时限与值班表
+  pitfalls:
+  - 重复论证技术选型：把技术方案内容抄一遍，执行信息被稀释——这是本类文档最典型的写坏方式
+  - 脱离父本另立标准：自行改指标口径，验收时必生争议
+  - 责任主体缺位：只写「各相关单位」等于没有责任人
+  - 任务目标不可测量：写「显著提升 XX 水平」无法派工也无法验收
+  - 步骤与任务两张皮：实施步骤覆盖不全重点任务
+  closing: （无固定结语，以保障措施或附件任务表收尾）
+  checklist:
+  - 编制依据是否引用了父本（0 处引用即判定为脱离父本）
+  - 任务表是否 100% 有牵头单位 + 时限 + 验收标准
+  - 模糊时限（尽快／适时／及时）出现次数是否为 0

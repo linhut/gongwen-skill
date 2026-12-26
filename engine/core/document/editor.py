@@ -180,11 +180,11 @@ def _build_revision_note(original: str, revised: str, context: str = "") -> str:
         _new_d = new_text[:24] + "…" if len(new_text) > 24 else new_text
 
         if old_clean and new_clean:
-            parts.append(f"「{_old_d}」→「{_new_d}」")
+            parts.append(f"“{_old_d}”改为“{_new_d}”")
         elif old_clean:
-            parts.append(f"删除「{_old_d}」")
+            parts.append(f"删除“{_old_d}”")
         else:
-            parts.append(f"新增「{_new_d}」")
+            parts.append(f"新增“{_new_d}”")
 
     if not parts:
         return "优化措辞"

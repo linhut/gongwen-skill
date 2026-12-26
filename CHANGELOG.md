@@ -4,6 +4,60 @@
   Licensed under the PolyForm Noncommercial License 1.0.0. See the LICENSE file for details.
 -->
 
+## v2.38.1 (2026-12-26)
+
+### Fixed — 语体（风格）链路贯通
+- **风格别名不再外泄**：`_validate_style` 重排为「别名归一 → 正式标签精确 → 口语关键词 →
+  长标签包含 → 反向包含 → 兜底」，新增 `_FUZZY_SHORTCUTS`（20 条口语关键词）与 `_FORMAL_STYLES`
+  白名单，模糊匹配只在正式标签内进行，绝不返回历史别名。此前 `gw draft` 传「通知体」「严谨」
+  这类说法会原样回落到别名，导致下游按别名查不到语体配置。
+- **文种推断不再被短路**：`engine/optimizer.py` 的 `setdefault("style", "庄重严谨")` 改为
+  `setdefault("style", "")`，让「按文种推断语体」真正生效；此前该默认值把推断结果整个盖掉，
+  所有未显式指定语体的文档都变成「庄重严谨」。
+- **删除生成侧硬编码**：`engine/auto_optimizer.py` 的 `_parse_llm_suggestions` 与
+  `style_enhance_changes` 增加 `style_name` 参数，不再在代码里写死语体名。
+- **补齐映射漂移**：`_DOC_TYPE_STYLE` 补 `meeting`/`minutes` → 平实简洁，并新增测试强制
+  YAML 声明与代码映射一致，避免两处各自维护后再度漂移。
+- **非公文写作规范补齐**：`technical_proposal.yaml`、`guideline.yaml` 补 `writing_notes`
+  （此前非公文文种的 `writing_notes` 全为空，`--show-rules` 输出空洞）。
+- **文种误判修正**：`implementation_plan.yaml` 补关键词（运维／培训／专项整治／保障方案），
+  修正运维方案、培训方案被误判成 `work_plan`；`technical_proposal.yaml` 补「总体方案／集成方案」
+  与 `layer_ambiguity` 判层说明，修正总体方案误判。
+
+### Fixed — 文种子类型定位与新闻稿识别（全品类实跑驱动）
+- **子类型定位改为「关键词优先」**：`_match_subtypes` 原按「子类型名括号前主名是否连续出现
+  在文件名里」匹配，但公文标题与子类型名的语序天然相反——子类型「会议通知」vs 标题
+  「关于召开……会议**的通知**」、子类型「征求意见函」vs 标题「关于征求《X》意见的**函**」，
+  整名包含永远不成立。实测通知/函的子类型几乎全部定位失败，会同时倒出 3-4 套骨架让 Agent 挑错，
+  正是该函数注释里说要避免的问题。现改为：子类型在规则里声明 `filename_keywords`，
+  按 **关键词长度 + `priority`** 择优（长词压短词，同长度看显式优先级）；未声明关键词的子类型
+  仍按主名包含兜底，向后兼容。
+- **补 `filename_keywords`**：`letter` 4 类（复函/督办函/工作提示函/征求意见函）、
+  `notice` 3 类（印发类/事项通知/会议通知）、`implementation_plan` 3 类（演练/培训/运维方案）
+  全部声明关键词与 `priority`（会议 30 > 印发 20 > 事项 0），确保「印发」压住兜底的「工作」。
+- **新闻稿识别补齐**：`news.yaml` 此前只有 `check_rules` 的分段关键词、**没有 `filename_keywords`**，
+  于是「全市安全生产工作会议召开」这类标准新闻标题既不含"新闻/简报"字样，也判不成非公文长文档，
+  最终落到默认 `notice`，语体跟着错成「庄重严谨」。现按 `news.yaml` 自身 `title.patterns`
+  的标题范式补关键词（召开/举行/闭幕/开幕/揭牌/签约/本报讯 等）。因关键词匹配是长词优先，
+  带「通知」的标题仍判 `notice`，不会被「召开」抢走。
+
+### Added
+- **写作要点资产库** `references/writing-notes.md`：从实际发出、带文号、已办成事的公文定稿中
+  反推的写法（印发通知／三种函／质量清单），脱敏后入库，比通用教材更贴近真实操作。
+- **调用情景梳理** `references/call-scenarios.md`：说明同一 LLM 能力在不同调用环境下的正确用法，
+  纠正「未配置 `GONGWEN_LLM_API` 就打印跳过」在 Agent 托管场景下的错误假设。
+- **总体方案判层**：`technical_proposal.yaml` 新增 `layer_ambiguity`，明确「总体方案」在
+  论证→设计→执行→约束四层族谱中的归属判定，并在 `prompts/style-prompts.md` 补判据、
+  速查表加歧义标记、高频误判自查扩为四条。
+
+### Tests
+- 新增 `TestSubtypeKeywordMatching`（12 项）与 `TestNewsDetection`（6 项），锁死两处退化：
+  通知/函各子类型必须唯一定位、判不出时全列不瞎猜、长词优先、每个子类型必须声明关键词、
+  事件陈述式标题判新闻稿且带「通知」的仍判通知。
+- 新增 `test_style_chain_integrity.py`（64 项）、`test_draft_date_format.py`（17 项）、
+  `test_revision_verify_forms.py`（6 项），并扩充 `test_writing_notes.py`（+34 项）。
+- 全量 1006 passed / 23 skipped；27 类文种 `draft` 全链路复跑 27/27 通过。
+
 ## v2.38.0 (2026-12-17)
 
 ### Added

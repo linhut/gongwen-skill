@@ -1,54 +1,121 @@
-# (c) 2026 Jose AI (https://www.linhut.cn)
-# https://github.com/linhut/gongwen-skill
-# Licensed under the PolyForm Noncommercial License 1.0.0. See the LICENSE file for details.
-
 template_name: 函
 document_type: letter
-
-# --- 版式预设（v2.18）---
-# 供 `optimize --layout <json>` / inject_header 使用；键名与 inject_header 参数一致。
-# 取值依据 GB/T 9704-2012 函的版式，并吸收带文号函件定稿的做法：
-#   - 机关名字号按机关名长度自适应（char_scale 不填则自动横向压缩保持一行）
-#   - 机关名行距 80pt、发文字号行距 20pt（定稿实测；常规文种不填则取正文行距）
-# 单位专用版式建议复制 etc/redheader_sample.json 后按需修改。
 layout_preset:
   header:
     size: 30
-    color: "E00000"          # 国标标准红为 FF0000；定稿用 FF0000，可按单位红头实样调整
+    color: E00000
     blank_lines: 2
-    font: "方正小标宋简体"
+    font: 方正小标宋简体
   footer:
     enabled: true
     line_spacing_pt: 30
   page_number:
     enabled: true
-    font: "宋体"
+    font: 宋体
     size: 14
-    alignment: "right"       # 单页码居右空一字、双页码居左空一字
-    format: "- {PAGE} -"
-
+    alignment: right
+    format: '- {PAGE} -'
+writing_notes:
+  style: 请示商洽
+  display: 函（平行文；含复函、督办函、工作提示函、征求意见函四种）
+  choose_subtype_first: 先判断属于哪一种函，选错子类型即为文种失当
+  subtypes:
+  - name: 复函（答复类）
+    use_when: 答复对方来函所询事项（含拒绝类答复）
+    # 子类型定位关键词（v2.38.1）：只判「是不是」不判「像不像」，
+    # 因为子类型名与公文标题语序天然相反（「复函」vs「关于……的复函」）。
+    filename_keywords: [复函]
+    skeleton:
+    - 标题：关于 XX 事宜的函 / 关于 XX 的复函
+    - 受文对象：XX 部门：
+    - 复述来函要点：贵单位报送的 XX 已收悉。其中提及"……"事宜。（原文引用加引号）
+    - 处理经过与研判结论：XX 高度重视，第一时间梳理研究。经研判（对比维度…），结论是……
+    - 明确答复与建议：请贵单位结合 XX 实际，自主规划推进……，切实规避重复投入。感谢理解与支持。
+    - 收尾：专此致函。
+    key_points:
+    - 研判要给理由不给情绪：用客观差异（口径/标准/流程）支撑结论
+    - 先复述后反驳：引用对方原话，再逐点对照，逻辑无懈可击
+    - 拒绝类复函要留台阶：结尾补一句建设性建议
+    closing: 专此致函。
+  - name: 督办函（对照清单式）
+    use_when: 上级对下级硬性督办，要求对照清单限期整改
+    filename_keywords: [督办函, 督办]
+    skeleton:
+    - 标题：关于 XX 进度的督办函
+    - 受文对象
+    - 依据交代：根据《XX指南》及 XX 会议（调研）要求，现——
+    - 正文（通常仅两三条）：请执委会高度重视，对照附件《问题清单》……
+    - 附件：问题清单（序号/单位/问题类型/现状/整改要求）
+    - 落款与日期
+    key_points:
+    - 核心特征：正文短、清单长，正文只做指路
+    - 整改要求给到"数量+规格+动作"（如配 2 台 42U 机柜、敷设 5×35mm² 电缆）
+    - 时限必须具体到日期
+  - name: 工作提示函（督促+指导）
+    use_when: 督促推进但不处分的层级，含方法路径
+    filename_keywords: [工作提示函, 提示函, 提示]
+    skeleton:
+    - 受文对象
+    - 背景与定性：检查/勘察范围 → 总体评价 + 遗留问题分项列举 + 风险后果
+    - 提示事项：一、二、三、四（每条 = 要求 + 方法 + 时限）
+    - 收尾要求：政治站位句 + 报送机制（每周五 17 时前报进展）
+    - 联系人、附件清单、落款
+    key_points:
+    - 每条小标题用「动宾+目的」句式：对照清单逐项排查，把问题底数摸清楚
+    - 风险后果句是全文最重的一句，要写到"影响核心业务"级别
+    - 原则表述：整改一项、验收一项、销号一项
+  - name: 征求意见函（附方案稿随文下发）
+    use_when: 就方案/文件稿向多家单位征集修改意见，需设定反馈截止并收口
+    # 「征求意见」「征求……意见」才是标题里的真实写法；
+    # 「征求意见函」整名几乎不会出现在标题中（标题写成「关于征求《X》意见的函」）。
+    filename_keywords: [征求意见函, 征求意见, 征求, 意见稿, 征询]
+    skeleton:
+    - 主送：各工作部门，各承办地执委会：（可并列多个受文单位）
+    - 背景一句：XX 活动将于 X 年 X 月 X 日至 X 日在 XX 举办，为扎实做好 XX 工作，我部起草了《XX 工作方案（征求意见稿）》
+    - 征求要求（一句话套到底）：请……结合实际工作认真研究，形成书面修改意见，于 X 年 X 月 X 日 17:00 前反馈至我部，逾期未反馈视为无意见。
+    - 结束语：专此致函，请予支持为盼！
+    - 附件：《XX 工作方案（征求意见稿）》（正文不复述方案内容）
+    - 落款 + 日期 + （联系人：XXX，联系方式：XXX）
+    key_points:
+    - 「逾期未反馈视为无意见」是本子类型的关键条款——没有这句，意见征集无法收口
+    - 截止时间写到时点（17:00）而非只写日期，便于安排汇总
+    - 征求要求一句话包含四要素：对象 + 动作（认真研究/形成书面意见）+ 明确截止时刻 + 沉默推定条款
+    - 正文不复述方案内容，一句「起草了《XX》」带过，实质内容全在附件
+    - 结束语与复函不同：复函用「专此致函。」，征求意见函加「请予支持为盼！」表请求
+    pitfalls:
+    - 漏写「逾期未反馈视为无意见」，导致永远等不齐回复
+    - 只写截止日期不写时点
+    - 把方案内容摘要抄进正文，附件反而变冗余
+    - 对已定事项仍用征求意见函（应改用通知下发）
+    closing: 专此致函，请予支持为盼！
+  subtype_differences:
+  - 提示函用于"督促但不处分"；更正式用督办函；更严厉用通报
+  - 对上级/平级措辞降档（请求型），对下级可加"严肃追责"
+  - 征求意见函：最短（不足 250 字），附件方案稿承载全部内容，必须有「逾期未反馈视为无意见」条款
+  - 征求意见函只征意见不作决定；已定事项要下发，改用通知
+  language:
+  - 平级用"贵单位/请/感谢理解支持"，不居高临下
+  - 文种别用错：对上级用报告/请示，对平级用函，对下级用通知/批复
 check_rules:
-  - id: CHK-L001
-    name: 称谓检查
-    severity: P1
-    field: salutation.check
-    expected: 使用规范机关称谓
-    message: 称谓应使用全称或规范化简称
-    category: content
-
-  - id: CHK-L002
-    name: 结束语检查
-    severity: P1
-    field: ending.check
-    expected: 包含规范结束语
-    message: 函应以"特此函复"、"请予函复"等结束语结尾
-    category: content
-
-  - id: CHK-L003
-    name: 语言规范检查
-    severity: P2
-    field: language.formal
-    expected: 语言规范得体
-    message: 函的语言应规范、得体、简明
-    category: content
+- id: CHK-L001
+  name: 称谓检查
+  severity: P1
+  field: salutation.check
+  expected: 使用规范机关称谓
+  message: 称谓应使用全称或规范化简称
+  category: content
+- id: CHK-L002
+  name: 结束语检查
+  severity: P1
+  field: ending.check
+  expected: 包含规范结束语
+  message: 函应以"特此函复"、"请予函复"等结束语结尾
+  category: content
+- id: CHK-L003
+  name: 语言规范检查
+  severity: P2
+  field: language.formal
+  expected: 语言规范得体
+  message: 函的语言应规范、得体、简明
+  category: content
 fix_rules: []

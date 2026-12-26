@@ -1,33 +1,46 @@
-# (c) 2026 Jose AI (https://www.linhut.cn)
-# https://github.com/linhut/gongwen-skill
-# Licensed under the PolyForm Noncommercial License 1.0.0. See the LICENSE file for details.
-
 template_name: 总结
 document_type: summary
-
 check_rules:
-  - id: CHK-SUM001
-    name: 总结结构检查
-    severity: P1
-    field: content.structure
-    expected: 结构完整
-    message: 总结应包含工作回顾、成绩、不足和改进方向
-    category: content
-
-  - id: CHK-SUM002
-    name: 总结数据检查
-    severity: P2
-    field: content.data
-    expected: 有具体数据支撑
-    message: 总结应有具体数据和实例支撑
-    category: content
-
-  - id: CHK-SUM003
-    name: 总结结语检查
-    severity: P2
-    field: ending.check
-    expected: 包含规范结语
-    message: 总结可以"特此总结"等收尾，或自然的总结性段落结尾
-    category: content
-
+- id: CHK-SUM001
+  name: 总结结构检查
+  severity: P1
+  field: content.structure
+  expected: 结构完整
+  message: 总结应包含工作回顾、成绩、不足和改进方向
+  category: content
+- id: CHK-SUM002
+  name: 总结数据检查
+  severity: P2
+  field: content.data
+  expected: 有具体数据支撑
+  message: 总结应有具体数据和实例支撑
+  category: content
+- id: CHK-SUM003
+  name: 总结结语检查
+  severity: P2
+  field: ending.check
+  expected: 包含规范结语
+  message: 总结可以"特此总结"等收尾，或自然的总结性段落结尾
+  category: content
 fix_rules: []
+writing_notes:
+  style: 总结汇报
+  display: 总结/汇报/月报（回顾已完成工作，归因并提出下一步）
+  skeleton:
+  - 标题：XX 工作总结 / XX 工作月报
+  - 表头（个人报送时）：时间 / 姓名 / 部门 三行
+  - 一、本期工作：分条列，每条一段，条间用分号，末条用句号
+  - 二、下期工作：分条列，与本期工作形成推进链条
+  - （可选）存在问题：具体可指认，不写「仍有不足」
+  key_points:
+  - 每条工作的落点是「产出了什么」，不是「参与了什么」
+  - 写法公式：动词 + 对象 + 具体动作 + 达到的状态或产出物
+  - 下期工作要能与本期接得上：本期「启动梳理」→ 下期「形成方案并实地考察」
+  - 数据要给基准（同比/环比/与目标比），只写「完成 X 项」读者无法判断
+  - 个人总结不必拔高，写实事比写态度更受认可
+  pitfalls:
+  - 只罗列工作量，不说明做成了什么
+  - 本期与下期工作两张皮，看不出推进逻辑
+  - 通篇「进一步加强」「持续提升」等无信息量表述
+  - 把总结写成请示（夹带请求事项，应另文请示）
+  closing: （无固定结语，以下期工作末条收尾）

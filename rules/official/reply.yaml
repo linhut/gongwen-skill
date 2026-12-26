@@ -1,33 +1,60 @@
-# (c) 2026 Jose AI (https://www.linhut.cn)
-# https://github.com/linhut/gongwen-skill
-# Licensed under the PolyForm Noncommercial License 1.0.0. See the LICENSE file for details.
-
 template_name: 批复
 document_type: reply
-
+writing_notes:
+  style: 庄重严谨
+  display: 批复（答复下级请示事项）
+  skeleton:
+  - 标题：关于 XX 的批复
+  - 主送机关：报送请示的下级单位
+  - 收文段：你单位《关于……的请示》及相关资料已收悉。
+  - 评审/研究过程：X 年 X 月 X 日，我单位组织专家和 XX 部门对《……》进行评审。
+  - 表态 + 可追溯标识：根据专家和部门意见，同意《……》，项目编码：XXXX。现将有关事项批复如下：
+  - 分要素列明（可研类批复的固定六项）：一、项目建设单位 二、建设地点 三、建设内容 四、数据资源共享 五、总投资及资金来源 六、建设周期
+  - 约束性末段：须严格遵守相关法律法规；本次审查结果仅作为本阶段投资控制依据；不得擅自突破批复规模。
+  - 附件：评审意见等
+  - 落款 + 日期；版记：抄送 / 印发机关与日期 / 校对
+  key_points:
+  - 要素齐全比文采重要：批复是执行与审计依据，少一项结算时必被追问
+  - 「总投资及资金来源」必须给分项构成（建设费/其他费/预备费 + 资金渠道），只写总额不合格
+  - 表态词要明确：「同意」与「原则同意」有实质区别，后者须在后文说明附加条件
+  - 末段约束条款（守法 + 仅本阶段 + 不得突破）几乎可整段复用，只需替换审批机关
+  - 版记三行齐全：抄送（含共印份数）、印发机关与日期、校对
+  pitfalls:
+  - 只表态不列要素，下级无法据此执行
+  - 投资只写总额，无分项构成
+  - 用「原则同意」却不说明附加条件，留下扯皮空间
+  - 有落款无版记，或版记缺「（共印 X 份）」
+  - 批复对象不是请示单位（越级或错发）
+  closing: 此复。
+  fixed_outline:
+    note: 可行性研究报告类批复的固定六要素，可直接用于骨架生成
+    items:
+    - 一、项目建设单位
+    - 二、建设地点
+    - 三、建设内容（按（1）（2）（3）列子项，每项写「建什么 + 解决什么问题」）
+    - 四、数据资源共享（引用规范名称，说明目录/清单/交换方式）
+    - 五、总投资及资金来源（总额 + 分项构成 + 资金渠道）
+    - 六、建设周期
 check_rules:
-  - id: CHK-RP001
-    name: 批复对象检查
-    severity: P0
-    field: content.reply_to
-    expected: 引述请示标题
-    message: 批复开头应引述下级机关请示的标题和文号
-    category: content
-
-  - id: CHK-RP002
-    name: 批复结语检查
-    severity: P2
-    field: ending.check
-    expected: 包含规范结语
-    message: 批复应以"此复"、"特此批复"等结语结尾
-    category: content
-
-  - id: CHK-RP003
-    name: 批复态度检查
-    severity: P1
-    field: content.attitude
-    expected: 态度明确
-    message: 批复应明确表态（同意/不同意/部分同意）
-    category: content
-
+- id: CHK-RP001
+  name: 批复对象检查
+  severity: P0
+  field: content.reply_to
+  expected: 引述请示标题
+  message: 批复开头应引述下级机关请示的标题和文号
+  category: content
+- id: CHK-RP002
+  name: 批复结语检查
+  severity: P2
+  field: ending.check
+  expected: 包含规范结语
+  message: 批复应以"此复"、"特此批复"等结语结尾
+  category: content
+- id: CHK-RP003
+  name: 批复态度检查
+  severity: P1
+  field: content.attitude
+  expected: 态度明确
+  message: 批复应明确表态（同意/不同意/部分同意）
+  category: content
 fix_rules: []

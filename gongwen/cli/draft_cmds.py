@@ -35,6 +35,34 @@ from pathlib import Path
 _logger = logging.getLogger(__name__)
 
 
+def normalize_cn_date(raw: str) -> str:
+    """把成文日期规范成公文的「YYYY年M月D日」写法。
+
+    2026-12-26 新增。此前 --date 原样写入正文：传 `2026-03-01` 就排成
+    `2026-03-01`，与 GB/T 9704 的成文日期写法不符，而用户很难自己发现
+    （check 只查对齐不查写法）。这里把常见机器格式统一转成中文格式：
+        2026-03-01 / 2026/3/1 / 2026.03.01 → 2026年3月1日
+    已是中文格式或无法识别的原样返回，不臆造。
+    """
+    if not raw:
+        return raw
+    s = str(raw).strip()
+    if not s:
+        return s
+    # 已是中文格式：日、月、年齐全即视为合规，但去掉月/日的前导零
+    # （GB/T 9704 作「2026年3月1日」，不作「2026年03月01日」）
+    import re
+    m_cn = re.fullmatch(r"(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日", s)
+    if m_cn:
+        y, mo, d = m_cn.groups()
+        return f"{y}年{int(mo)}月{int(d)}日"
+    m = re.fullmatch(r"(\d{4})\s*[-/.]\s*(\d{1,2})\s*[-/.]\s*(\d{1,2})", s)
+    if m:
+        y, mo, d = m.groups()
+        return f"{y}年{int(mo)}月{int(d)}日"
+    return s
+
+
 def _resolve_fm_doc_type(input_src: str, explicit: str | None) -> str:
     """从 Markdown Front Matter 提取 doc_type（仅文件路径时；'-' 或显式 -t 直接返回）。
 
@@ -81,6 +109,8 @@ def cmd_draft(args: argparse.Namespace) -> int:
     # 类型解析：显式 -t > Front Matter doc_type > 默认 notice
     # （两阶段共用同一类型，避免 md2docx 内部 Front Matter 覆盖导致 optimize 类型不一致）
     doc_type = _resolve_fm_doc_type(getattr(args, "input", ""), args.doc_type) or "notice"
+    # 成文日期规范成中文写法（2026-03-01 → 2026年3月1日）
+    args.date = normalize_cn_date(getattr(args, "date", ""))
     from gongwen.cli.signing_choice import command_signing_status
     signing_status = command_signing_status(
         doc_type, getattr(args, "command_stage", "draft"),

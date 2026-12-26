@@ -19,6 +19,7 @@ from gongwen.cli.style_helpers import (
     _merge_style_mapped,
     _validate_style,
     _load_style_prompt,
+    default_style_for,
 )
 from gongwen.cli.helpers import (
     detect_doc_type as _detect_doc_type,
@@ -182,8 +183,10 @@ def _run_tracked_change_mode(args, changes, out_name):
         if tc_changes:
             import zipfile
             with zipfile.ZipFile(result) as archive:
-                if b'w:ins' not in archive.read('word/document.xml'):
-                    print("❌ 修订完整性验证失败：缺少 w:ins", file=sys.stderr)
+                _doc = archive.read('word/document.xml')
+                # 2026-12-26 修复：纯删除修订（只有 w:del、无 w:ins）不应判失败
+                if not any(t in _doc for t in (b'w:ins ', b'w:ins>', b'w:del ', b'w:del>')):
+                    print("❌ 修订完整性验证失败：缺少 w:ins/w:del", file=sys.stderr)
                     return 1
         print(f"✅ 修订版文档已生成: {result}")
         print(f"  共 {len(tc_changes)} 处修订标记（Word 打开后可通过「审阅→修订」逐条接受/拒绝）")
@@ -248,6 +251,203 @@ def _tracked_content_suggestions(args, changes):
             author=author,
         ))
     return suggestions
+
+
+def _write_style_task(tasks_path, style_name, style_prompt, paras, perspective, changes):
+    """把"按该风格再审一遍"导出为 Agent 可执行的结构化待办。
+
+    2026-12-25 新增。背景：风格增强原只支持 CLI 自调 LLM（GONGWEN_LLM_API），
+    在 Agent 托管场景下 LLM 就是调用方，不该再要求配一套 API。
+    本函数把风格要求 + 段落原文导出，Agent 处理完经 --input-tasks 回填即可。
+
+    输出 schema 与 `_tracked_output_tasks` 的 style_enhance 任务保持一致，
+    使 `--input-tasks` 的合并逻辑无需改动即可复用。
+    """
+    # 已由用户显式指定的段落，不重复要求风格改写（避免与人工意图冲突）
+    covered = {c.get("paragraph_index") for c in changes if c.get("paragraph_index") is not None}
+    todo = [p for p in paras if p["paragraph_index"] not in covered]
+
+    data = {
+        "version": 2,
+        "source": "optimize-content --changes 风格增强待办",
+        "style_name": style_name,
+        "perspective": perspective or "",
+        "instruction": (
+            f"请按 style_prompt 的「{style_name}」语体要求，逐段判断是否需要改写。"
+            "只输出确需改动的段落；optimized_text 必须是改写后的完整段落文本；"
+            "reason 写清改了什么、依据语体中的哪条要求；"
+            "不要改动事实、数据、单位名称，不要为了凑数而改写。"
+        ),
+        "tasks": [
+            {
+                "task_id": "style_enhance",
+                "style_name": style_name,
+                "style_prompt": style_prompt,
+                "paragraphs": todo,
+                "results": [],
+            }
+        ],
+    }
+    Path(tasks_path).write_text(
+        json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _match_subtypes(subtypes: list, doc_hint: str = "") -> list:
+    """按文档名挑选匹配的子类型，避免把多套骨架一起倒给 Agent。
+
+    2026-12-26 新增。实施方案下有演练/培训/运维三类子类型，骨架差异很大；
+    用户写「XX 运维方案」时若同时看到演练骨架，很容易挑错。
+
+    匹配策略（v2.38.1 重写，按「关键词优先、名字兜底」两级）：
+      1. 子类型若声明 `filename_keywords`，就用关键词判。为什么不能只靠名字：
+         子类型名是「会议通知」，而公文标题天然写作「……会议**的通知**」——
+         语序相反，「会议通知」在标题里根本不连续，整名包含永远匹配不上；
+         函同理（子类型「征求意见函」vs 标题「关于征求《X》意见的函」）。
+      2. 未声明关键词的子类型（如实施/演练/运维方案，标题就是「XX运维方案」）
+         沿用「取括号前主名做包含匹配」的老办法，保持向后兼容。
+      3. 多个候选时按 (关键词长度, priority) 取最强的一组：长词压短词，
+         同长度看 `priority` 显式声明（如「会议」要压住泛词「开展」）。
+
+    Returns:
+        命中的子类型列表；无一命中返回空列表（调用方据此全列供人选）。
+    """
+    if not subtypes or not doc_hint:
+        return []
+    text = str(doc_hint)
+    scored: list[tuple[tuple[int, int], int, dict]] = []
+    for idx, sub in enumerate(subtypes):
+        name = str(sub.get("name") or "")
+        kws = [str(k).strip() for k in (sub.get("filename_keywords") or [])]
+        kws = [k for k in kws if k]
+        prio = sub.get("priority")
+        try:
+            prio = int(prio) if prio is not None else 0
+        except (TypeError, ValueError):
+            prio = 0
+        best = (0, 0)
+        if kws:
+            for kw in kws:
+                if kw in text:
+                    best = max(best, (len(kw), prio))
+        else:
+            # 子类型名形如「演练方案（应急／专项演练）」——取「（」前的主名做匹配
+            core = name.split("（")[0].split("(")[0].strip()
+            if core and core in text:
+                best = max(best, (len(core), prio))
+        if best[0]:
+            scored.append((best, -idx, sub))
+    if not scored:
+        return []
+    # 取最强分数；同分全留（宁可多列一套，也不能静默丢掉正确选项）
+    scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    top = scored[0][0]
+    return [sub for sc, _neg, sub in scored if sc == top]
+
+
+def _dump_writing_notes(notes: dict, style_hint: str = "", doc_hint: str = "") -> None:
+    """打印文种写作规范（--show-rules），供 Agent 生成前直接读取。
+
+    2026-12-25 新增。rules/official/*.yaml 的 writing_notes 是从带文号定稿
+    反推的写法（结构骨架 / 关键经验 / 禁忌 / 结语），Agent 生成前应先看这里，
+    避免只按通用腔调套模板。
+
+    Args:
+        notes: 规则文件的 writing_notes 段落
+        style_hint: 文种标识（用于取默认语体）
+        doc_hint: 文档名或路径，用于在多个子类型中定位当前该用哪一个
+    """
+    if not notes:
+        return
+    print(f"\n📝 写作规范「{notes.get('display') or style_hint}」"
+          f"（语体：{notes.get('style') or default_style_for(style_hint)}）")
+
+    # 方案族谱定位（实施方案是技术方案的子集，这条必须先说）
+    if notes.get("family_position"):
+        print(f"  ⇢ 族谱位置：{notes['family_position']}")
+
+    # 层级歧义（「总体方案」「建设方案」可能是设计层也可能是执行层，须先判一次）
+    amb = notes.get("layer_ambiguity")
+    if isinstance(amb, dict):
+        if amb.get("note"):
+            print(f"  ⇢ 先判层级：{amb['note']}")
+        if amb.get("design_when"):
+            print(f"      设计层 · {amb['design_when']}")
+        if amb.get("execute_when"):
+            print(f"      执行层 · {amb['execute_when']}")
+
+    # 版式说明（纪要等有特殊版头的文种）
+    for item in notes.get("layout_note") or []:
+        print(f"  ▤ {item}")
+
+    # 子类型：只打印"与本文件名匹配"的那一个；文件名判不出来时全列，供人选。
+    # 理由：运维方案的写作规范里出现演练/培训骨架，Agent 会挑错骨架套用。
+    _subs = notes.get("subtypes") or []
+    _matched = _match_subtypes(_subs, doc_hint) if _subs else []
+    _picked = bool(_matched)
+    _own_check: list = []
+    if _subs and not _picked and notes.get("choose_subtype_first"):
+        print(f"  ⚠️ {notes['choose_subtype_first']}")
+    if _picked:
+        print(f"  ▸ 已按文件名定位子类型（通用骨架与其余 {len(_subs) - len(_matched)} 类不适用，未列出）")
+    for sub in (_matched or _subs):
+        print(f"  ▸ 子类型：{sub.get('name')}（适用：{sub.get('use_when', '')}）")
+        for step in sub.get("skeleton") or []:
+            print(f"      · {step}")
+        for kp in sub.get("key_points") or []:
+            print(f"      ✦ {kp}")
+        for pit in sub.get("pitfalls") or []:
+            print(f"      ✗ 忌 {pit}")
+        # 子类型可自带自检清单，覆盖通用清单（运维查 SLA 分档，不查任务表）
+        if sub.get("checklist"):
+            _own_check.extend(sub["checklist"])
+
+    # 命中子类型时，通用骨架/要点/禁忌会与子类型打架（如"总体要求"vs"演练目的"），
+    # 故跳过这三段；但结语与自检清单是通用的，仍照常输出。
+    if not _picked:
+        for step in notes.get("skeleton") or []:
+            print(f"  · {step}")
+        for kp in notes.get("key_points") or []:
+            print(f"  ✦ {kp}")
+        for pit in notes.get("pitfalls") or []:
+            print(f"  ✗ 忌 {pit}")
+
+    # 固定要素清单（批复六要素等）
+    outline = notes.get("fixed_outline")
+    if isinstance(outline, dict):
+        if outline.get("note"):
+            print(f"  ▸ 固定要素：{outline['note']}")
+        for it in outline.get("items") or []:
+            print(f"      · {it}")
+
+    # 同一文种的多形态（报告分总结类/事项类）
+    two = notes.get("two_types")
+    if isinstance(two, dict):
+        if two.get("note"):
+            print(f"  ▸ {two['note']}")
+        for key in ("summary_type", "matter_type"):
+            t = two.get(key)
+            if isinstance(t, dict):
+                print(f"      形态·{t.get('name')}：{t.get('structure')}")
+                if t.get("use_when"):
+                    print(f"        适用：{t['use_when']}")
+
+    # 衍生场景（复盘会等）
+    extra = notes.get("review_meeting")
+    if isinstance(extra, dict):
+        if extra.get("note"):
+            print(f"  ▸ {extra['note']}")
+        for k in ("notice_five_elements", "agenda_must_name",
+                  "self_criticism_structure", "self_criticism_tip"):
+            if extra.get(k):
+                print(f"      · {extra[k]}")
+
+    # 验收自检清单：子类型自带时以其为准，否则用文种通用清单
+    for item in (_own_check or notes.get("checklist") or []):
+        print(f"  ✓ 自检：{item}")
+
+    closing = notes.get("closing") or ""
+    if closing and not closing.startswith("（"):
+        print(f"  结语：{closing}")
 
 
 def _tracked_output_tasks(args, changes, style_name, style_prompt, content_rules, doc_type):
@@ -643,7 +843,12 @@ def _tracked_verify_and_report(args, result, tc_changes, suggestions, revision_a
             with _zipfile.ZipFile(result) as z:
                 names = z.namelist()
                 has_comments = 'word/comments.xml' in names
-                has_revision = b'w:ins' in z.read('word/document.xml')
+                # 2026-12-26 修复：原先只认 w:ins，纯删除修订（如删掉「需」字）
+                # 只有 w:del 而无 w:ins，会被误判为「批注完整性验证失败」。
+                # 修订标记 = 插入 或 删除，任一存在即算有修订。
+                _doc = z.read('word/document.xml')
+                has_revision = (b'w:ins ' in _doc or b'w:ins>' in _doc
+                                or b'w:del ' in _doc or b'w:del>' in _doc)
                 # 有批注预期时批注必须存在；有修订预期时修订必须存在
                 ok = has_comments
                 if len(tc_changes) > 0:
@@ -778,6 +983,14 @@ def cmd_optimize_content(args):
                 print(f"  段落结构: {len(content_rules['structure'])} 段")
             if content_rules.get("focus_checks"):
                 print(f"  重点检查: {len(content_rules['focus_checks'])} 项")
+            _dump_writing_notes(rules.get("writing_notes") or {}, style_hint=doc_type,
+                                doc_hint=Path(args.input).stem)
+            # --show-rules 是只读查询：打印完就返回，不再要求 --changes。
+            # 2026-12-26 修复：此前会继续走主流程，因缺 changes 而 return 2，
+            # 让"只想看该文种怎么写"的用户收到一条无关的报错。
+            if not getattr(args, 'changes', None) \
+                    and not getattr(args, 'auto_generate', False):
+                return 0
     except Exception as e:
         print(f"  ❌ 规则加载失败（{e}），为避免错误文种规则，已终止", file=sys.stderr)
         return 2
@@ -788,7 +1001,7 @@ def cmd_optimize_content(args):
         # P2-30 修复：auto_generate 分支内 changes 尚未赋值，先声明空列表，
         # 避免 _extract_dominant_style(changes) 引用未绑定变量（UnboundLocalError）
         changes: list = []
-        style_name_e = _validate_style(_extract_dominant_style(changes) or "") if changes else "庄重严谨"
+        style_name_e = _validate_style("", doc_type)
         style_prompt_e = _load_style_prompt(style_name_e)
         if not llm_configured():
             print("⚠️ LLM 未配置（设置 GONGWEN_LLM_API 或 GONGWEN_OPTIMIZE_LLM_API 可启用），仅生成规则级结构建议")
@@ -797,6 +1010,7 @@ def cmd_optimize_content(args):
             doc_type=doc_type,
             content_rules=content_rules,
             style_prompt=style_prompt_e,
+            style_name=style_name_e,
         )
         print(f"🤖 基于内置规则自动生成 {len(changes)} 处优化建议")
     else:
@@ -826,18 +1040,12 @@ def cmd_optimize_content(args):
 
     # B29 修复：style_name 提前计算（仅依赖 args.style/changes/doc_type，均已就绪）
     # ——必须位于 --input-tasks 分支之前，否则该分支内引用 style_name 触发 NameError
-    TYPE_STYLE_MAP = {
-        "notice": "庄重严谨", "decision": "庄重严谨", "opinion": "庄重严谨",
-        "letter": "请示商洽", "request": "请示商洽",
-        "report": "宏观概括", "summary": "宏观概括",
-        "minutes": "平实简洁", "regulation": "法规条文",
-        "speech": "会议主持词", "host_speech": "会议主持词", "news": "庄重严谨",
-    }
+    # 文种→语体映射统一由 style_helpers._DOC_TYPE_STYLE 提供（含非公文语体），
+    # 此处不再维护第二份表，避免两处口径漂移。
     style_name = _validate_style(
         getattr(args, 'style', None)          # 1. --style 显式指定
         or _extract_dominant_style(changes)    # 2. changes.json style 字段
-        or TYPE_STYLE_MAP.get(doc_type, "")    # 3. doc_type 自动推断
-        or "庄重严谨")                         # 4. 兜底
+        or default_style_for(doc_type))        # 3. doc_type 自动推断（未知文种→庄重严谨）
 
     # V1：--input-tasks 读入 Agent 回填结果，合并到 changes（事实核验修正 + 风格建议）
     # B3 修复：合并前按 (paragraph_index, original_text) 去重 + 整段/局部包含检查
@@ -1030,7 +1238,12 @@ def cmd_optimize_content(args):
     if len(changes) > 5:
         print(f"  ... 还有 {len(changes) - 5} 处变更未列出")
 
-    if not args.apply:
+    # 预览模式：仅当不导出待办时才提前返回。
+    # 2026-12-25 修复：原实现无条件 return，导致 `--output-tasks`（Agent 两阶段
+    # 工作流的第一步：把"按语体审一遍"导出给调用方 LLM）在预览阶段就被截断，
+    # 待办文件根本不生成——只有加上 --apply 才能导出，而 --apply 又会直接写文档。
+    # 现在：纯预览仍快速返回；带 --output-tasks 则继续走到导出逻辑，导完再返回。
+    if not args.apply and not getattr(args, 'output_tasks', ''):
         print()
         print("─── 预览模式 ───")
         print("以上是变更内容预览。")
@@ -1041,8 +1254,12 @@ def cmd_optimize_content(args):
 
     # 执行模式
     # v2.18：未指定 --output 时，产物落在原文档所在目录（此前为当前工作目录）
+    # 2026-12-25：改用已解析的 style_name（含文种推断），不再只取 changes 的众数。
+    # 原写法 `_extract_dominant_style(changes)` 在 changes 不带 style 时返回 None，
+    # 文件名会变成"原名__2026-12-25_v1.docx"（双下划线 + 无风格标识）；
+    # 且它与打印出来的"🎨 风格"可能不是同一个值，用户看到的和文件名对不上。
     out_name = args.output or (Path(args.input).parent /
-                               _build_output_name(args.input, "B", _extract_dominant_style(changes)))
+                               _build_output_name(args.input, "B", style_name))
 
     # 改进 D：加载风格提示词（供 Agent/LLM 生成建议时参考，输出风格信息）
     # B29 修复：style_name 已在上方（--input-tasks 之前）提前计算，此处不再重复
@@ -1051,27 +1268,68 @@ def cmd_optimize_content(args):
         print(f"🎨 风格: {style_name}（已加载 style-prompts.md 对应提示词 {len(style_prompt)} 字）")
     else:
         print(f"🎨 风格: {style_name}（style-prompts.md 未找到对应段落）")
-
-    # B1（路线 B）+ V3：--changes 路径风格增强——LLM 按 style_prompt 追加风格级建议
-    # V3 修复：默认开启，--no-style-enhance 显式禁用
+    # B1（路线 B）+ V3：--changes 路径风格增强。
+    # 2026-12-25 修正：原实现只认 GONGWEN_LLM_API 一条路，未配置就打印
+    # "未配置，跳过"，在 Agent 托管场景下是错的——此时 LLM 就是调用方本身，
+    # 不该要求它再配一套 API。现按能力分三档：
+    #   ① CLI 自调（配了 GONGWEN_LLM_API）：原行为，直接生成风格建议并追加；
+    #   ② Agent 托管（未配 API，但有 --output-tasks）：导出风格增强待办，
+    #      由调用方 LLM 处理后经 --input-tasks 回填；
+    #   ③ 两者皆无：明确提示可选路径，不谎称"已跳过不影响"。
+    _tasks_exported = False  # 阶段一是否已导出待办（决定是否提前返回）
     if style_prompt and not getattr(args, 'no_style_enhance', False):
         try:
             from engine.auto_optimizer import style_enhance_changes, llm_configured
+            _tasks_path = getattr(args, 'output_tasks', '')
             if llm_configured():
                 from engine.core.document.parser import parse_docx
                 _se_model = parse_docx(str(args.input))
                 _se_paras = [p.text for p in _se_model.paragraphs if p.text and p.text.strip()]
-                style_changes = style_enhance_changes(_se_paras, style_prompt, changes)
+                style_changes = style_enhance_changes(_se_paras, style_prompt, changes,
+                                                      style_name=style_name)
                 if style_changes:
                     # V3：风格增强变更以独立修订作者"风格审校"注入
                     for _sc in style_changes:
                         _sc["revision_author"] = "风格审校"
                     changes.extend(style_changes)
                     print(f"🎨 风格增强: 追加 {len(style_changes)} 条风格级建议（修订作者：风格审校）")
+            elif _tasks_path:
+                # Agent 托管模式：把"按该风格审一遍"变成结构化待办交出去
+                from engine.core.document.parser import parse_docx
+                _se_model = parse_docx(str(args.input))
+                # 只交正文类段落：标题/主送机关/落款/日期/版记等属结构要素，
+                # 按风格改写只会破坏公文骨架（如把"各单位："改成一句"各部门："）
+                _style_eligible = {
+                    "body", "body_section", "heading1", "heading2", "heading3",
+                    "heading4", "leadin", "attachment_body",
+                }
+                _se_paras = [
+                    {"paragraph_index": p.index, "text": p.text}
+                    for p in _se_model.paragraphs
+                    if p.text and p.text.strip() and (p.role or "body") in _style_eligible
+                ]
+                _write_style_task(_tasks_path, style_name, style_prompt, _se_paras,
+                                  getattr(args, 'perspective', ''), changes)
+                print(f"🎨 风格增强: 已导出待办 {len(_se_paras)} 段 → {_tasks_path}"
+                      f"（由调用方 LLM 按「{style_name}」处理，再经 --input-tasks 回填）")
+                _tasks_exported = True
             else:
-                print("🎨 风格增强: 未配置 GONGWEN_LLM_API，跳过（不影响现有流程）")
+                print("🎨 风格增强: 无可用 LLM 通道，本条跳过")
+                print("   → 在 Agent 中调用请加 --output-tasks <文件>：导出风格增强待办交 Agent 处理")
+                print("   → 独立 CLI 使用请设置 GONGWEN_LLM_API（详见 doctor 输出）")
         except Exception as e:
             print(f"  ⚠️ 风格增强跳过（{e}）")
+
+    # Agent 两阶段工作流的第一阶段到此结束：待办已导出，不再生成文档。
+    # 若此时仍往下走，会在没有 --apply 的情况下构造输出名并尝试写盘。
+    if _tasks_exported and not args.apply:
+        print()
+        print("─── 待办已导出（阶段一完成）───")
+        print(f"  待办文件: {getattr(args, 'output_tasks', '')}")
+        print("  下一步：按 style_prompt 处理 paragraphs → 回填 results →")
+        print(f"  python -m gongwen optimize-content {args.input} "
+              f"--changes {args.changes} --input-tasks {getattr(args, 'output_tasks', '')} --apply")
+        return 0
 
     # 执行前硬门禁：所有来源（changes、LLM、input-tasks、风格增强）统一校验。
     # 不能在生成后再报告错段；任一不匹配都不写输出。

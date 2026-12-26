@@ -486,6 +486,69 @@ def _check_required_dirs() -> list[dict]:
     return results
 
 
+def _check_style_prompt_library() -> list[dict]:
+    """检查风格提示词库可达性与完整性。
+
+    2026-12-25 教训：_load_style_prompt 的路径曾多算一层，14 个风格标签
+    全部静默加载为空，"风格增强"无声失效且无任何报错。此处做前置自检：
+    文件可达 + 每个正式标签都能取到正文。
+
+    标签清单从 style_helpers 注册表读取，不再本文件硬编码——否则新增语体时
+    这里会漏检，正好放过刚加的标签（同一份清单维护两处必漂移）。
+    """
+    results: list[dict] = []
+    try:
+        from gongwen.cli.style_helpers import (
+            _load_style_prompt,
+            _style_prompts_path,
+            known_styles,
+            style_aliases,
+            style_prompts_available,
+        )
+    except Exception as e:  # noqa: BLE001
+        return [{
+            "name": "风格提示词库",
+            "ok": False,
+            "detail": f"模块导入失败: {e}",
+            "hint": "检查 gongwen/cli/style_helpers.py",
+        }]
+
+    available = style_prompts_available()
+    path = _style_prompts_path()
+    results.append({
+        "name": "风格提示词库: 文件可达",
+        "ok": available,
+        "detail": str(path) if available else "未找到 prompts/style-prompts.md",
+        "hint": None if available else "项目文件不完整，请重新克隆仓库",
+    })
+    if not available:
+        return results
+
+    tracks = known_styles()
+    formal = tuple(s for v in tracks.values() for s in v)
+    empty = [s for s in formal if not _load_style_prompt(s).strip()]
+    results.append({
+        "name": "风格提示词库: 标签可加载",
+        "ok": not empty,
+        "detail": f"{len(formal) - len(empty)}/{len(formal)} 个风格有提示词"
+                  f"（公文 {len(tracks['公文风格'])} + 非公文 {len(tracks['非公文语体'])}）"
+                  + (f"，缺失：{'、'.join(empty)}" if empty else ""),
+        "hint": None if not empty else "提示词段落标题需含风格名，检查 style-prompts.md",
+    })
+
+    # 别名是兼容层，不要求独立提示词，但必须能归一到已加载的正式标签
+    aliases = style_aliases()
+    broken = [a for a, t in aliases.items() if t not in formal]
+    results.append({
+        "name": "风格提示词库: 别名可归一",
+        "ok": not broken,
+        "detail": f"{len(aliases)} 个兼容别名均指向正式标签" if not broken
+                  else f"指向未注册标签：{'、'.join(broken)}",
+        "hint": None if not broken else "检查 style_helpers._STYLE_ALIASES 的目标值",
+    })
+    return results
+
+
 def _check_dsh_plugin_files() -> list[dict]:
     """检查 DSH 插件文件是否存在且语法正确。"""
     results = []
@@ -1032,6 +1095,8 @@ def _run_all_checks(offline: bool = False) -> dict:
     add(_check_version_consistency())
     for dir_result in _check_required_dirs():
         add(dir_result)
+    for style_result in _check_style_prompt_library():
+        add(style_result)
     add(_check_fonts())
     for file_result in _check_dsh_plugin_files():
         add(file_result)

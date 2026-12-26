@@ -111,7 +111,10 @@ class LiveEditSession:
             "original_text": original_text,
             "optimized_text": new_text,
             "reason": reason,
-            "style": style or "庄重严谨",
+            # 2026-12-25：不再兜底"庄重严谨"。style 是可选入参，未传时留空，
+            # 让下游 `_extract_dominant_style` 跳过它、按 doc_type 推断真实语体。
+            # 塞假值会让"未指定"被误读成"用户指定了庄重严谨"。
+            "style": style or "",
             "reference": reference,
             "timestamp": datetime.now().isoformat(),
         }
@@ -301,7 +304,7 @@ class LiveEditSession:
 
         return cast(Path, result)
 
-    def finalize_both(self, output_base: str | Path, style: str = "庄重严谨",
+    def finalize_both(self, output_base: str | Path, style: str = "",
                       version: int = 1) -> tuple[Path, Path | None]:
         """
         用户确认无更多优化后，同时输出两份文档，文件名遵循 SKILL.md 命名规范
@@ -312,7 +315,7 @@ class LiveEditSession:
 
         Args:
             output_base: 文档名称基础（不含路径和扩展名），如"关于XX的通知"
-            style: 内容风格标签，如"庄重严谨"（默认）
+            style: 内容风格标签，如"庄重严谨"；留空时文件名省略该段（不留空档）
             version: 版本号，从 1 起始（默认）
 
         Returns:
@@ -329,7 +332,9 @@ class LiveEditSession:
         clean_path = Path(self.docx_path).parent / clean_name
 
         # 差异对比版 → 路径 B 规则：{原文档名}_{内容风格}_{日期}_v{版本号}.docx
-        diff_name = f"{stem}_{style}_{today_str}_v{version}.docx"
+        # style 为空时省略中段，避免出现 "原名__2026-12-25_v1" 这种双下划线
+        style_seg = f"{style}_" if style else ""
+        diff_name = f"{stem}_{style_seg}{today_str}_v{version}.docx"
         diff_path = Path(self.docx_path).parent / diff_name
 
         # 1. 生成干净版
