@@ -99,7 +99,7 @@ E 样式学习（从单位定稿学出命名模板）。被 Agent 调用时，�
 
 ```bash
 pip install gongwen-skill            # 最简：直接从 PyPI 装（Python 3.10+）
-python -m gongwen --version          # 验证，应显示 v2.38.1
+python -m gongwen --version          # 验证，应显示 v2.39.0
 python -m gongwen font install       # 装标准字体（方正小标宋/仿宋/楷体，可选）
 
 # 生成一份标准通知模板
@@ -259,9 +259,9 @@ http://127.0.0.1:3080/ 即可让 Agent 自动加载本技能。
 | 2.27.0 – 2.31.x | `>=0.1.2-0 <0.4.0` | 同上 | `dsh-tool-document`（写死） | 宿主缺该包时预设 `never started`，其余能力正常 |
 | 2.32.0 – 2.34.0 | `>=0.2.3-alpha.2 <0.4.0` | 去掉错误的 `settings-plugins`（暂不声明 inject） | `dsh-tool-document`（写死） | 同 `never started` 风险 |
 | 2.35.0 | `>=0.2.3-alpha.2 <0.4.0` | `dsh-client-ui-renderer` + `dsh-client-ui-settings`（正确） | `dsh-tool-document`（写死） | 客户端已正确，预设仍有 `never started` 风险 |
-| **2.38.1 起** | `>=0.2.3-alpha.2 <0.4.0` | 同上 | **按宿主内置预设动态选择**（office / document / 省略） | **推荐**：兼容 0.2.3 与 0.3.0-rc 两条线 |
+| **2.39.0 起** | `>=0.2.3-alpha.2 <0.4.0` | 同上 | **按宿主内置预设动态选择**（office / document / 省略） | **推荐**：兼容 0.2.3 与 0.3.0-rc 两条线 |
 
-> 注意：`engines.dsh` 只决定「能否安装」，不保证运行时设置页与专家预设可用。遇到「设置里没有文档样式配置」或「预设显示加载失败」时，先对照上表确认版本；**升级到 2.38.1 及以上**可同时解决这两类问题。更早版本如仍在使用，建议升级。
+> 注意：`engines.dsh` 只决定「能否安装」，不保证运行时设置页与专家预设可用。遇到「设置里没有文档样式配置」或「预设显示加载失败」时，先对照上表确认版本；**升级到 2.39.0 及以上**可同时解决这两类问题。更早版本如仍在使用，建议升级。
 
 </details>
 
@@ -636,9 +636,9 @@ python -m gongwen font import --from D:\内网共享\字体  # 内网环境：�
 新版本在你的环境里出问题时，可直接回退：
 
 ```bash
-pip install "gongwen-skill==2.38.1"     # Python CLI
-npm i -g gongwen-skill@2.38.1           # DSH 插件
-git checkout v2.38.1 && pip install -e . # 源码
+pip install "gongwen-skill==2.39.0"     # Python CLI
+npm i -g gongwen-skill@2.39.0           # DSH 插件
+git checkout v2.39.0 && pip install -e . # 源码
 ```
 
 回退后运行 `python -m gongwen --version` 确认版本，再生成一份样例文档验证即可。完整清单见 [ROLLBACK.md](ROLLBACK.md)。
@@ -649,7 +649,7 @@ git checkout v2.38.1 && pip install -e . # 源码
 
 源码公开。个人、学习、教育、研究及其它**非商业用途**可按许可证免费使用；**商业使用需事先取得商业授权**，包括商业集成、付费服务、SaaS、企业内部业务流程或商业再分发。政府机关、教育机构、公益组织、公共科研机构等按许可证定义属于非商业主体，可免费使用。商业授权请联系 [Issues](https://github.com/linhut/gongwen-skill/issues) 或邮件 root@linhut.cn。
 
-> 版本说明：本项目自本版起由 MIT 许可证调整为 PolyForm Noncommercial 1.0.0；此前已发布的版本（v2.38.1 及更早）仍依原 MIT 许可证授权，不受影响。
+> 版本说明：本项目自本版起由 MIT 许可证调整为 PolyForm Noncommercial 1.0.0；此前已发布的版本（v2.39.0 及更早）仍依原 MIT 许可证授权，不受影响。
 
 本 Skill 源自开源项目 [AI 公文智能优化助手](https://github.com/linhut/document-ai-assistant)。格式引擎与规则 YAML 版权归原作者所有，依原项目许可证发行。
 
