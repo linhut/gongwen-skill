@@ -10,6 +10,10 @@
 - 修复 v2.39.0 上架驳回：`prompts/style-prompts.md` 与 `rules/official/_common.yaml`
   虽位于 runtime.zip，平台不进入 zip 检查，因而判定内置文件缺失。
 - 技能包外层新增完整 `rules/`、`prompts/` 镜像；CLI 仍使用 runtime.zip 内同源资源。
+  **2026-12-29 实际上传复核**：完整镜像中的 `rules/official/*.yaml` 属于三级文件，
+  会被判「目录层级超限」；最终改为仅将 SKILL.md 引用的 3 份 YAML 与 2 份提示词
+  **平铺到 `references/`**，并把文档引用同步改为扁平路径。CLI 仍使用 runtime.zip
+  内原始目录结构，不受影响。
 - 构建脚本新增版本、目录深度与资源引用自检，上传前拦截同类问题。
 - **sdist 禁止混入本机工作区**：setuptools 默认发现会把未跟踪的 `.dsh/skills`
   等本机文件纳入源码包；`MANIFEST.in` 改为显式排除研发、市场、构建与 Agent 工作目录，
