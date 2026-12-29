@@ -25,6 +25,24 @@ recursive-include assets/templates *.docx
 prune tests
 prune .github
 prune .workbuddy
+# setuptools 的默认文件发现会纳入部分未跟踪文件，不能只靠 .gitignore。
+# 本机 DSH 配置、研发脚本、市场工作目录、旧构建/缓存一律禁止进入 sdist。
+prune .dsh
+prune .market-pr
+prune .research
+prune .temp
+prune .dist
+prune .codegraph
+prune .vscode
+prune .idea
+prune build
+prune dist
+prune node_modules
+prune docs
+prune logo
+prune release-workbuddy-market
+prune scripts
+prune evals
 global-exclude *.py[cod]
 global-exclude *.ttf *.TTF *.otf *.OTF *.ttc *.TTC
 global-exclude __pycache__ .DS_Store

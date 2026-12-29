@@ -189,8 +189,22 @@ def cmd_audit(args):
     has_annotation = any(getattr(p, 'role', None) == 'annotation' for p in model.paragraphs)
     print(f"📝 修订标记: {'有（路径B产物）' if has_annotation else '无（路径A/C产物）'}")
 
+    # 占位符残留（隐私掩码 {{TERM_xx}} 等一旦漏进成品即不可交付）
+    from engine.placeholder_guard import find_placeholders
+    ph_hits = [(i, ph) for i, p in enumerate(model.paragraphs)
+               for ph in find_placeholders(p.text or "")]
+    ph_list = sorted({ph for _, ph in ph_hits})
+    if ph_hits:
+        print(f"🛑 占位符残留: {len(ph_hits)} 处 → {', '.join(ph_list)}"
+              f"（段落下标: {', '.join(str(i) for i, _ in ph_hits[:10])}）")
+    else:
+        print("🛑 占位符残留: 无")
+
     # 综合结论
     print(f"\n{'='*50}")
+    if ph_hits:
+        print(f"  ⛔ 发现隐私掩码占位符 {len(ph_hits)} 处 — 专名未经回源核对，文档不可直接使用")
+        print("     处理：回源按 Unicode 码点读取真实人名/机构名，与第二来源核对后再写入")
     if strike_true > 0:
         print(f"  ⛔ 发现 {strike_true} 个真删除线 run — 文档不可直接使用")
     elif strike_false > 0:

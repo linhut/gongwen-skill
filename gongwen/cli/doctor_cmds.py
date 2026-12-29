@@ -159,6 +159,161 @@ def _check_runtime_source() -> dict:
     return {"name": "运行来源", "ok": True, "detail": detail}
 
 
+def _read_skill_copy_version(copy_dir: Path) -> str | None:
+    """读取一份技能副本的版本号（包 → 市场元数据 → pyproject 三级兜底）。"""
+    import re
+    init = copy_dir / "gongwen" / "__init__.py"
+    if init.is_file():
+        try:
+            m = re.search(r'__version__\s*=\s*["\'](\d+\.\d+\.\d+)["\']',
+                          init.read_text(encoding="utf-8", errors="replace"))
+            if m:
+                return m.group(1)
+        except OSError:
+            pass
+    meta = copy_dir / "_skillhub_meta.json"
+    if meta.is_file():
+        try:
+            ver = str(json.loads(meta.read_text(encoding="utf-8")).get("version", "")).strip()
+            if ver:
+                return ver
+        except (OSError, ValueError):
+            pass
+    pyproject = copy_dir / "pyproject.toml"
+    if pyproject.is_file():
+        try:
+            m = re.search(r'^version\s*=\s*["\'](\d+\.\d+\.\d+)["\']',
+                          pyproject.read_text(encoding="utf-8", errors="replace"), re.M)
+            if m:
+                return m.group(1)
+        except OSError:
+            pass
+    return None
+
+
+def _is_gongwen_skill_copy(copy_dir: Path) -> bool:
+    """判断目录是不是本技能的副本（同名 SKILL.md 或含 gongwen 包根）。
+
+    ``gongwen-toolkit`` 这类只有引导脚本的市场包装层不算副本——它没有自己的
+    rules/gongwen 包，实际运行体在 ``~/.gongwen-skill/wb-runtime`` 下。
+    """
+    import re
+    if not copy_dir.is_dir():
+        return False
+    skill_md = copy_dir / "SKILL.md"
+    if skill_md.is_file():
+        try:
+            head = skill_md.read_text(encoding="utf-8", errors="replace")[:2000]
+            m = re.search(r"^name:\s*(\S+)\s*$", head, re.M)
+            if m and m.group(1).strip("'\"") == "gongwen-skill":
+                return True
+        except OSError:
+            pass
+    return (copy_dir / "gongwen" / "__init__.py").is_file()
+
+
+def _skill_copy_roots() -> list[Path]:
+    """可能被 Agent 加载的技能副本根目录（含各 Agent 平台与技能市场运行时缓存）。
+
+    可用 ``GONGWEN_SKILL_COPY_ROOTS``（os.pathsep 分隔）覆盖，便于内网/测试环境指定。
+    """
+    import os
+    env = os.environ.get("GONGWEN_SKILL_COPY_ROOTS", "").strip()
+    if env:
+        return [Path(p).expanduser() for p in env.split(os.pathsep) if p.strip()]
+    home = Path.home()
+    return [
+        home / ".workbuddy" / "skills",
+        home / ".claude" / "skills",
+        home / ".codex" / "skills",
+        home / ".agents" / "skills",
+        home / ".dsh" / "skills",
+        home / ".gongwen-skill" / "wb-runtime",
+    ]
+
+
+def _check_skill_copies(roots: list[Path] | None = None) -> dict:
+    """检查散落在各 Agent 技能目录里的旧副本（实战教训：旧副本规则覆盖新规则）。
+
+    2026-12-28 排查发现：本机同时存在仓库 v2.39.0 与两份 v1.12.x 技能副本。
+    仓库里讲话稿规则已是 ``body.bold: false``，但旧副本仍是 ``body.bold: true``、
+    行距 33pt；若 Agent 加载旧副本，就会套用已废弃规则，存在整篇加粗发糊的风险。
+    当前 WorkBuddy 市场入口实测为 2.38.0，不能据此反推历史事故一定加载了旧副本。
+    版本漂移检查必须覆盖「技能目录副本」，只查 PyPI 最新版本号发现不了它。
+    """
+    from gongwen import __version__ as current
+    try:
+        me = _PROJECT_ROOT.resolve()
+    except OSError:
+        me = _PROJECT_ROOT
+    copies: list[tuple[Path, str, bool]] = []  # (路径, 版本, 是否运行时缓存)
+    for root in roots if roots is not None else _skill_copy_roots():
+        try:
+            if not root.is_dir():
+                continue
+            children = sorted(p for p in root.iterdir() if p.is_dir())
+        except OSError:
+            continue
+        for d in children:
+            try:
+                if d.resolve() == me or not _is_gongwen_skill_copy(d):
+                    continue
+            except OSError:
+                continue
+            copies.append((d, _read_skill_copy_version(d) or "?",
+                           "wb-runtime" in str(root)))
+    stale = [c for c in copies if c[1] not in (current, "?") and not c[2]]
+    old_runtime = [c for c in copies if c[1] not in (current, "?") and c[2]]
+    unknown = [c for c in copies if c[1] == "?"]
+    detail_parts = [f"当前 v{current}，发现 {len(copies)} 份副本"]
+    if copies:
+        detail_parts.append("；".join(f"{d}（v{v}）" for d, v, _ in copies))
+    hint = ""
+    if stale:
+        hint = ("过期副本会被 Agent 直接加载并套用已废弃的旧规则（如 v1.12 讲话稿 "
+                "body.bold: true、行距 33pt），存在整篇加粗发糊的风险。"
+                "按安装形态处理：git 目录副本 `git -C <目录> pull && git fetch --tags`；"
+                "技能市场安装的副本在技能市场更新；不再使用的副本直接删除目录。"
+                "更新后用 `python -m gongwen doctor` 复核本项。")
+    elif unknown:
+        hint = "有副本读不到版本号，无法判断新旧，请人工确认。"
+    elif old_runtime:
+        hint = ("技能市场运行时缓存存在旧版（同一市场的历史缓存目录），"
+                "若仍被旧版包装层引用则套用旧规则；在技能市场更新本技能即可。")
+    ok: bool | None = False if stale else (None if (unknown or old_runtime) else True)
+    return {"name": "技能副本漂移", "ok": ok, "detail": "。".join(detail_parts), "hint": hint}
+
+
+def _check_font_weights() -> dict:
+    """标准字体的字重是否齐备（只有 Regular 时 Word 走合成加粗，大字号整段会发糊）。
+
+    只告警不判 FAIL：GB/T 9704 及单位规则要求领句/三级标题加粗属正常排版，
+    风险在于「对只有常规字重的字体整段加粗」。实际字重由 Word 渲染决定，
+    此处给出可自查的事实，供 Agent 决定加粗范围。
+    """
+    from gongwen.cli.font_cmds import _family_has_bold
+    from engine.font_embed import BUILTIN_FONT_FILES
+    regular_only: list[str] = []
+    unknown: list[str] = []
+    for name in BUILTIN_FONT_FILES:
+        has_bold = _family_has_bold(name)
+        if has_bold is False:
+            regular_only.append(name)
+        elif has_bold is None:
+            unknown.append(name)
+    if not regular_only and not unknown:
+        return {"name": "字体字重", "ok": True, "detail": "标准字体的字族均含粗体面",
+                "hint": ""}
+    detail = "、".join(f"{n}（仅常规字重）" for n in regular_only)
+    if unknown:
+        detail += ("；" if detail else "") + "、".join(f"{n}（未安装/无法判定）" for n in unknown)
+    hint = ("仅常规字重时 Word 合成加粗会把笔画机械加宽：大字号整段加粗会粘连发糊，"
+            "黑体标题叠 bold 更糊。请保持白名单式加粗（仅领句/短标题），"
+            "讲话稿正文 body.bold 必须为 false；交付前用 render 逐页目视确认。")
+    return {"name": "字体字重", "ok": None,
+            "detail": detail, "hint": hint}
+
+
 def _check_version_consistency() -> dict:
     """检查 4 处版本号是否一致。"""
     import re
@@ -1090,6 +1245,10 @@ def _run_all_checks(offline: bool = False) -> dict:
 
     add(_check_python_version())
     add(_check_runtime_source())
+    # 技能副本漂移：技能目录里的旧副本比 site-packages 更隐蔽（Agent 直接读其规则）
+    add(_check_skill_copies())
+    # 字体字重：只有 Regular 字重时合成加粗会发糊，影响加粗范围决策
+    add(_check_font_weights())
     for dep_result in _check_core_deps():
         add(dep_result)
     add(_check_version_consistency())

@@ -4,6 +4,45 @@
   Licensed under the PolyForm Noncommercial License 1.0.0. See the LICENSE file for details.
 -->
 
+## v2.40.0 (2026-12-29)
+
+### Fixed — WorkBuddy 技能包资源可见性
+- 修复 v2.39.0 上架驳回：`prompts/style-prompts.md` 与 `rules/official/_common.yaml`
+  虽位于 runtime.zip，平台不进入 zip 检查，因而判定内置文件缺失。
+- 技能包外层新增完整 `rules/`、`prompts/` 镜像；CLI 仍使用 runtime.zip 内同源资源。
+- 构建脚本新增版本、目录深度与资源引用自检，上传前拦截同类问题。
+- **sdist 禁止混入本机工作区**：setuptools 默认发现会把未跟踪的 `.dsh/skills`
+  等本机文件纳入源码包；`MANIFEST.in` 改为显式排除研发、市场、构建与 Agent 工作目录，
+  `verify_release.py` 同步拦截这些路径，杜绝本机数据随分发物外泄。
+
+### Added — 环境诊断与交付检查
+- **`doctor` 新增「技能副本漂移」检查**：扫描 `~/.workbuddy/skills`、`~/.claude/skills`、
+  `~/.codex/skills`、`~/.agents/skills`、`~/.dsh/skills` 与 `~/.gongwen-skill/wb-runtime`
+  下的本技能副本并比对版本，技能目录副本过期判 FAIL、市场旧运行时缓存只告警。
+  可用 `GONGWEN_SKILL_COPY_ROOTS` 覆盖扫描根目录。
+  **背景**：本机曾同时存在仓库 v2.39.0 与两份 v1.12.x 技能副本，旧副本讲话稿规则仍是
+  `body.bold: true`、行距 33pt（仓库早已是 `false` / 30pt）；Agent 若加载旧副本，
+  存在套用废弃规则、整篇加粗发糊的风险。当前 WorkBuddy 市场入口实测为 2.38.0，
+  不能据此反推历史事故一定加载了旧副本。
+  此前的「运行来源」检查只看 site-packages，发现不了技能目录漂移。
+- **`font check` / `font list` 新增字重列，`doctor` 新增「字体字重」告警**：
+  `_family_has_bold()` 通过注册表判断字族是否装有真粗体面（True/False/None 三态）。
+  只有 Regular 字重时 Word 走合成加粗，大字号整段加粗会粘连发糊、黑体标题叠 bold 更糊。
+- **新增 `engine/placeholder_guard`**：掩码占位符正则 + 正文/表格/页眉页脚扫描 +
+  `codepoints()` 码点回显。`audit` 新增「占位符残留」项（发现即判不可直接使用），
+  `draft` 默认扫描成品并在 `--json` 里新增 `placeholder_residue` 字段，只提示不阻断。
+  **背景**：源表格人名被文本通道替换成掩码占位符后被猜成同音形近字，一字之差废掉整稿。
+
+### Changed — 硬门控升级
+- `SKILL.md`：聚合禁令新增「禁止把掩码占位符猜成真实内容」「禁止以脚本自检代替目视验收」；
+  版本自检新增「本机副本漂移 + 字重自检」；「执行后验证」改为交付前强制两项验收
+  （渲染逐页目视 + 专名回源核对）；新增「专名回源核验」与「加粗字重前提」两节。
+- `AGENTS.md`：Agent 调用约定同步上述三条硬门控。
+
+### Fixed — 占位符识别
+- 掩码 token 后缀为小写十六进制（如 `TERM_ffncf23p`），正则首字符大写、其余大小写不限，
+  避免只匹配大写导致漏检。
+
 ## v2.39.0 (2026-12-26)
 
 ### Changed — 版本统一到 2.39.0

@@ -58,9 +58,13 @@ def _safe_members(names: list[str], kind: str) -> None:
         lowered = name.lower()
         if path.is_absolute() or ".." in path.parts:
             raise RuntimeError(f"{kind} 含不安全路径：{name}")
+        forbidden = {".dsh", ".workbuddy", ".research", ".market-pr", ".git", ".github",
+                     ".temp", ".dist", "node_modules", "build", "dist"}
+        if forbidden.intersection(path.parts):
+            raise RuntimeError(f"{kind} 混入本机工作目录或构建缓存：{name}")
         if lowered.endswith((".ttf", ".otf", ".ttc")) or "/tests/" in f"/{lowered}":
             raise RuntimeError(f"{kind} 混入字体或测试：{name}")
-        if "__pycache__" in path.parts or ".workbuddy" in path.parts:
+        if "__pycache__" in path.parts:
             raise RuntimeError(f"{kind} 混入缓存：{name}")
 
 

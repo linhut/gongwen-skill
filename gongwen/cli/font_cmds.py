@@ -256,6 +256,58 @@ def _is_font_installed(font_name: str) -> bool:
         return False
 
 
+def _family_has_bold(font_name: str) -> bool | None:
+    """判断字族是否装了真正的粗体面（True=有 / False=只有常规字重 / None=无法判定）。
+
+    实战教训（2026-12-28）：本机仿宋_GB2312、黑体、SimSun 都只有 Regular 一个字重，
+    Word 走「合成加粗」把笔画机械加宽，18pt 整段加粗即粘连发糊。
+    ``font check`` 只查「装没装」不够——装了但没有粗体面同样影响加粗决策。
+
+    Windows 用注册表枚举字体条目（条目名形如 ``仿宋_GB2312 (TrueType)``），
+    同族且名字带 Bold 即认为有真粗体；注册表读不到任何同族条目返回 None。
+    """
+    if sys.platform != "win32":
+        return None
+    try:
+        import winreg
+        prefix = font_name.replace(" ", "").lower()
+        same_family = False
+        for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+            try:
+                key = winreg.OpenKey(
+                    hive, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts")
+            except OSError:
+                continue
+            try:
+                for i in range(1024):
+                    try:
+                        name, _val, _typ = winreg.EnumValue(key, i)
+                    except OSError:
+                        break
+                    normalized = name.replace(" ", "").lower()
+                    if not normalized.startswith(prefix):
+                        continue
+                    same_family = True
+                    if "bold" in normalized:
+                        return True
+            finally:
+                winreg.CloseKey(key)
+        return False if same_family else None
+    except Exception as e:  # noqa: BLE001 - 诊断类函数：查不到就如实说无法判定
+        _logger.debug("枚举字体字重失败: %s", e)
+        return None
+
+
+def _weight_label(font_name: str) -> str:
+    """``font check``/``list`` 里的字重列文案。"""
+    has_bold = _family_has_bold(font_name)
+    if has_bold is True:
+        return "字重: 有粗体"
+    if has_bold is False:
+        return "字重: 仅常规(合成加粗)"
+    return "字重: 无法判定"
+
+
 def _font_reg_legacy() -> bool:
     """应急开关：``GONGWEN_FONT_REG_LEGACY=1`` 时退回旧的相对文件名写法。
 
@@ -578,7 +630,7 @@ def cmd_font(args):
             has_file = f"📦 本地 {local.parent.name}" if local else "📥 可从 Release 下载"
             installed = _is_font_installed(font_name)
             status = "✅ 已安装" if installed else "❌ 未安装"
-            print(f"  {font_name:<16} {has_file}  {status}")
+            print(f"  {font_name:<16} {has_file}  {status}  {_weight_label(font_name)}")
         print(f"{'─' * 60}")
         print("提示：运行 `python -m gongwen font install` 自动下载并安装缺失字体")
         print("     字体版权与再分发授权由使用方自行确认（个人学习用途请自行评估）")
@@ -595,8 +647,10 @@ def cmd_font(args):
                 all_ok = False
             status = "✅" if installed else "❌"
             source = f"（{local}）" if local else "（font install 将自动下载）"
-            print(f"  {status} {font_name:<16} {source}")
+            print(f"  {status} {font_name:<16} {_weight_label(font_name)}  {source}")
         print(f"{'─' * 60}")
+        print("说明：字族无粗体面时 Word 走合成加粗（笔画机械加宽），")
+        print("     大字号整段加粗会粘连发糊——请只对领句/短标题加粗，讲话稿正文不加粗。")
         if all_ok:
             print("✅ 所有公文标准字体已安装")
         else:

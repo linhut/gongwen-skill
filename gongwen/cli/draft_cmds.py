@@ -206,6 +206,14 @@ def cmd_draft(args: argparse.Namespace) -> int:
                 print("🔍 防编造机检（O1 词表级 MVP）：")
                 print(fab_report.summary_text())
 
+        # 占位符残留扫描（默认开启，只提示不阻断）：隐私掩码占位符漏进成品
+        # 意味着专名未经回源核对，宁可多一行提示也不能静默交付
+        from engine.placeholder_guard import scan_docx, summarize_hits
+        residue = summarize_hits(scan_docx(str(out)))
+        if residue["count"] and not is_json:
+            print(f"🛑 占位符残留 {residue['count']} 处：{', '.join(residue['placeholders'])}"
+                  " — 成品含隐私掩码占位符，专名须回源按码点核对后重写")
+
         if is_json:
             result = {
                 "command": "draft",
@@ -218,6 +226,7 @@ def cmd_draft(args: argparse.Namespace) -> int:
                 "verified": bool(verify and rc2 == 0),
                 "optimize": _opt_json,
                 "fabrication_check": fab_report.to_dict() if fab_report else None,
+                "placeholder_residue": residue,
                 "signing": signing_status,
             }
             # 审计 P1-C：聚合子命令（optimize）的 diagnostics——draft 入口已在 app.main 清场，
