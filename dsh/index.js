@@ -28,13 +28,57 @@ const __dirname = dirname(__filename);
 const require_ = createRequire(import.meta.url);
 
 // ── SDK 惰性解析（optional peer 不应导致插件加载失败）────────────────────────
-let defineTool = (def) => def;
+// DSH ParameterSchemaSpec 使用「隐式对象根 + 属性级 required」简写。
+// SDK 缺失时也必须编译为 JSON Schema；原样透传会被 OpenAI 兼容上游拒绝。
+function _value_spec_to_json_schema(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  const { required: _required, ...rest } = value;
+  if (rest.type === "json") return {};
+  if (Array.isArray(rest.oneOf)) return { oneOf: rest.oneOf.map(_value_spec_to_json_schema) };
+  const out = { ...rest };
+  if (out.properties && typeof out.properties === "object") {
+    if (!out.type) out.type = "object";
+    out.properties = Object.fromEntries(
+      Object.entries(out.properties).map(([key, item]) => [key, _value_spec_to_json_schema(item)]),
+    );
+  }
+  if (out.items) out.items = _value_spec_to_json_schema(out.items);
+  if (out.additionalProperties && typeof out.additionalProperties === "object") {
+    out.additionalProperties = _value_spec_to_json_schema(out.additionalProperties);
+  }
+  return out;
+}
+
+function _parameter_spec_to_json_schema(spec) {
+  const properties = {};
+  const required = [];
+  for (const [key, value] of Object.entries(spec ?? {})) {
+    if (value && value.required === true) required.push(key);
+    properties[key] = _value_spec_to_json_schema(value);
+  }
+  return { type: "object", properties, ...(required.length ? { required } : {}) };
+}
+
+function _native_define_tool(def) {
+  return {
+    ...def,
+    parameters: _parameter_spec_to_json_schema(def.parameters),
+    ...(def.output ? {
+      output: { ...def.output, schema: _value_spec_to_json_schema(def.output.schema) },
+    } : {}),
+  };
+}
+
+let defineTool = _native_define_tool;
 let Schema = null;
 try {
   const tools = require_("@deepseek-ai/dsh-tools");
   if (typeof tools?.defineTool === "function") defineTool = tools.defineTool;
-} catch {
-  // 宿主未提供：原生定义对象同样可被 ctx.tools.register 接受
+} catch (error) {
+  // 能被 ctx.tools.register 接受不等于能出宿主；降级必须可见且仍输出合法 schema。
+  console.warn?.(
+    `[gongwen-skill] dsh-tools 不可用，已启用本地 schema 编译兜底：${error?.code ?? error?.message}`,
+  );
 }
 try {
   const sm = require_("@deepseek-ai/schemastery");
@@ -1222,9 +1266,9 @@ function renderToolResult(_args, value) {
   return [{ type: "text", text: typeof text === "string" ? text : String(text) }];
 }
 
-// 注册模型工具（原生定义对象；SDK 提供 defineTool 时同样兼容）
-function registerGongwenTool(ctx) {
-  ctx.tools.register(defineTool({
+// 工具定义单独抽出，便于 SDK / 本地编译双路径做契约测试。
+export function buildGongwenToolDefinition() {
+  return {
     name: "gongwen",
     description:
       "运行公文全流程处理专家（gongwen-skill）CLI 命令：check（格式检查）、optimize（自动修复）、optimize-content（内容修订对比版）、md2docx（Markdown 转公文）、template（模板生成）、layout（套用设置页配置注入版头/版记）、header/footer/pagenum（单独注入）、style-learn（样式学习）、list-types（列出公文类型）、doctor（全面诊断）、handoff（会话交接）等。",
@@ -1272,7 +1316,12 @@ function registerGongwenTool(ctx) {
         cwd: exec?.cwd,
       });
     },
-  }));
+  };
+}
+
+// 注册模型工具（原生定义对象；SDK 提供 defineTool 时同样兼容）
+function registerGongwenTool(ctx) {
+  ctx.tools.register(defineTool(buildGongwenToolDefinition()));
 }
 
 export const name = "gongwen-skill";
@@ -1337,4 +1386,9 @@ export const __test = Object.freeze({
   runCli,
   writingPresetDefinition: _writing_preset_definition,
   hostDocumentTool: _host_document_tool,
+  buildGongwenToolDefinition,
+  nativeDefineTool: _native_define_tool,
+  compileParameterSchema: _parameter_spec_to_json_schema,
+  compileValueSchema: _value_spec_to_json_schema,
+  defineTool: (def) => defineTool(def),
 });

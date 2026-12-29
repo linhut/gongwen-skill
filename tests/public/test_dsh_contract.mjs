@@ -386,3 +386,77 @@ test("host document tool follows the host's built-in presets", async () => {
     }),
     null);
 });
+
+test("fallback compiles tool parameters and output into standard JSON Schema", () => {
+  const def = bridge.buildGongwenToolDefinition();
+  const compiled = bridge.__test.nativeDefineTool(def);
+  const schema = compiled.parameters;
+  assert.equal(schema.type, "object");
+  assert.ok(schema.properties.command);
+  assert.deepEqual(schema.required, ["command"]);
+  assert.notEqual(schema.properties.command.required, true);
+  for (const [key, value] of Object.entries(schema.properties)) {
+    assert.ok(value.type, `${key} must have a standard schema type`);
+    assert.equal(value.required, undefined, `${key} leaked DSH property-level required`);
+  }
+  assert.deepEqual(compiled.output.schema, def.output.schema);
+  assert.equal(schema.type === def.parameters.type, false, "fallback must not pass shorthand through");
+});
+
+test("fallback handles nested value specs without DSH-only annotations", () => {
+  const compiled = bridge.__test.compileParameterSchema({
+    filter: {
+      type: "object",
+      required: true,
+      properties: {
+        name: { type: "string", required: true },
+        payload: { type: "json" },
+        options: { type: "array", items: { type: "string", required: true } },
+      },
+    },
+    mode: { oneOf: [{ type: "string" }, { type: "json" }] },
+  });
+  assert.deepEqual(compiled.required, ["filter"]);
+  assert.equal(compiled.properties.filter.properties.name.required, undefined);
+  assert.deepEqual(compiled.properties.filter.properties.payload, {});
+  assert.equal(compiled.properties.filter.properties.options.items.required, undefined);
+  assert.deepEqual(compiled.properties.mode, { oneOf: [{ type: "string" }, {}] });
+});
+
+test("SDK and local fallback compile the same tool schema when SDK is available", async (t) => {
+  const { createRequire } = await import("node:module");
+  const require = createRequire(import.meta.url);
+  let sdk;
+  try {
+    sdk = require("@deepseek-ai/dsh-tools");
+  } catch {
+    t.skip("@deepseek-ai/dsh-tools is not installed in this environment");
+    return;
+  }
+  const def = bridge.buildGongwenToolDefinition();
+  const fromSdk = sdk.defineTool(def);
+  const fromFallback = bridge.__test.nativeDefineTool(def);
+  assert.deepEqual(fromFallback.parameters, fromSdk.parameters);
+  assert.deepEqual(fromFallback.output.schema, fromSdk.output.schema);
+});
+
+test("forced SDK resolution failure keeps registered schema valid and warns", async () => {
+  const source = readFileSync(new URL("../../dsh/index.js", import.meta.url), "utf8")
+    .replace('require_("@deepseek-ai/dsh-tools")', '(() => { throw new Error("forced-unavailable"); })()');
+  const probe = join(scratch, "dsh-forced-fallback.mjs");
+  writeFileSync(probe, source, "utf8");
+  const warnings = [];
+  const originalWarn = console.warn;
+  console.warn = (...args) => warnings.push(args.join(" "));
+  try {
+    const { pathToFileURL } = await import("node:url");
+    const fallback = await import(pathToFileURL(probe).href);
+    const registered = fallback.__test.defineTool(fallback.buildGongwenToolDefinition());
+    assert.equal(registered.parameters.type, "object");
+    assert.deepEqual(registered.parameters.required, ["command"]);
+    assert.equal(registered.parameters.properties.command.required, undefined);
+    assert.ok(warnings.some((line) => line.includes("本地 schema 编译兜底")), warnings.join("\n"));
+  } finally {
+    console.warn = originalWarn;
+  }
+});
