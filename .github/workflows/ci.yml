@@ -142,7 +142,7 @@ jobs:
         run: pip install -e '.[embed]'
       - name: Run doctor self-diagnosis
         run: |
-          python -m gongwen doctor --json 2>&1 | python -c "
+          python -m gongwen doctor --offline --json 2>&1 | python -c "
           import sys, json
           d = json.load(sys.stdin)
           print(f'Total: {d[\"summary\"][\"total\"]}, OK: {d[\"summary\"][\"ok\"]}, FAIL: {d[\"summary\"][\"failed\"]}')
