@@ -148,7 +148,7 @@ jobs:
           print(f'Total: {d[\"summary\"][\"total\"]}, OK: {d[\"summary\"][\"ok\"]}, FAIL: {d[\"summary\"][\"failed\"]}')
           if d['summary']['failed'] > 0:
               for c in d['checks']:
-                  if not c['ok']:
+                  if c['ok'] is False:
                       print(f'  FAIL: {c[\"name\"]} - {c.get(\"detail\", \"\")}')
               sys.exit(1)
           print('All checks passed')

@@ -4,6 +4,13 @@
   Licensed under the PolyForm Noncommercial License 1.0.0. See the LICENSE file for details.
 -->
 
+## v2.40.1 (2026-12-29)
+
+### Fixed — CI 发布门禁
+- doctor 的 `ok: null` 表示警告，不表示失败；CI 汇总失败项改为仅匹配 `ok is False`，
+  与 `summary.failed` 的既有定义一致。此前 v2.40.0 tag 因打印分支把警告列为失败，
+  阻止 PyPI/npm/Release 发布；该 tag 未产生任何线上发布，故以 2.40.1 重新发布。
+
 ## v2.40.0 (2026-12-29)
 
 ### Fixed — WorkBuddy 技能包资源可见性
